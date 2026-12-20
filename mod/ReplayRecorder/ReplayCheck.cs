@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Debug;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
@@ -42,6 +43,7 @@ internal static class ReplayCheck
 
     // Per-replay counters, filled by the ChecksumTracker patch.
     internal static int Matched;
+    internal static int LeftoverOnlyMatches;
     internal static int Mismatched;
     internal static int Unknown;
     internal static readonly List<string> Divergences = new();
@@ -160,7 +162,8 @@ internal static class ReplayCheck
                 resultsPath = Path.Combine(folder, resultsPath);
             }
             string[] files = single ?? Directory.GetFiles(folder, "*.mcr", SearchOption.AllDirectories)
-                .Where(f => !f.EndsWith("latest.mcr", StringComparison.OrdinalIgnoreCase))
+                .Where(f => !f.EndsWith("latest.mcr", StringComparison.OrdinalIgnoreCase)
+                            && !f.EndsWith("_end.mcr", StringComparison.Ordinal))
                 .OrderBy(f => f, StringComparer.Ordinal)
                 .ToArray();
             Log.Info($"[{ReplayRecorderMod.Id}] replay check: {files.Length} replay(s) in {folder}");
@@ -305,7 +308,19 @@ internal static class ReplayCheck
         reader.Reset(File.ReadAllBytes(next));
         SerializableRun expectedState = reader.Read<CombatReplay>().serializableRun;
         var diffs = SegmentPlayback.Diff(expectedState, SegmentPlayback.NextRoomState);
-        return (diffs.Count == 0 ? "matches next segment" : "diverged", diffs);
+        // The game goes on into the next room (a fight may be starting): let it settle so the run can be torn down
+        // cleanly before the next check.
+        var settle = DateTime.UtcNow;
+        while ((DateTime.UtcNow - settle).TotalSeconds < 3 && RunManager.Instance.ActionExecutor.IsPaused)
+        {
+            await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        for (int i = 0; i < 30; i++)
+        {
+            await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        bool toEnd = next.EndsWith("_end.mcr", StringComparison.Ordinal);
+        return (diffs.Count == 0 ? (toEnd ? "matches end of run" : "matches next segment") : "diverged", diffs);
     }
 
     private static async Task<object> CheckOne(string folder, string file)
@@ -315,6 +330,7 @@ internal static class ReplayCheck
         ChaosProbe.MonsterFallbacks = 0;
         Divergences.Clear();
         SegmentPlayback.Reset();
+        LeftoverOnlyMatches = 0;
         List<RunInput>? inputs = RunInputs.ReadSidecar(file);
         string? endReason = RunInputs.ReadEndReason(file);
         string stateCheck = inputs == null ? "not a segment" : "not checked";
@@ -401,8 +417,9 @@ internal static class ReplayCheck
             endReason,
             stateCheck,
             stateDiffs,
+            leftoverOnlyMatches = LeftoverOnlyMatches,
             cancelledActions = CountCancelsPatch.Cancelled,
-            divergences = Divergences.Take(5).ToList(),
+            divergences = Divergences.Take(12).ToList(),
             seconds = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),
             objects = (long)Performance.GetMonitor(Performance.Monitor.ObjectCount),
             nodes = (long)Performance.GetMonitor(Performance.Monitor.ObjectNodeCount),
@@ -455,6 +472,10 @@ internal static class ReplayChecksumPatch
                 return;
             }
             int index = recorded.FindIndex(c => c.checksumData.id == localData.id);
+            if (index < 0 && SegmentPlayback.NextRoomState != null)
+            {
+                return; // the game has moved on into the next room: that belongs to the next segment
+            }
             if (index < 0)
             {
                 ReplayCheck.Unknown++;
@@ -467,8 +488,32 @@ internal static class ReplayChecksumPatch
             }
             else
             {
+                var tracked = Traverse.Create(__instance).Field("_checksums").GetValue() as System.Collections.IList;
+                object? local = null;
+                if (tracked != null)
+                {
+                    foreach (object t in tracked)
+                    {
+                        var tt = Traverse.Create(t);
+                        if (tt.Field("data").Field("id").GetValue<uint>() == localData.id)
+                        {
+                            local = tt.Field("fullState").GetValue();
+                        }
+                    }
+                }
+                var fieldDiffs = SegmentPlayback.DiffObjects(recorded[index].fullState, local, 50);
+                if (!CombatManager.Instance.IsInProgress && SegmentPlayback.OnlyCombatLeftovers(fieldDiffs))
+                {
+                    ReplayCheck.Matched++;
+                    ReplayCheck.LeftoverOnlyMatches++;
+                    return;
+                }
                 ReplayCheck.Mismatched++;
                 ReplayCheck.Divergences.Add($"id {localData.id}: local '{context}' vs replay '{recorded[index].context}'");
+                foreach (string d in fieldDiffs.Take(6))
+                {
+                    ReplayCheck.Divergences.Add("  " + d);
+                }
             }
         }
         catch (Exception e)

@@ -239,7 +239,7 @@ state checks between rooms too. The approach that fits what exists:
 The per-input server seed in the design slots in at the same points: each recorded input is where the server would
 release the next seed.
 
-## Part 5: whole-run log (built, not yet tested on a real run)
+## Part 5: whole-run log
 
 ### Design
 
@@ -272,10 +272,47 @@ from the seed and the recorded inputs. Neither an edited save nor a replayed fig
 - Card-reward picks wait for a UI click even in replay mode; during checks the mod treats the player as remote while
   a card reward opens, so the recorded choice is used.
 
-### Test data
+### Test runs from the game's bot
 
-Auto mode blocked launching the game's built-in AutoSlay bot (`tools/botrun.py`, `--bot-run=SEED`) to generate
-test runs in a private profile, so the recorder and playback still need a real recorded run.
+The game ships its AutoSlay bot (disabled in release builds). `--bot-run=SEED` starts it from the main menu and
+`tools/botrun.py` plays several runs at once, each in its own private profile. Out of the box the bot can't be
+replayed:
+
+- **Fights:** it gives itself 999 Plating, 999 Regen and 200 Strength, and plays cards with a direct command
+  instead of actions. The mod replaces its fight handlers with a fair one: random playable cards through the normal
+  play path, then end turn. It dies in act 1, which is fine for testing.
+- **Card choices:** it answers them through a test selector that skips the choice sync. The mod installs that
+  selector as local-only (the game still reserves a choice id) and syncs each answer as a real player choice.
+
+### Results
+
+Six bot runs (Ironclad, Silent, Defect, Regent, Necrobinder; all act 1 deaths), recorded in parallel in 88 s:
+
+| Check | Count | Result |
+|---|---|---|
+| Fresh start: new run from the seed equals the recorded start | 6 | all match |
+| Room boundary: replayed room reaches the next room's recorded state | 54 | all match |
+| Run end: the last fight reaches the recorded final state | 6 | all match |
+| Fight and room checksums | all | all match |
+| Inputs replayed | 106 | rewards 71, shop 12, event 10, rest 5, chest 4, treasure relic 4 |
+
+The verifier took 123 s for all 66 checks in one game process. With the clock-seeded RNG reseeded
+(`--replay-chaotic-seed=987654321`) it is still 66/66, with no monster falling back to it. All named RNG streams
+(`Niche` included) are part of the state compared at each room boundary, so none of them drifts.
+
+Fixes needed along the way:
+
+- **Out-of-fight checksums** (leaving event and rest rooms) are now recorded too. A live run keeps the last fight's
+  turn number, energy and stars on the player until the next fight; a snapshot-loaded run has them cleared. Such a
+  checksum counts as matched only if those are the sole differences (14 times in these runs).
+- **Ignored when comparing states:** timestamps, map pen marks, the compendium's "discovered" lists and the text
+  variables in the run-history log. A headless replay fills these differently and none affects play.
+- **Opening a treasure chest** gives gold through a local-only path, so it is recorded as a `chest` input.
+- **Runs without Neow** start on the map. The fresh-start check makes the same first map move before comparing.
+- **The end of a run** (`RunManager.OnEnded`) closes the last segment and writes the final state as `NNN_end.mcr`.
+
+Still open: Crystal Sphere (another local-only reward path) and save-and-quit continuations aren't covered yet.
+Bot runs never reach acts 2–3, bosses or ancients, so real runs are still needed there.
 
 ## Next steps
 
@@ -283,6 +320,6 @@ test runs in a private profile, so the recorder and playback still need a real r
 2. **Many real combats:** Ironclad and Necrobinder wins verified; record runs with the other characters and confirm zero
    divergences across all of them.
 3. ~~Event-started fights~~, ~~crash handling~~ and ~~isolated verifier profile~~: done (part 4).
-4. **Whole-run log:** recorder, segment playback, next-room and fresh-start checks are built (part 5). Still to do:
-   record a real run (or a bot run) and get every segment to `matches next segment`.
-5. Repeat the clock-RNG probe once non-combat rooms replay, and check the `Niche` stream.
+4. ~~Whole-run log~~: done for act 1 (part 5). Next: a real full run (acts 2–3, bosses), save-and-quit
+   continuations and Crystal Sphere.
+5. ~~Clock-RNG probe on whole runs~~: done (part 5).

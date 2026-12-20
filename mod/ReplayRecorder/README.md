@@ -70,4 +70,6 @@ Each segment is replayed with its recorded inputs. Its result has `stateCheck`: 
 game reaches exactly the next segment's starting state. The first segment also gets a `fresh-start` result, which
 compares it with a brand-new run built from the same seed.
 
-`tools/botrun.py` plays whole test runs with the game's AutoSlay bot (`--bot-run=SEED`) in a private profile.
+`tools/botrun.py` plays whole test runs with the game's AutoSlay bot (`--bot-run=SEED`), several at once
+(`--jobs`), each in a private profile. The mod makes the bot play fights fairly so its runs replay.
+`verify.py --only-failed results.json` re-checks just the replays that weren't ok last time.

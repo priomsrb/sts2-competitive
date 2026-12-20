@@ -77,6 +77,13 @@ internal static class SegmentPlayback
                 TaskHelper.RunSafely(rm.RestSiteSynchronizer.ChooseLocalOption(input.Index));
                 break;
             }
+            case "chest":
+            {
+                var room = await WaitFor(tree, () => FindNode<MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom>(tree.Root)!,
+                    r => r != null, "treasure room");
+                TaskHelper.RunSafely((Task)AccessTools.Method(room.GetType(), "OpenChest").Invoke(room, null)!);
+                break;
+            }
             case "relic":
                 rm.TreasureRoomRelicSynchronizer.PickRelicLocally(input.Index);
                 break;
@@ -154,6 +161,30 @@ internal static class SegmentPlayback
         return input.Index < keys.Count ? input.Index : -1;
     }
 
+    private static T? FindNode<T>(Node root) where T : Node
+    {
+        if (root is T found)
+        {
+            return found;
+        }
+        foreach (Node child in root.GetChildren())
+        {
+            if (FindNode<T>(child) is { } hit)
+            {
+                return hit;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A live run keeps the last fight's turn number, energy and stars on the player until the next fight starts; a
+    /// run loaded from a snapshot (or a save) has them cleared. Outside fights they mean nothing.
+    /// </summary>
+    public static bool OnlyCombatLeftovers(List<string> diffs) =>
+        diffs.Count > 0 && diffs.All(d => System.Text.RegularExpressions.Regex.IsMatch(d,
+            @"^\$\.Players\[\d+\]\.(turnNumber|energy|stars|maxEnergy):"));
+
     private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
 
     /// <summary>Paths where two run states differ, as JSON, at most <paramref name="max"/>.</summary>
@@ -171,6 +202,34 @@ internal static class SegmentPlayback
     }
 
     private static string? _idA, _idB;
+
+    /// <summary>Field paths where two objects differ, compared as JSON with public fields included.</summary>
+    public static List<string> DiffObjects(object? expected, object? actual, int max = 6)
+    {
+        var options = new JsonSerializerOptions { IncludeFields = true, MaxDepth = 64 };
+        var diffs = new List<string>();
+        try
+        {
+            using var a = JsonDocument.Parse(JsonSerializer.Serialize(expected, options));
+            using var b = JsonDocument.Parse(JsonSerializer.Serialize(actual, options));
+            _idA = _idB = null;
+            Compare(a.RootElement, b.RootElement, "$", diffs, max);
+        }
+        catch (Exception e)
+        {
+            diffs.Add("couldn't compare: " + e.Message);
+        }
+        return diffs;
+    }
+
+    /// <summary>
+    /// Fields that don't affect play and that a headless replay fills differently: timestamps, map pen marks, the
+    /// compendium's "discovered" lists (filled by UI code) and the text variables of the run-history log.
+    /// </summary>
+    private static bool Ignored(string path, string name) =>
+        Volatile.Contains(name)
+        || name.StartsWith("discovered_", StringComparison.Ordinal)
+        || (name == "variables" && path.Contains(".event_choices[", StringComparison.Ordinal));
 
     private static readonly HashSet<string> Volatile = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -195,7 +254,7 @@ internal static class SegmentPlayback
             case JsonValueKind.Object:
                 foreach (var prop in a.EnumerateObject())
                 {
-                    if (Volatile.Contains(prop.Name))
+                    if (Ignored(path, prop.Name))
                     {
                         continue;
                     }
@@ -210,7 +269,7 @@ internal static class SegmentPlayback
                 }
                 foreach (var prop in b.EnumerateObject())
                 {
-                    if (!Volatile.Contains(prop.Name) && !a.TryGetProperty(prop.Name, out _))
+                    if (!Ignored(path, prop.Name) && !a.TryGetProperty(prop.Name, out _))
                     {
                         diffs.Add($"{path}.{prop.Name}: only in replay");
                     }
@@ -281,5 +340,18 @@ internal static class LocalContextIsMePatch
             return false;
         }
         return true;
+    }
+}
+
+/// <summary>During a check, a run that ends (death or win) also gives the state to compare.</summary>
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
+internal static class CaptureEndStatePatch
+{
+    private static void Postfix(SerializableRun __result)
+    {
+        if (ReplayCheck.Active && SegmentPlayback.NextRoomState == null && ReplayRunner.PlaybackStarted)
+        {
+            SegmentPlayback.NextRoomState = __result;
+        }
     }
 }

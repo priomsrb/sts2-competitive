@@ -9,13 +9,44 @@ so the player's saves are never touched. The recorder's archive is copied to OUT
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from verify import isolated_env
+
+
+def play(seed: str, game: Path, args: argparse.Namespace) -> bool:
+    """Plays one bot run in its own private profile. Returns True if the run reached its end (a win or a loss)."""
+    # A new folder per attempt; nothing is ever deleted.
+    work = (args.work / f"{seed}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
+    work.mkdir(parents=True)
+    env = isolated_env(work)
+    cmd = [str(game), "--headless", "--log-file", str(work / "game.log"), f"--bot-run={seed}",
+           f"--bot-log={work / 'autoslay.log'}", *args.game_arg]
+    t0 = time.monotonic()
+    proc = subprocess.Popen(cmd, cwd=game.parent, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        code = proc.wait(args.timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        code = "timeout"
+    seconds = round(time.monotonic() - t0)
+    segments = 0
+    ending = "no end recorded"
+    for archive in (work / "appdata").rglob("replays/archive"):
+        for run_dir in archive.iterdir():
+            if run_dir.is_dir():
+                shutil.copytree(run_dir, args.out / run_dir.name, dirs_exist_ok=True)
+                segments += len(list(run_dir.glob("segments/*.mcr")))
+                for end in run_dir.glob("segments/*_end.mcr.inputs.json"):
+                    ending = "victory" if json.loads(end.read_text(encoding="utf-8")).get("victory") else "defeat"
+    print(f"{seed}: {ending}, exit {code} after {seconds}s, {segments} segment file(s)", flush=True)
+    return ending != "no end recorded"
 
 
 def main() -> int:
@@ -25,39 +56,14 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--work", type=Path, default=Path("bot-work"))
     parser.add_argument("--timeout", type=float, default=3600)
+    parser.add_argument("--jobs", type=int, default=4, help="bot runs to play at once (each has its own profile)")
     parser.add_argument("--game-arg", action="append", default=[], metavar="ARG")
     args = parser.parse_args()
 
     game = args.game.resolve()
-    failures = 0
-    for seed in args.seeds:
-        # A new folder per attempt; nothing is ever deleted.
-        work = (args.work / f"{seed}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
-        work.mkdir(parents=True)
-        env = isolated_env(work)
-        log = work / "game.log"
-        cmd = [str(game), "--headless", "--log-file", str(log), f"--bot-run={seed}",
-               f"--bot-log={work / 'autoslay.log'}", *args.game_arg]
-        t0 = time.monotonic()
-        proc = subprocess.Popen(cmd, cwd=game.parent, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            code = proc.wait(args.timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            code = "timeout"
-        seconds = round(time.monotonic() - t0)
-        archives = list((work / "appdata").rglob("replays/archive"))
-        copied = 0
-        for archive in archives:
-            for run_dir in archive.iterdir():
-                if run_dir.is_dir():
-                    target = args.out / run_dir.name
-                    shutil.copytree(run_dir, target, dirs_exist_ok=True)
-                    copied += len(list(run_dir.glob("*.mcr")))
-        print(f"{seed}: exit {code} after {seconds}s, {copied} replay file(s) copied", flush=True)
-        if code != 0:
-            failures += 1
-    return 1 if failures else 0
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        finished = list(pool.map(lambda seed: play(seed, game, args), args.seeds))
+    return 0 if all(finished) else 1
 
 
 if __name__ == "__main__":

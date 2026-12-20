@@ -27,7 +27,7 @@ namespace Sts2Competitive.ReplayRecorder;
 
 /// <summary>One local input that doesn't go through the action queue, at its place in the segment's event stream.</summary>
 /// <param name="Pos">Number of replay events recorded before this input.</param>
-/// <param name="Kind">event, reward, rewardSkip, rest, relic, relicNone (skip), shop.</param>
+/// <param name="Kind">event, reward, rewardSkip, rest, chest, relic, relicNone (skip), shop.</param>
 internal sealed record RunInput(int Pos, string Kind, int Index, string Key);
 
 /// <summary>
@@ -40,6 +40,9 @@ internal sealed record RunInput(int Pos, string Kind, int Index, string Key);
 internal static class RunLog
 {
     internal static readonly List<RunInput> Inputs = new();
+
+    /// <summary>Set once the open segment has been archived at the run's end, so cleanup doesn't archive it again.</summary>
+    internal static bool SegmentClosed;
     private static int _segmentAct;
     private static int _segmentFloor;
     private static readonly object Gate = new();
@@ -77,9 +80,45 @@ internal static class RunLog
     public static void OnSegmentStarted()
     {
         Inputs.Clear();
+        SegmentClosed = false;
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
         _segmentAct = (state?.CurrentActIndex ?? -1) + 1;
         _segmentFloor = state?.TotalFloor ?? -1;
+    }
+
+    /// <summary>Writes the run's final state as <c>NNN_end.mcr</c>: what the last segment must lead to.</summary>
+    public static void ArchiveEndState(SerializableRun finalState, bool victory)
+    {
+        var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
+        string latest = WriteReplayPatch.Globalize(SaveManager.Instance.GetProfileScopedPath("replays/latest.mcr"));
+        string runDir = Path.Combine(Path.GetDirectoryName(latest)!, "archive",
+            WriteReplayPatch.SafeFileName(state?.Rng.StringSeed ?? "unknown-seed"), "segments");
+        lock (Gate)
+        {
+            Directory.CreateDirectory(runDir);
+            int seq = Directory.GetFiles(runDir, "*.mcr").Length + 1;
+            string target = Path.Combine(runDir, $"{seq:000}_end.mcr");
+            var end = new CombatReplay
+            {
+                version = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "UNRELEASED",
+                gitCommit = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Commit ?? "UNKNOWN",
+                modelIdHash = MegaCrit.Sts2.Core.Multiplayer.Serialization.ModelIdSerializationCache.Hash,
+                serializableRun = finalState.Anonymized(),
+            };
+            var writer = new PacketWriter();
+            writer.Write(end);
+            File.WriteAllBytes(target, writer.Buffer.AsSpan(0, writer.BytePosition).ToArray());
+            File.WriteAllText(target + ".inputs.json", JsonSerializer.Serialize(new { endReason = "end-state", victory, inputs = Array.Empty<RunInput>() }));
+            File.AppendAllText(Path.Combine(runDir, "segments.jsonl"), JsonSerializer.Serialize(new
+            {
+                recordedAtUtc = DateTime.UtcNow.ToString("O"),
+                file = Path.GetFileName(target),
+                kind = "end-state",
+                victory,
+                sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))).ToLowerInvariant(),
+            }) + "\n");
+            Log.Info($"[{ReplayRecorderMod.Id}] archived end state {Path.GetFileName(target)} (victory {victory})");
+        }
     }
 
     /// <summary>Writes the segment being recorded to the archive.</summary>
@@ -208,6 +247,26 @@ internal static class RecordChoicesOutsideCombatPatch
     }
 }
 
+/// <summary>The game makes checksums outside fights too (leaving event and rest rooms): keep them in the segment.</summary>
+[HarmonyPatch(typeof(CombatReplayWriter), "RecordChecksum")]
+internal static class RecordChecksumsOutsideCombatPatch
+{
+    private static bool Prefix(CombatReplayWriter __instance, NetChecksumData checksum, string context, NetFullCombatState fullCombatState)
+    {
+        if (!RunLog.Enabled || CombatManager.Instance.IsInProgress || !__instance.IsEnabled)
+        {
+            return true;
+        }
+        RunLog.CurrentReplay(__instance)?.checksumData.Add(new ReplayChecksumData
+        {
+            checksumData = checksum,
+            context = context,
+            fullState = fullCombatState,
+        });
+        return false;
+    }
+}
+
 /// <summary>
 /// The game stops recording when a fight ends; keep the recording running until the room is left. On run cleanup the
 /// game writes whatever is being recorded to latest.mcr (and the per-fight archive copies it): only let that happen
@@ -217,6 +276,7 @@ internal static class RecordChoicesOutsideCombatPatch
 internal static class KeepRecordingAfterCombatPatch
 {
     internal static bool CombatEndedInSegment;
+    internal static bool FightStartedInSegment;
 
     [HarmonyPriority(Priority.First)]
     private static bool Prefix(RunManager __instance, ref bool stopRecording)
@@ -232,7 +292,7 @@ internal static class KeepRecordingAfterCombatPatch
             return true;
         }
         var writer = __instance.CombatReplayWriter;
-        bool fightInSegment = writer != null && RunLog.CurrentReplay(writer)?.checksumData.Count > 0;
+        bool fightInSegment = FightStartedInSegment;
         if (fightInSegment && !CombatEndedInSegment)
         {
             return true;
@@ -250,7 +310,7 @@ internal static class SegmentBoundaryPatch
     {
         try
         {
-            if (RunLog.Enabled && __instance.IsEnabled && RunLog.CurrentReplay(__instance) is { } replay)
+            if (RunLog.Enabled && __instance.IsEnabled && !RunLog.SegmentClosed && RunLog.CurrentReplay(__instance) is { } replay)
             {
                 RunLog.ArchiveSegment(replay, "next-room");
             }
@@ -264,6 +324,7 @@ internal static class SegmentBoundaryPatch
     private static void Postfix()
     {
         KeepRecordingAfterCombatPatch.CombatEndedInSegment = false;
+        KeepRecordingAfterCombatPatch.FightStartedInSegment = false;
         RunLog.OnSegmentStarted();
     }
 }
@@ -277,7 +338,7 @@ internal static class SegmentOnCleanUpPatch
         try
         {
             var writer = __instance.CombatReplayWriter;
-            if (RunLog.Enabled && writer is { IsEnabled: true } && RunLog.CurrentReplay(writer) is { } replay)
+            if (RunLog.Enabled && writer is { IsEnabled: true } && !RunLog.SegmentClosed && RunLog.CurrentReplay(writer) is { } replay)
             {
                 RunLog.ArchiveSegment(replay, "cleanup");
             }
@@ -341,6 +402,19 @@ internal static class LogRelicPickPatch
     private static void Prefix(int? index) => RunLog.AddInput(index.HasValue ? "relic" : "relicNone", index ?? -1);
 }
 
+/// <summary>Opening a treasure chest gives gold and sets up the relic choice through a local-only path.</summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom), "OpenChest")]
+internal static class LogChestOpenPatch
+{
+    private static void Prefix()
+    {
+        if (!ReplayCheck.Active)
+        {
+            RunLog.AddInput("chest", -1);
+        }
+    }
+}
+
 [HarmonyPatch(typeof(MerchantEntry), nameof(MerchantEntry.OnTryPurchaseWrapper))]
 internal static class LogShopPurchasePatch
 {
@@ -401,5 +475,34 @@ internal static class RunInputs
     {
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
         return (state?.CurrentRoom as MerchantRoom)?.GetLocalInventory();
+    }
+}
+
+[HarmonyPatch(typeof(CombatManager), nameof(CombatManager.SetUpCombat))]
+internal static class NoteFightStartPatch
+{
+    private static void Postfix() => KeepRecordingAfterCombatPatch.FightStartedInSegment = true;
+}
+
+/// <summary>The run is over (death or win): archive the last segment and the final state it leads to.</summary>
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
+internal static class SegmentOnRunEndPatch
+{
+    private static void Postfix(RunManager __instance, bool isVictory, SerializableRun __result)
+    {
+        try
+        {
+            var writer = __instance.CombatReplayWriter;
+            if (RunLog.Enabled && writer is { IsEnabled: true } && !RunLog.SegmentClosed && RunLog.CurrentReplay(writer) is { } replay)
+            {
+                RunLog.ArchiveSegment(replay, isVictory ? "victory" : "defeat");
+                RunLog.ArchiveEndState(__result, isVictory);
+                RunLog.SegmentClosed = true;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] failed to archive the run's end: {e}");
+        }
     }
 }

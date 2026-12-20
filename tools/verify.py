@@ -133,6 +133,8 @@ def main() -> int:
                         help="extra argument for the game, e.g. --game-arg=--replay-chaotic-seed=1 (repeatable)")
     parser.add_argument("--no-isolate", action="store_true",
                         help="use the normal save folder instead of a private one under --work")
+    parser.add_argument("--only-failed", type=Path, metavar="RESULTS",
+                        help="re-check only the replays that weren't ok in an earlier results file")
     parser.add_argument("--segments", action="store_true",
                         help="check whole-run room segments (segments/ folders) instead of per-fight replays")
     parser.add_argument("--simulate-crash", type=int, metavar="N",
@@ -140,7 +142,13 @@ def main() -> int:
     args = parser.parse_args()
 
     replays = sorted(p for d in args.replay_dirs for p in d.rglob("*.mcr")
-                     if p.name != "latest.mcr" and (p.parent.name == "segments") == args.segments)
+                     if p.name != "latest.mcr" and not p.name.endswith("_end.mcr")
+                     and (p.parent.name == "segments") == args.segments)
+    if args.only_failed:
+        earlier = json.loads(args.only_failed.read_text(encoding="utf-8"))["results"]
+        failed = {r.get("path") for r in earlier if r.get("status") != "ok"}
+        replays = [p for p in replays if str(p.resolve()) in failed]
+        print(f"re-checking {len(replays)} replay(s) that weren't ok in {args.only_failed}", flush=True)
     if not replays:
         print("no replays found", file=sys.stderr)
         return 2
@@ -170,7 +178,9 @@ def main() -> int:
                 result = {"file": label, "status": "crashed"}
             result.setdefault("status", "error")
             result["attempts"] = attempts
+            result["path"] = str(replay.resolve())
             for extra in (job_results or [])[1:] if result.get("status") != "crashed" else []:
+                extra["path"] = str(replay.resolve())
                 results.append(extra)
                 print(f"    {label}: {extra.get('kind')} {extra['status']} {extra.get('stateDiffs') or ''}", flush=True)
             results.append(result)
