@@ -131,12 +131,56 @@ its 27 actions are cancelled. That is a harness gap, not a divergence: zero mism
   profile at all. (A `modded/profile.save` written during an early test reached Steam Cloud and now comes back at
   every launch; it only records `last_profile_id: 1`, identical to the unmodded file.)
 
+## Part 3: making the check fast
+
+Both winning runs (46 fights, 3,184 checksums) were timed on one PC with the player's game open in the
+background. Times include game start-up (about 12 s per process).
+
+| Setup | Run 1 (Ironclad, 20 fights) | Run 2 (Necrobinder, 26 fights) | Both |
+| --- | --- | --- | --- |
+| Original: 8x time scale, new process per run | 416 s | 188 s | 604 s |
+| + hit-stop fix | 105 s | 173 s | 278 s |
+| + skip timed waits (approach 1) | 59 s | 70 s | 129 s |
+| + one process for both runs (approach 3) | 46 s | 55 s | 114 s |
+| + 16x time scale (approach 2) | 41 s | 47 s | 100 s |
+| + 64x time scale | 39 s | 45 s | 96 s |
+| + 128x time scale | 39 s | 44 s | 95 s |
+
+Every setup gave the same results: all fights match except the event-started fight (below).
+
+### Findings
+
+- **Hit-stop reset the speed-up.** `NHitStop` (the freeze on big hits) sets `Engine.TimeScale` itself and ends at 1,
+  so after the first big hit the check ran at 1x for the rest of the process. The fix skips hit-stop during a check
+  (it is visual only) and reapplies the time scale before each fight.
+- **Timed waits** (`Cmd.Wait`, `Cmd.CustomScaledWait`) only pace the game for a human. Completing them at once
+  changes no checksum.
+- **The game's own `NonInteractiveMode`** (used by AutoSlay and tests) does not work for replays. Every fight
+  diverges after the first checksum because it changes how actions are executed. Not usable.
+- **Pooled card nodes leak**: about 18 `NCard`s per fight are never returned to `NodePool`. The checker frees
+  out-of-tree pooled nodes after each fight. This keeps orphan nodes flat, but was not what made long sessions slow
+  (that was hit-stop).
+- **Above 16x the gain is small.** What's left is frame-bound: about 7 ms per frame and a fixed number of frames per
+  action, not timers.
+- **Rare engine crash on one boss fight.** Run 2's final boss twice killed the process (once silently at 8x, once
+  out of memory at 32x, where an engine array grew to a billion entries). It's visual-side, not a divergence. A
+  production verifier must retry a crashed fight in a fresh process.
+- **Event-started fights** (run 2, floor 38) can't play back yet: the checker loads the run into the event room,
+  so the fight never begins. It now gives up after 5 s idle instead of 20 s.
+
+### Rough cost
+
+At about 45 s for a full run, one core checks roughly 80 runs an hour. Ordinary cloud machines run several
+verifiers at once, and runs need no ordering, so checking scales by adding machines.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
 2. **Many real combats:** one full Ironclad win verified; record runs with the other characters and confirm zero
    divergences across all of them.
-3. **Isolated verifier profile:** run the verifier where it cannot see any player's saves.
-4. **Whole-run log:** extend recording to out-of-combat actions and choices, then confirm a full run can be replayed
+3. **Event-started fights:** load these through the event that starts them, so they play back.
+4. **Crash handling:** run each fight in a supervised process and retry it once in a fresh process if it crashes.
+5. **Isolated verifier profile:** run the verifier where it cannot see any player's saves.
+6. **Whole-run log:** extend recording to out-of-combat actions and choices, then confirm a full run can be replayed
    from the starting seed.
-5. Test the `MonsterModel.Rng` → `Rng.Chaotic` fallback and the `Niche` stream for hidden non-determinism.
+7. Test the `MonsterModel.Rng` → `Rng.Chaotic` fallback and the `Niche` stream for hidden non-determinism.

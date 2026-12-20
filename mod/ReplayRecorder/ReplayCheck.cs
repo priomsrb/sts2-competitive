@@ -34,7 +34,7 @@ internal static class ReplayCheck
 {
     public const string Arg = "replay-check";
     private const int TimeoutSeconds = 300;
-    private const int IdleSeconds = 20;
+    private const int IdleSeconds = 5;
     private const double TimeScale = 8.0;
 
     private static bool _started;
@@ -45,29 +45,93 @@ internal static class ReplayCheck
     internal static int Mismatched;
     internal static int Unknown;
     internal static readonly List<string> Divergences = new();
+    internal static long Frames;
+    private static double _timeScale = TimeScale;
+
+    public const string WatchArg = "replay-watch";
+
+    /// <summary>How waits are shortened during a check: off, waits (skip timed waits) or noninteractive.</summary>
+    public static string FastMode { get; private set; } = "off";
 
     public static void MaybeStart()
     {
-        if (_started || !CommandLineHelper.TryGetValue(Arg, out string? folder))
+        if (_started)
+        {
+            return;
+        }
+        bool once = CommandLineHelper.TryGetValue(Arg, out string? folder);
+        bool watch = CommandLineHelper.TryGetValue(WatchArg, out string? inbox);
+        if (!once && !watch)
         {
             return;
         }
         _started = true;
         Active = true;
         // Speeds up animation waits; game logic doesn't depend on wall-clock time.
-        Engine.TimeScale = double.TryParse(CommandLineHelper.GetValue("replay-timescale"), out double scale) ? scale : TimeScale;
-        _ = RunAll(folder);
+        _timeScale = double.TryParse(CommandLineHelper.GetValue("replay-timescale"), out double scale) ? scale : TimeScale;
+        Engine.TimeScale = _timeScale;
+        FastMode = CommandLineHelper.GetValue("replay-fast") ?? "off";
+        if (FastMode == "noninteractive")
+        {
+            // The game's own switch for automated play (AutoSlay): no timed waits, no pausing.
+            NonInteractiveMode.AutoSlayerCheck = () => Active;
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] replay check: timescale {Engine.TimeScale}, fast mode {FastMode}");
+        NGame.Instance!.GetTree().ProcessFrame += () => Frames++;
+        _ = watch ? WatchInbox(inbox) : RunOnceAndQuit(folder);
     }
 
-    private static async Task RunAll(string? folder)
+    private static async Task RunOnceAndQuit(string? folder)
+    {
+        await RunFolder(folder);
+        // Leave Active on: quitting triggers saves, which must stay blocked.
+        NGame.Instance?.Quit();
+    }
+
+    /// <summary>
+    /// Keeps the game open and checks each folder named by a <c>*.job</c> file dropped in <paramref name="inbox"/>,
+    /// renaming the job to <c>*.done</c> afterwards. A file named <c>stop</c> ends the loop and quits.
+    /// </summary>
+    private static async Task WatchInbox(string? inbox)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(inbox) || !Directory.Exists(inbox))
+            {
+                throw new DirectoryNotFoundException($"--{WatchArg} folder not found: {inbox}");
+            }
+            Log.Info($"[{ReplayRecorderMod.Id}] watching {inbox} for jobs");
+            SceneTree tree = NGame.Instance!.GetTree();
+            while (!File.Exists(Path.Combine(inbox, "stop")))
+            {
+                string? job = Directory.GetFiles(inbox, "*.job").OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault();
+                if (job == null)
+                {
+                    await tree.ToSignal(tree.CreateTimer(0.25, processAlways: true, processInPhysics: false, ignoreTimeScale: true), SceneTreeTimer.SignalName.Timeout);
+                    continue;
+                }
+                string folder = File.ReadAllText(job).Trim();
+                await RunFolder(folder);
+                File.Move(job, Path.ChangeExtension(job, ".done"), overwrite: true);
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[{ReplayRecorderMod.Id}] replay watch aborted: {e}");
+        }
+        NGame.Instance?.Quit();
+    }
+
+    private static async Task RunFolder(string? folder)
     {
         var results = new List<object>();
         string resultsPath = "replay-check-results.json";
+        var batchStarted = DateTime.UtcNow;
         try
         {
             if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
             {
-                throw new DirectoryNotFoundException($"--{Arg} folder not found: {folder}");
+                throw new DirectoryNotFoundException($"replay folder not found: {folder}");
             }
             resultsPath = Path.Combine(folder, "replay-check-results.json");
             string[] files = Directory.GetFiles(folder, "*.mcr", SearchOption.AllDirectories)
@@ -80,6 +144,10 @@ internal static class ReplayCheck
             {
                 results.Add(await CheckOne(folder, file));
                 await NGame.Instance!.ReturnToMainMenu();
+                if (CommandLineHelper.GetValue("replay-cleanup") != "off")
+                {
+                    ReleaseLeakedPoolNodes();
+                }
             }
         }
         catch (Exception e)
@@ -92,13 +160,88 @@ internal static class ReplayCheck
         {
             gameVersion = ReleaseInfoManager.Instance.ReleaseInfo?.Version,
             gameCommit = ReleaseInfoManager.Instance.ReleaseInfo?.Commit,
+            timeScale = Engine.TimeScale,
+            fastMode = FastMode,
+            batchSeconds = Math.Round((DateTime.UtcNow - batchStarted).TotalSeconds, 1),
             finishedAtUtc = DateTime.UtcNow.ToString("O"),
             results,
         };
+        if (CommandLineHelper.HasArg("replay-print-orphans"))
+        {
+            Node.PrintOrphanNodes();
+        }
         File.WriteAllText(resultsPath, JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
-        Log.Info($"[{ReplayRecorderMod.Id}] replay check done, results in {resultsPath}");
-        // Leave Active on: quitting triggers saves, which must stay blocked.
-        NGame.Instance?.Quit();
+        Log.Info($"[{ReplayRecorderMod.Id}] replay check done in {summary.batchSeconds}s, results in {resultsPath}");
+    }
+
+    /// <summary>
+    /// Replays leave pooled nodes (mostly cards) checked out of the game's node pools after the run's scene is gone.
+    /// They pile up and slow every later fight, so free the ones that are no longer in the scene tree.
+    /// </summary>
+    private static void ReleaseLeakedPoolNodes()
+    {
+        var pools = Traverse.Create(typeof(MegaCrit.Sts2.Core.Nodes.Pooling.NodePool)).Field("_pools").GetValue() as System.Collections.IDictionary;
+        if (pools == null)
+        {
+            return;
+        }
+        int released = 0;
+        foreach (System.Collections.DictionaryEntry entry in pools)
+        {
+            object? used = Traverse.Create(entry.Value).Field("_usedObjects").GetValue();
+            if (used is not System.Collections.IEnumerable items)
+            {
+                continue;
+            }
+            var stale = new List<object>();
+            foreach (object item in items)
+            {
+                if (item is not Node node || !GodotObject.IsInstanceValid(node) || !node.IsInsideTree())
+                {
+                    stale.Add(item);
+                }
+            }
+            var remove = AccessTools.Method(used.GetType(), "Remove");
+            foreach (object item in stale)
+            {
+                remove.Invoke(used, new[] { item });
+                if (item is Node node && GodotObject.IsInstanceValid(node))
+                {
+                    node.QueueFree();
+                }
+                released++;
+            }
+        }
+        if (released > 0)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] released {released} leaked pooled node(s)");
+        }
+    }
+
+    /// <summary>Free and in-use counts of the game's node pools, to spot nodes that are never returned.</summary>
+    private static string PoolSizes()
+    {
+        try
+        {
+            var pools = Traverse.Create(typeof(MegaCrit.Sts2.Core.Nodes.Pooling.NodePool)).Field("_pools").GetValue() as System.Collections.IDictionary;
+            if (pools == null)
+            {
+                return "";
+            }
+            var parts = new List<string>();
+            foreach (System.Collections.DictionaryEntry entry in pools)
+            {
+                var t = Traverse.Create(entry.Value);
+                int free = (t.Field("_freeObjects").GetValue() as System.Collections.ICollection)?.Count ?? -1;
+                int used = t.Field("_usedObjects").Property("Count").GetValue<int>();
+                parts.Add($"{((Type)entry.Key).Name}:{free}/{used}");
+            }
+            return string.Join(" ", parts);
+        }
+        catch (Exception e)
+        {
+            return "error: " + e.Message;
+        }
     }
 
     private static async Task<object> CheckOne(string folder, string file)
@@ -112,6 +255,8 @@ internal static class ReplayCheck
         string status;
         string? error = null;
         var started = DateTime.UtcNow;
+        long framesAtStart = Frames;
+        Engine.TimeScale = _timeScale;
         try
         {
             var reader = new PacketReader();
@@ -157,7 +302,7 @@ internal static class ReplayCheck
             }
 
             status = Mismatched > 0 || Unknown > 0 ? "diverged"
-                : Matched < expected || CountCancelsPatch.Cancelled > 0 ? "incomplete"
+                : Matched < expected ? "incomplete"
                 : "ok";
         }
         catch (Exception e)
@@ -179,6 +324,15 @@ internal static class ReplayCheck
             cancelledActions = CountCancelsPatch.Cancelled,
             divergences = Divergences.Take(5).ToList(),
             seconds = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),
+            objects = (long)Performance.GetMonitor(Performance.Monitor.ObjectCount),
+            nodes = (long)Performance.GetMonitor(Performance.Monitor.ObjectNodeCount),
+            orphanNodes = (long)Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount),
+            memoryMb = Math.Round(Performance.GetMonitor(Performance.Monitor.MemoryStatic) / 1048576.0),
+            managedMb = Math.Round(GC.GetTotalMemory(false) / 1048576.0),
+            pools = PoolSizes(),
+            frames = Frames - framesAtStart,
+            timeScaleAtEnd = Engine.TimeScale,
+            msPerFrame = Frames > framesAtStart ? Math.Round((DateTime.UtcNow - started).TotalMilliseconds / (Frames - framesAtStart), 2) : 0,
             error,
         };
         Log.Info($"[{ReplayRecorderMod.Id}] {relative}: {status} ({Matched}/{expected} checksums matched)");

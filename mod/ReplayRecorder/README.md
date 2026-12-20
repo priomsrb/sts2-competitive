@@ -38,3 +38,11 @@ SlayTheSpire2.exe --headless --replay-check="C:\path\to\replays" [--replay-times
 Every `.mcr` under the folder is played back and each state checksum compared with the recorded one. Results go to
 `replay-check-results.json` in that folder (`ok`, `diverged`, `incomplete` or `error` per fight), then the game
 quits. All saves are blocked while the check runs.
+
+Options:
+
+- `--replay-fast=waits` completes the game's timed waits at once (recommended; `off` is the default).
+- `--replay-timescale=16` sets the engine time scale (default 8; little gain above 16).
+- `--replay-watch="C:\inbox"` keeps the game open instead: each `*.job` file dropped in the folder names a replay
+  folder to check, and is renamed to `*.done` afterwards. A file named `stop` ends the session.
+- `--replay-cleanup=off` disables freeing leaked pooled nodes between fights.
