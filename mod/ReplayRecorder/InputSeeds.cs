@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Rngs;
 using MegaCrit.Sts2.Core.GameActions;
@@ -105,6 +106,14 @@ internal static class InputSeeds
         }
         SetCurrent(runSeed, k);
         Reseed(state);
+        if (CombatManager.Instance.IsInProgress)
+        {
+            DrawOrder.Reshuffle(state, _current);
+        }
+        else
+        {
+            DrawOrder.Clear();
+        }
         Log.Info($"[{ReplayRecorderMod.Id}] seed {k} for {why} (next checksum {RunManager.Instance.ChecksumTracker?.NextId}, " +
                  $"floor {state.TotalFloor})");
     }
@@ -195,6 +204,7 @@ internal static class InputSeeds
 
     public static void ResetForNewRun()
     {
+        DrawOrder.Clear();
         CurrentK = -1;
         _current = 0;
     }

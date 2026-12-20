@@ -113,6 +113,9 @@ internal static class FairBot
             pcs = player.PlayerCombatState;
             if (CombatManager.Instance.IsInProgress && pcs != null && pcs.Phase == PlayerTurnPhase.Play && pcs.TurnNumber == turn)
             {
+                // What a memory reader would predict for the next hand (the draw pile's top cards right now).
+                Log.Info($"[{ReplayRecorderMod.Id}] bot: floor {rm.DebugOnlyGetState()?.TotalFloor} turn {turn} draw pile top: " +
+                         string.Join(", ", PileType.Draw.GetPile(player).Cards.Take(5).Select(c => c.Id.Entry)));
                 rm.ActionQueueSynchronizer.RequestEnqueue(new EndPlayerTurnAction(player, turn));
             }
             if (CombatManager.Instance.IsInProgress && BotSaveQuit.Due("fight"))

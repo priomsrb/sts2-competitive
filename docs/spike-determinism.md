@@ -446,6 +446,14 @@ Sphere), or a Continue. The game's automatic follow-ups are left out: `ReadyToBe
 and `MoveToMapCoordAction` after a vote. Their timing relative to the game's own work differs between live play and a
 replay; the first try included them, and one end-of-turn checksum in two boss fights differed because of it.
 
+The draw pile has no hidden order either. The game shuffles once and then draws from the top, so after a shuffle a
+memory reader would know every coming draw. In ranked mode, each input also re-randomizes the draw pile from its
+fresh seed, before the input takes effect. Nothing happens between an input and the draws it causes, so this is as
+good as picking each card at random when it is drawn. Cards whose place the player knows keep it: innate cards and
+others an effect put on top, cards an enchantment sends to the bottom at the start of a fight, and a Perfect Fit card
+on top after a shuffle. One rule change: a card added "to the bottom" by other effects joins the unknown part of the
+pile instead of staying at the bottom.
+
 Each segment records the seed numbers its inputs drew, the one current when it started, and whether that one was a
 fresh draw (a Continue). The verifier knows S, so it re-derives each seed at the same input and replays the same
 randomness. A client without S can't: nothing it holds says what the next input will bring.
@@ -464,6 +472,14 @@ randomness. A client without S can't: nothing it holds says what the next input 
   hit is fixed only once the input that causes it is committed.
 - **Choices:** four more ranked runs (Silent ×2, Defect, Necrobinder; 8 quit-and-continues) drew 82 seeds at
   choices: 68 inside actions, 13 inside hooks, 1 blocking. 144 checks in 316 s, all ok.
+- **Draw order:** before each End Turn the bot logged the top five draw-pile cards, which is what a memory reader
+  would predict for the next hand. Unranked, that prediction was the exact next hand on 69 of 73 turns. Ranked, it
+  was right on 2 of 228 turns (three runs); the partial overlap is chance, since starter decks are mostly duplicates.
+  The three ranked runs (Silent and Defect with 7 quit-and-continues, and an Ironclad victory) pass all 123 checks.
+  One check first failed because the replay runner could check a room too early. When the End Turn itself won the
+  fight (Defect's orbs fire at the end of the turn), an idle action executor reported "finished" before it had
+  picked up the End Turn. The runner now waits for that action to start. 162 unranked checks still pass with the
+  fixed runner.
 - **Wrong secret:** RK-C checked with another secret goes off course at the first checksum after the first input, in
   every segment tried (6 game starts before I stopped it; each off-course replay waits out its idle timer).
 - **Save-scumming no longer rerolls into the same fight.** Unranked, quitting mid-fight on floor 1 gives the same
@@ -477,9 +493,6 @@ randomness. A client without S can't: nothing it holds says what the next input 
 
 ### What this doesn't cover yet
 
-- **Within one input, the order is still fixed.** The draw pile is shuffled once; after a shuffle, a memory reader
-  knows the next draws until the next input reseeds things. Drawing a random card at draw time (the "bag" model in
-  the design) closes that.
 - **`UpFront` work done at run start** (every act's rooms, ancients, relic bags) still comes from the run seed. It needs
   to be rolled lazily, on entry, from the seed current then.
 - **The server stand-in** lives in the game process. A real one keeps the counter and secret, releases seed `k` only
@@ -494,5 +507,5 @@ randomness. A client without S can't: nothing it holds says what the next input 
 4. ~~Whole-run log~~: done (parts 5 to 7), through acts 2–3, bosses, victory, Crystal Sphere and save and quit.
    Next: real (non-bot) runs with the new recorder; `tools/logview.py` shows what it logs while you play.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
-6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too. Next: a draw
-   pile rolled at draw time, lazy `UpFront` generation, and a real seed server.
+6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
+   has no hidden order. Next: lazy `UpFront` generation, and a real seed server.

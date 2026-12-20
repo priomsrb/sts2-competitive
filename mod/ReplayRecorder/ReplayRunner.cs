@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Assets;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
@@ -121,6 +122,14 @@ internal static class ReplayRunner
                     rm.ActionQueueSet.EnqueueWithoutSynchronizing(action);
                     if (action is EndPlayerTurnAction || action is ReadyToBeginEnemyTurnAction)
                     {
+                        // The executor may be idle for a moment before it picks the action up, and an idle executor
+                        // reports "finished" at once; a fight won by the end of turn would then be checked too early.
+                        var waitStart = DateTime.UtcNow;
+                        while (action.State is GameActionState.None or GameActionState.WaitingForExecution
+                               && (DateTime.UtcNow - waitStart).TotalSeconds < 10)
+                        {
+                            await Frame(tree);
+                        }
                         await rm.ActionExecutor.FinishedExecutingActions();
                     }
                     else if (action is VoteToMoveToNextActAction)
