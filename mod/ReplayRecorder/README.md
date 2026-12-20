@@ -26,3 +26,15 @@ Under the game's profile folder (`%APPDATA%\SlayTheSpire2\<platform>\<user id>\p
   act, floor, HP, and whether combat was still in progress when it was written.
 
 Check the game log (`%APPDATA%\SlayTheSpire2\logs\godot.log`) for lines starting with `[ReplayRecorder]`.
+
+## Checking replays
+
+Run a copy of the game (not the one you play from, whose `mods/` DLL is locked while it runs) with:
+
+```
+SlayTheSpire2.exe --headless --replay-check="C:\path\to\replays" [--replay-timescale=8]
+```
+
+Every `.mcr` under the folder is played back and each state checksum compared with the recorded one. Results go to
+`replay-check-results.json` in that folder (`ok`, `diverged`, `incomplete` or `error` per fight), then the game
+quits. All saves are blocked while the check runs.

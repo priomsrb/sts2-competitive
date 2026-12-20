@@ -87,13 +87,45 @@ grab-bag population need separate patches to defer them.
 - `nomods` command-line argument skips mod loading.
 - `affects_gameplay` feeds `GetGameplayRelevantModNameList()` (used to match mods in co-op).
 
+## Part 2: recording and headless playback
+
+**Result: both recorded fights replay headless with every state checksum matching** (25/25 and 26/26, seed
+`W7ZHNPEVQPRD`, Ironclad A0, v0.111.1), about 5 seconds per fight at `Engine.TimeScale` 8.
+
+### What was built
+
+- `mod/ReplayRecorder` records: after every single-player combat it archives the game's own `replays/latest.mcr`
+  to `replays/archive/<seed>/NNN_actA_floorFF.mcr` with an `index.jsonl` line (sha256, character, ascension,
+  act, floor, HP).
+- The same mod verifies: `--replay-check=<folder>` (and optional `--replay-timescale=<n>`) plays every `.mcr`
+  under the folder from the main menu, compares each checksum the game generates against the recorded one,
+  writes `replay-check-results.json` and quits. Run with `--headless`.
+
+### Findings
+
+- **The game's own replay loop (`NMultiplayerTest.RunReplay`) stalls after turn 2.** It queues the next turn's
+  card plays as soon as `EndPlayerTurnAction` finishes, but the end of turn runs in later phases, during which the
+  action queue cancels player actions (`isCancellingPlayerDrivenCombatActions`). Those plays and the next end
+  turn are cancelled, so playback stops. `ReplayRunner` copies the loop and, before queuing a play-phase action
+  after an end turn, waits until the round number has advanced, it is the player's side again and the queue is
+  no longer cancelling. With that, nothing is cancelled and all checksums are reached.
+- **Modded play has its own save folder** (`steam/<id>/modded/`, seeded once from the unmodded saves). A ranked mod
+  would give players separate saves and unlocks; the design's player-experience section should say so.
+- **The verifier needs its own pinned game copy** (`game-ref/<version>/`), because a running game locks the DLL in
+  its `mods/` folder. Running the exe directly also needs `steam_appid.txt` (2868840); without it Steam init fails
+  and a blocking popup appears before mods load.
+- **Verifier runs still touch the player's Steam save folder.** The mod blocks every save during a check (run,
+  profile, prefs, progress, settings, run history and the replay write), and the main saves stay byte-identical.
+  But Steam cloud sync at startup refreshes `prefs.save.backup` / `progress.save.backup` and can recreate
+  `modded/profile.save`. A real verifier must run under its own OS user or a Steam-less build so it has no player
+  profile at all.
+
 ## Next steps
 
-1. **Recorder mod** (`mod/`): a minimal mod targeting `net9.0` that references `sts2.dll`, `GodotSharp.dll` and
-   `0Harmony.dll` from the game folder; enables `CombatReplayWriter` for every combat in single-player and writes
-   each replay to disk.
-2. **Playback check:** load those replays through the same path as `RunReplay`, under `--headless`, and confirm
-   zero checksum divergences across many real combats.
-3. **Whole-run log:** extend recording to out-of-combat actions and choices, then confirm a full run can be replayed
+1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
+2. **Many real combats:** record a few full runs (different characters, elites, bosses, potions) and confirm zero
+   divergences across all of them.
+3. **Isolated verifier profile:** run the verifier where it cannot see any player's saves.
+4. **Whole-run log:** extend recording to out-of-combat actions and choices, then confirm a full run can be replayed
    from the starting seed.
-4. Test the `MonsterModel.Rng` → `Rng.Chaotic` fallback and the `Niche` stream for hidden non-determinism.
+5. Test the `MonsterModel.Rng` → `Rng.Chaotic` fallback and the `Niche` stream for hidden non-determinism.
