@@ -270,7 +270,7 @@ internal static class ReplayCheck
             }
 
             SceneTree tree = NGame.Instance!.GetTree();
-            var run = ReplayRunner.RunAsync(replay, tree);
+            var run = ReplayRunner.RunAsync(replay, tree, EventChoices.ReadSidecar(file));
             var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(TimeoutSeconds)));
             if (finished != run)
             {

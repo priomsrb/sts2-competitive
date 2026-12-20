@@ -88,6 +88,7 @@ internal static class WriteReplayPatch
             string fileName = $"{seq:000}_act{act}_floor{floor:00}.mcr";
             string target = Path.Combine(runDir, fileName);
             File.Copy(latest, target, overwrite: false);
+            EventChoices.WriteSidecar(target);
 
             var player = state?.Players.FirstOrDefault();
             var entry = new
@@ -106,6 +107,7 @@ internal static class WriteReplayPatch
                 maxHp = player?.Creature.MaxHp,
                 stopRecording,
                 combatInProgress = CombatManager.Instance.IsInProgress,
+                eventChoices = EventChoices.SinceSnapshot.Count,
             };
             File.AppendAllText(Path.Combine(archiveRoot, "index.jsonl"), JsonSerializer.Serialize(entry) + "\n");
             Log.Info($"[{ReplayRecorderMod.Id}] archived {entry.file}");

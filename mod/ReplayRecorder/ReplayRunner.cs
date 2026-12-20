@@ -1,4 +1,6 @@
+using MegaCrit.Sts2.Core.Logging;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
@@ -27,7 +29,7 @@ internal static class ReplayRunner
 {
     public static int EventsQueued;
 
-    public static async Task RunAsync(CombatReplay replay, SceneTree tree, int playerIndex = 0)
+    public static async Task RunAsync(CombatReplay replay, SceneTree tree, IReadOnlyList<EventChoice>? eventChoices = null, int playerIndex = 0)
     {
         EventsQueued = 0;
         RunState runState = RunState.FromSerializable(replay.serializableRun);
@@ -51,10 +53,22 @@ internal static class ReplayRunner
         {
             await Frame(tree);
         }
+        await ReplayEventChoices(rm, tree, eventChoices);
 
         int? roundAtEndTurn = null;
+        bool verbose = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("replay-verbose");
+        if (verbose)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] start room: {replay.serializableRun.PreFinishedRoom?.RoomType} " +
+                     $"current room now: {runState.CurrentRoom?.GetType().Name}, combat in progress: {CombatManager.Instance.IsInProgress}");
+        }
         foreach (CombatReplayEvent e in replay.events)
         {
+            if (verbose)
+            {
+                Log.Info($"[{ReplayRecorderMod.Id}] event {e.eventType}: action={e.action?.GetType().Name} hook={e.hookId} choice={e.choiceId} " +
+                         $"room={runState.CurrentRoom?.GetType().Name} combat={CombatManager.Instance.IsInProgress}");
+            }
             switch (e.eventType)
             {
                 case CombatReplayEventType.GameAction:
@@ -115,6 +129,65 @@ internal static class ReplayRunner
     }
 
     private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+
+    /// <summary>
+    /// Makes the event option choices that the recording made between entering the room and the fight starting.
+    /// An option is found by its text key when possible, else by index.
+    /// </summary>
+    private static async Task ReplayEventChoices(RunManager rm, SceneTree tree, IReadOnlyList<EventChoice>? choices)
+    {
+        if (choices == null || choices.Count == 0)
+        {
+            return;
+        }
+        foreach (EventChoice choice in choices)
+        {
+            var started = DateTime.UtcNow;
+            int index = -1;
+            while ((DateTime.UtcNow - started).TotalSeconds < 10)
+            {
+                var options = rm.EventSynchronizer.GetLocalEvent().CurrentOptions;
+                index = FindOption(options.Select(o => o.TextKey).ToList(), choice);
+                if (index >= 0)
+                {
+                    break;
+                }
+                await Frame(tree);
+            }
+            if (index < 0)
+            {
+                throw new InvalidOperationException($"event option {choice.TextKey} (index {choice.Index}) never became available");
+            }
+            Log.Info($"[{ReplayRecorderMod.Id}] choosing event option {index}: {choice.TextKey}");
+            rm.EventSynchronizer.ChooseLocalOption(index);
+            await rm.EventSynchronizer.AwaitPendingOptionTasks();
+        }
+        var waitStart = DateTime.UtcNow;
+        while (!CombatManager.Instance.IsInProgress && (DateTime.UtcNow - waitStart).TotalSeconds < 10)
+        {
+            await Frame(tree);
+        }
+        while (rm.ActionExecutor.IsPaused)
+        {
+            await Frame(tree);
+        }
+    }
+
+    private static int FindOption(IReadOnlyList<string> keys, EventChoice choice)
+    {
+        if (!string.IsNullOrEmpty(choice.TextKey))
+        {
+            for (int i = 0; i < keys.Count; i++)
+            {
+                if (keys[i] == choice.TextKey || choice.TextKey.StartsWith(keys[i] + ".", StringComparison.Ordinal))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+        return choice.Index < keys.Count ? choice.Index : -1;
+    }
 }
 
 /// <summary>Counts game actions the game cancels during a replay check; any cancel means playback went wrong.</summary>
@@ -131,4 +204,5 @@ internal static class CountCancelsPatch
             MegaCrit.Sts2.Core.Logging.Log.Info($"[{ReplayRecorderMod.Id}] action cancelled during replay: {__instance}");
         }
     }
+
 }
