@@ -11,7 +11,7 @@ namespace Sts2Competitive.ReplayRecorder;
 [HarmonyPatch(typeof(Cmd))]
 internal static class SkipWaitsPatch
 {
-    private static bool Skip => ReplayCheck.Active && ReplayCheck.FastMode == "waits";
+    private static bool Skip => (ReplayCheck.Active && ReplayCheck.FastMode == "waits") || BotRun.Active;
 
     [HarmonyPatch(nameof(Cmd.Wait), typeof(float), typeof(System.Threading.CancellationToken), typeof(bool))]
     [HarmonyPrefix]
@@ -45,5 +45,5 @@ internal static class SkipWaitsPatch
 [HarmonyPatch(typeof(MegaCrit.Sts2.Core.Nodes.Vfx.Utilities.NHitStop), nameof(MegaCrit.Sts2.Core.Nodes.Vfx.Utilities.NHitStop.DoHitStop))]
 internal static class SkipHitStopPatch
 {
-    private static bool Prefix() => !ReplayCheck.Active;
+    private static bool Prefix() => !ReplayCheck.Active && !BotRun.Active;
 }

@@ -116,12 +116,12 @@ internal static class WriteReplayPatch
         }
     }
 
-    private static string Globalize(string path) =>
+    internal static string Globalize(string path) =>
         path.StartsWith("user://", StringComparison.Ordinal) || path.StartsWith("res://", StringComparison.Ordinal)
             ? ProjectSettings.GlobalizePath(path)
             : path;
 
-    private static string SafeFileName(string name)
+    internal static string SafeFileName(string name)
     {
         foreach (char c in Path.GetInvalidFileNameChars())
         {

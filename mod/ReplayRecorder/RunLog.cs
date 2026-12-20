@@ -1,0 +1,405 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Merchant;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Replay;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;
+using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Rooms;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
+
+namespace Sts2Competitive.ReplayRecorder;
+
+/// <summary>One local input that doesn't go through the action queue, at its place in the segment's event stream.</summary>
+/// <param name="Pos">Number of replay events recorded before this input.</param>
+/// <param name="Kind">event, reward, rewardSkip, rest, relic, relicNone (skip), shop.</param>
+internal sealed record RunInput(int Pos, string Kind, int Index, string Key);
+
+/// <summary>
+/// Whole-run recording. The game's combat replay only records while a fight is in progress and stops when it ends.
+/// This keeps the same recording running for the whole room (rewards, potions, map moves included) and writes one
+/// segment per room: the run state at room entry, every action and choice until the next room begins, and a sidecar
+/// with the local inputs that don't go through the action queue. Consecutive segments chain: a verifier replays a
+/// segment and compares the state it reaches with the next segment's starting state.
+/// </summary>
+internal static class RunLog
+{
+    internal static readonly List<RunInput> Inputs = new();
+    private static int _segmentAct;
+    private static int _segmentFloor;
+    private static readonly object Gate = new();
+
+    /// <summary>On in normal single-player play; off in check mode and with --runlog=off.</summary>
+    public static bool Enabled =>
+        !ReplayCheck.Active && CommandLineHelper.GetValue("runlog") != "off" &&
+        RunManager.Instance?.NetService?.Type == NetGameType.Singleplayer;
+
+    internal static CombatReplay? CurrentReplay(CombatReplayWriter writer) =>
+        Traverse.Create(writer).Field("_replay").GetValue<CombatReplay>();
+
+    internal static int CurrentPos()
+    {
+        var writer = RunManager.Instance?.CombatReplayWriter;
+        return writer == null ? -1 : CurrentReplay(writer)?.events.Count ?? -1;
+    }
+
+    public static void AddInput(string kind, int index, string key = "")
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+        int pos = CurrentPos();
+        if (pos < 0)
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] {kind} input outside a recording");
+            return;
+        }
+        Inputs.Add(new RunInput(pos, kind, index, key));
+    }
+
+    /// <summary>Called as a room's recording starts (the run state snapshot is taken).</summary>
+    public static void OnSegmentStarted()
+    {
+        Inputs.Clear();
+        var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
+        _segmentAct = (state?.CurrentActIndex ?? -1) + 1;
+        _segmentFloor = state?.TotalFloor ?? -1;
+    }
+
+    /// <summary>Writes the segment being recorded to the archive.</summary>
+    public static void ArchiveSegment(CombatReplay replay, string endReason)
+    {
+        var rm = RunManager.Instance;
+        var state = ReplayRecorderMod.RunStateProperty?.GetValue(rm) as RunState;
+        string latest = WriteReplayPatch.Globalize(SaveManager.Instance.GetProfileScopedPath("replays/latest.mcr"));
+        string archiveRoot = Path.Combine(Path.GetDirectoryName(latest)!, "archive");
+        string seed = state?.Rng.StringSeed ?? "unknown-seed";
+        string runDir = Path.Combine(archiveRoot, WriteReplayPatch.SafeFileName(seed), "segments");
+        lock (Gate)
+        {
+            Directory.CreateDirectory(runDir);
+            int seq = Directory.GetFiles(runDir, "*.mcr").Length + 1;
+            string target = Path.Combine(runDir, $"{seq:000}_act{_segmentAct}_floor{_segmentFloor:00}.mcr");
+            var writer = new PacketWriter();
+            writer.Write(replay.Anonymized());
+            File.WriteAllBytes(target, writer.Buffer.AsSpan(0, writer.BytePosition).ToArray());
+            File.WriteAllText(target + ".inputs.json", JsonSerializer.Serialize(new { endReason, inputs = Inputs }));
+            var player = state?.Players.FirstOrDefault();
+            var entry = new
+            {
+                recordedAtUtc = DateTime.UtcNow.ToString("O"),
+                file = Path.GetFileName(target),
+                kind = "segment",
+                endReason,
+                sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))).ToLowerInvariant(),
+                bytes = new FileInfo(target).Length,
+                seed,
+                character = player?.Character.Id.Entry,
+                ascension = state?.AscensionLevel,
+                gameMode = state?.GameMode.ToString(),
+                act = _segmentAct,
+                floor = _segmentFloor,
+                events = replay.events.Count,
+                checksums = replay.checksumData.Count,
+                inputs = Inputs.Count,
+                hp = player?.Creature.CurrentHp,
+                maxHp = player?.Creature.MaxHp,
+            };
+            File.AppendAllText(Path.Combine(runDir, "segments.jsonl"), JsonSerializer.Serialize(entry) + "\n");
+            Log.Info($"[{ReplayRecorderMod.Id}] archived segment {entry.file} ({endReason}, {entry.events} events, {entry.inputs} inputs)");
+        }
+    }
+}
+
+// ---- Keep recording outside fights -------------------------------------------------------------------------------
+
+[HarmonyPatch(typeof(CombatReplayWriter), "RecordGameAction")]
+internal static class RecordActionsOutsideCombatPatch
+{
+    private static bool Prefix(CombatReplayWriter __instance, GameAction gameAction)
+    {
+        if (!RunLog.Enabled || CombatManager.Instance.IsInProgress || !__instance.IsEnabled)
+        {
+            return true;
+        }
+        CombatReplay? replay = RunLog.CurrentReplay(__instance);
+        if (replay == null)
+        {
+            return false;
+        }
+        if (gameAction is GenericHookGameAction hook)
+        {
+            replay.events.Add(new CombatReplayEvent
+            {
+                playerId = gameAction.OwnerId,
+                eventType = CombatReplayEventType.HookAction,
+                hookId = hook.HookId,
+                gameActionType = hook.ActionType,
+            });
+        }
+        else if (gameAction.RecordableToReplay)
+        {
+            replay.events.Add(new CombatReplayEvent
+            {
+                playerId = gameAction.OwnerId,
+                eventType = CombatReplayEventType.GameAction,
+                action = gameAction.ToNetAction(),
+            });
+        }
+        else
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] unrecordable action outside combat: {gameAction}");
+        }
+        return false;
+    }
+}
+
+[HarmonyPatch(typeof(CombatReplayWriter), "RecordActionResume")]
+internal static class RecordResumesOutsideCombatPatch
+{
+    private static bool Prefix(CombatReplayWriter __instance, uint actionId)
+    {
+        if (!RunLog.Enabled || CombatManager.Instance.IsInProgress || !__instance.IsEnabled)
+        {
+            return true;
+        }
+        RunLog.CurrentReplay(__instance)?.events.Add(new CombatReplayEvent
+        {
+            eventType = CombatReplayEventType.ResumeAction,
+            actionId = actionId,
+        });
+        return false;
+    }
+}
+
+[HarmonyPatch(typeof(CombatReplayWriter), "RecordPlayerChoice")]
+internal static class RecordChoicesOutsideCombatPatch
+{
+    private static bool Prefix(CombatReplayWriter __instance, Player player, uint choiceId, NetPlayerChoiceResult result)
+    {
+        if (!RunLog.Enabled || CombatManager.Instance.IsInProgress || !__instance.IsEnabled)
+        {
+            return true;
+        }
+        RunLog.CurrentReplay(__instance)?.events.Add(new CombatReplayEvent
+        {
+            eventType = CombatReplayEventType.PlayerChoice,
+            playerId = player.NetId,
+            choiceId = choiceId,
+            playerChoiceResult = result,
+        });
+        return false;
+    }
+}
+
+/// <summary>
+/// The game stops recording when a fight ends; keep the recording running until the room is left. On run cleanup the
+/// game writes whatever is being recorded to latest.mcr (and the per-fight archive copies it): only let that happen
+/// for a fight that was still going, not for a whole room segment.
+/// </summary>
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.WriteReplay))]
+internal static class KeepRecordingAfterCombatPatch
+{
+    internal static bool CombatEndedInSegment;
+
+    [HarmonyPriority(Priority.First)]
+    private static bool Prefix(RunManager __instance, ref bool stopRecording)
+    {
+        if (!RunLog.Enabled || !stopRecording)
+        {
+            return true;
+        }
+        if (!__instance.IsCleaningUp)
+        {
+            stopRecording = false;
+            CombatEndedInSegment = true;
+            return true;
+        }
+        var writer = __instance.CombatReplayWriter;
+        bool fightInSegment = writer != null && RunLog.CurrentReplay(writer)?.checksumData.Count > 0;
+        if (fightInSegment && !CombatEndedInSegment)
+        {
+            return true;
+        }
+        writer?.StopRecording();
+        return false;
+    }
+}
+
+/// <summary>A new room's snapshot is about to be taken: archive the segment that just ended, then start a new one.</summary>
+[HarmonyPatch(typeof(CombatReplayWriter), nameof(CombatReplayWriter.RecordInitialState))]
+internal static class SegmentBoundaryPatch
+{
+    private static void Prefix(CombatReplayWriter __instance)
+    {
+        try
+        {
+            if (RunLog.Enabled && __instance.IsEnabled && RunLog.CurrentReplay(__instance) is { } replay)
+            {
+                RunLog.ArchiveSegment(replay, "next-room");
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] failed to archive segment: {e}");
+        }
+    }
+
+    private static void Postfix()
+    {
+        KeepRecordingAfterCombatPatch.CombatEndedInSegment = false;
+        RunLog.OnSegmentStarted();
+    }
+}
+
+/// <summary>The run is being torn down (save and quit, abandon, or the run ended): archive the open segment.</summary>
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.CleanUp))]
+internal static class SegmentOnCleanUpPatch
+{
+    private static void Prefix(RunManager __instance)
+    {
+        try
+        {
+            var writer = __instance.CombatReplayWriter;
+            if (RunLog.Enabled && writer is { IsEnabled: true } && RunLog.CurrentReplay(writer) is { } replay)
+            {
+                RunLog.ArchiveSegment(replay, "cleanup");
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] failed to archive final segment: {e}");
+        }
+    }
+}
+
+// ---- Local inputs that don't go through the action queue ---------------------------------------------------------
+
+[HarmonyPatch(typeof(EventSynchronizer), nameof(EventSynchronizer.ChooseLocalOption))]
+internal static class LogEventOptionPatch
+{
+    private static void Prefix(EventSynchronizer __instance, int index)
+    {
+        var options = __instance.GetLocalEvent().CurrentOptions;
+        RunLog.AddInput("event", index, index < options.Count ? options[index].TextKey : "");
+    }
+}
+
+[HarmonyPatch(typeof(RewardsSetSynchronizer), nameof(RewardsSetSynchronizer.SelectLocalReward))]
+internal static class LogRewardPatch
+{
+    private static void Prefix(RewardsSetSynchronizer __instance, Reward reward)
+    {
+        int index = -1;
+        try
+        {
+            index = RunInputs.TopRewardsSet(__instance)?.Rewards.IndexOf(reward) ?? -1;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] couldn't find reward index: {e.Message}");
+        }
+        RunLog.AddInput("reward", index, reward.GetType().Name);
+    }
+}
+
+[HarmonyPatch(typeof(RewardsSetSynchronizer), nameof(RewardsSetSynchronizer.SkipLocalRewardsSet))]
+internal static class LogRewardSkipPatch
+{
+    private static void Prefix() => RunLog.AddInput("rewardSkip", -1);
+}
+
+[HarmonyPatch(typeof(RestSiteSynchronizer), nameof(RestSiteSynchronizer.ChooseLocalOption))]
+internal static class LogRestOptionPatch
+{
+    private static void Prefix(RestSiteSynchronizer __instance, int index)
+    {
+        var options = __instance.GetLocalOptions();
+        RunLog.AddInput("rest", index, index < options.Count ? options[index].GetType().Name : "");
+    }
+}
+
+[HarmonyPatch(typeof(TreasureRoomRelicSynchronizer), nameof(TreasureRoomRelicSynchronizer.PickRelicLocally))]
+internal static class LogRelicPickPatch
+{
+    private static void Prefix(int? index) => RunLog.AddInput(index.HasValue ? "relic" : "relicNone", index ?? -1);
+}
+
+[HarmonyPatch(typeof(MerchantEntry), nameof(MerchantEntry.OnTryPurchaseWrapper))]
+internal static class LogShopPurchasePatch
+{
+    private static void Prefix(MerchantEntry __instance, MerchantInventory? inventory)
+    {
+        if (ReplayCheck.Active)
+        {
+            return;
+        }
+        MerchantInventory? inv = inventory ?? RunInputs.LocalInventory();
+        int index = inv?.AllEntries.ToList().IndexOf(__instance) ?? -1;
+        RunLog.AddInput("shop", index, __instance.GetType().Name);
+    }
+}
+
+/// <summary>Lookups shared by recording and playback of inputs.</summary>
+internal static class RunInputs
+{
+    public static RewardsSet? TopRewardsSet(RewardsSetSynchronizer sync)
+    {
+        var t = Traverse.Create(sync);
+        object? localPlayer = t.Property("LocalPlayer").GetValue();
+        object? state = t.Method("GetRewardStateForPlayer", new[] { typeof(Player) }).GetValue(localPlayer);
+        var stack = Traverse.Create(state).Field("rewardsStack").GetValue() as IList;
+        if (stack == null || stack.Count == 0)
+        {
+            return null;
+        }
+        return Traverse.Create(stack[stack.Count - 1]).Field("set").GetValue<RewardsSet>();
+    }
+
+    public static List<RunInput>? ReadSidecar(string mcrPath)
+    {
+        string path = mcrPath + ".inputs.json";
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.GetProperty("inputs").EnumerateArray()
+            .Select(e => new RunInput(e.GetProperty("Pos").GetInt32(), e.GetProperty("Kind").GetString()!,
+                e.GetProperty("Index").GetInt32(), e.GetProperty("Key").GetString() ?? ""))
+            .ToList();
+    }
+
+    public static string? ReadEndReason(string mcrPath)
+    {
+        string path = mcrPath + ".inputs.json";
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.TryGetProperty("endReason", out var r) ? r.GetString() : null;
+    }
+
+    public static MerchantInventory? LocalInventory()
+    {
+        var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
+        return (state?.CurrentRoom as MerchantRoom)?.GetLocalInventory();
+    }
+}

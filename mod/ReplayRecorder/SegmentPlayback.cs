@@ -1,0 +1,277 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Multiplayer.Replay;
+using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
+
+namespace Sts2Competitive.ReplayRecorder;
+
+/// <summary>
+/// Plays the local inputs of a whole-room segment (see <see cref="RunLog"/>) at their recorded places, and captures
+/// the run state the game reaches when it enters the next room, to compare with the next segment's starting state.
+/// </summary>
+internal static class SegmentPlayback
+{
+    public static SerializableRun? NextRoomState;
+    public static int InputsPlayed;
+    public static string? LastInputError;
+    private const double InputWaitSeconds = 15;
+
+    public static void Reset()
+    {
+        NextRoomState = null;
+        InputsPlayed = 0;
+        LastInputError = null;
+    }
+
+    public static async Task PlayInput(RunManager rm, SceneTree tree, RunInput input)
+    {
+        await Settle(rm, tree);
+        Log.Info($"[{ReplayRecorderMod.Id}] input {input.Kind} {input.Index} {input.Key} at event {input.Pos}");
+        switch (input.Kind)
+        {
+            case "event":
+            {
+                int index = await WaitFor(tree, () =>
+                {
+                    var keys = rm.EventSynchronizer.GetLocalEvent().CurrentOptions.Select(o => o.TextKey).ToList();
+                    return FindOption(keys, input);
+                }, i => i >= 0, $"event option {input.Key}");
+                rm.EventSynchronizer.ChooseLocalOption(index);
+                break;
+            }
+            case "reward":
+            {
+                RewardsSet set = await WaitFor(tree, () => RunInputs.TopRewardsSet(rm.RewardsSetSynchronizer)!,
+                    s => s != null && s.Rewards.Count > input.Index, $"reward {input.Index} ({input.Key})");
+                Reward reward = set.Rewards[input.Index];
+                if (reward.GetType().Name != input.Key)
+                {
+                    throw new InvalidOperationException($"reward {input.Index} is {reward.GetType().Name}, recorded {input.Key}");
+                }
+                TaskHelper.RunSafely(rm.RewardsSetSynchronizer.SelectLocalReward(reward));
+                break;
+            }
+            case "rewardSkip":
+                await WaitFor(tree, () => RunInputs.TopRewardsSet(rm.RewardsSetSynchronizer)!, s => s != null, "rewards to skip");
+                rm.RewardsSetSynchronizer.SkipLocalRewardsSet();
+                break;
+            case "rest":
+            {
+                var options = await WaitFor(tree, () => rm.RestSiteSynchronizer.GetLocalOptions(),
+                    o => o.Count > input.Index, $"rest option {input.Index}");
+                if (options[input.Index].GetType().Name != input.Key)
+                {
+                    throw new InvalidOperationException($"rest option {input.Index} is {options[input.Index].GetType().Name}, recorded {input.Key}");
+                }
+                TaskHelper.RunSafely(rm.RestSiteSynchronizer.ChooseLocalOption(input.Index));
+                break;
+            }
+            case "relic":
+                rm.TreasureRoomRelicSynchronizer.PickRelicLocally(input.Index);
+                break;
+            case "relicNone":
+                rm.TreasureRoomRelicSynchronizer.PickRelicLocally(null);
+                break;
+            case "shop":
+            {
+                var inventory = await WaitFor(tree, () => RunInputs.LocalInventory()!, i => i != null, "shop inventory");
+                var entries = inventory.AllEntries.ToList();
+                if (input.Index < 0 || input.Index >= entries.Count || entries[input.Index].GetType().Name != input.Key)
+                {
+                    throw new InvalidOperationException($"shop entry {input.Index} ({input.Key}) not found");
+                }
+                TaskHelper.RunSafely(entries[input.Index].OnTryPurchaseWrapper(inventory));
+                break;
+            }
+            default:
+                throw new InvalidOperationException($"unknown input kind {input.Kind}");
+        }
+        InputsPlayed++;
+        await Settle(rm, tree);
+    }
+
+    /// <summary>Lets queued actions finish and the UI catch up before the next input.</summary>
+    private static async Task Settle(RunManager rm, SceneTree tree)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            await Frame(tree);
+        }
+        var start = DateTime.UtcNow;
+        while (rm.ActionExecutor.IsPaused && (DateTime.UtcNow - start).TotalSeconds < 2)
+        {
+            await Frame(tree);
+        }
+    }
+
+    private static async Task<T> WaitFor<T>(SceneTree tree, Func<T> get, Func<T, bool> ready, string what)
+    {
+        var start = DateTime.UtcNow;
+        Exception? last = null;
+        while ((DateTime.UtcNow - start).TotalSeconds < InputWaitSeconds)
+        {
+            try
+            {
+                T value = get();
+                if (ready(value))
+                {
+                    return value;
+                }
+            }
+            catch (Exception e)
+            {
+                last = e;
+            }
+            await Frame(tree);
+        }
+        throw new TimeoutException($"{what} never became available{(last != null ? ": " + last.Message : "")}");
+    }
+
+    private static int FindOption(IReadOnlyList<string> keys, RunInput input)
+    {
+        if (!string.IsNullOrEmpty(input.Key))
+        {
+            for (int i = 0; i < keys.Count; i++)
+            {
+                if (keys[i] == input.Key || input.Key.StartsWith(keys[i] + ".", StringComparison.Ordinal))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+        return input.Index < keys.Count ? input.Index : -1;
+    }
+
+    private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+
+    /// <summary>Paths where two run states differ, as JSON, at most <paramref name="max"/>.</summary>
+    public static List<string> Diff(SerializableRun expected, SerializableRun actual, int max = 12)
+    {
+        using var a = JsonDocument.Parse(JsonSerializationUtility.ToJson(expected));
+        using var b = JsonDocument.Parse(JsonSerializationUtility.ToJson(actual));
+        var diffs = new List<string>();
+        Compare(a.RootElement, b.RootElement, "$", diffs, max);
+        return diffs;
+    }
+
+    private static readonly HashSet<string> Volatile = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "run_time", "save_time", "start_time", "platform_type", "build_id",
+    };
+
+    private static void Compare(JsonElement a, JsonElement b, string path, List<string> diffs, int max)
+    {
+        if (diffs.Count >= max)
+        {
+            return;
+        }
+        if (a.ValueKind != b.ValueKind)
+        {
+            diffs.Add($"{path}: {Short(a)} -> {Short(b)}");
+            return;
+        }
+        switch (a.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var prop in a.EnumerateObject())
+                {
+                    if (Volatile.Contains(prop.Name))
+                    {
+                        continue;
+                    }
+                    if (b.TryGetProperty(prop.Name, out var other))
+                    {
+                        Compare(prop.Value, other, $"{path}.{prop.Name}", diffs, max);
+                    }
+                    else
+                    {
+                        diffs.Add($"{path}.{prop.Name}: missing in replay");
+                    }
+                }
+                foreach (var prop in b.EnumerateObject())
+                {
+                    if (!Volatile.Contains(prop.Name) && !a.TryGetProperty(prop.Name, out _))
+                    {
+                        diffs.Add($"{path}.{prop.Name}: only in replay");
+                    }
+                }
+                break;
+            case JsonValueKind.Array:
+            {
+                int n = Math.Max(a.GetArrayLength(), b.GetArrayLength());
+                if (a.GetArrayLength() != b.GetArrayLength())
+                {
+                    diffs.Add($"{path}: length {a.GetArrayLength()} -> {b.GetArrayLength()}");
+                }
+                for (int i = 0; i < Math.Min(a.GetArrayLength(), b.GetArrayLength()); i++)
+                {
+                    Compare(a[i], b[i], $"{path}[{i}]", diffs, max);
+                }
+                break;
+            }
+            default:
+                if (a.GetRawText() != b.GetRawText())
+                {
+                    diffs.Add($"{path}: {Short(a)} -> {Short(b)}");
+                }
+                break;
+        }
+    }
+
+    private static string Short(JsonElement e)
+    {
+        string s = e.GetRawText();
+        return s.Length > 80 ? s[..80] + "…" : s;
+    }
+}
+
+/// <summary>During a check, keep the state the game reaches when it enters the next room.</summary>
+[HarmonyPatch(typeof(CombatReplayWriter), nameof(CombatReplayWriter.RecordInitialState))]
+internal static class CaptureNextRoomStatePatch
+{
+    private static void Prefix(SerializableRun serializableRun)
+    {
+        if (ReplayCheck.Active && SegmentPlayback.NextRoomState == null && ReplayRunner.PlaybackStarted)
+        {
+            SegmentPlayback.NextRoomState = serializableRun;
+        }
+    }
+}
+
+/// <summary>
+/// A card reward shows its pick screen to the local player and waits for a click, even in a replay; during a check,
+/// treat the player as remote while the reward starts, so the pick comes from the recorded choice instead.
+/// </summary>
+[HarmonyPatch(typeof(CardReward), "OnSelect")]
+internal static class CardRewardFromRecordingPatch
+{
+    internal static bool Forcing;
+    private static void Prefix() => Forcing = ReplayCheck.Active;
+    private static void Postfix() => Forcing = false;
+}
+
+[HarmonyPatch(typeof(LocalContext), nameof(LocalContext.IsMe), typeof(Player))]
+internal static class LocalContextIsMePatch
+{
+    private static bool Prefix(ref bool __result)
+    {
+        if (CardRewardFromRecordingPatch.Forcing)
+        {
+            __result = false;
+            return false;
+        }
+        return true;
+    }
+}

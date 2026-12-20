@@ -167,6 +167,11 @@ internal static class ReplayCheck
 
             foreach (string file in files)
             {
+                if (Path.GetFileName(Path.GetDirectoryName(file)) == "segments" && Path.GetFileName(file).StartsWith("001_", StringComparison.Ordinal))
+                {
+                    results.Add(await FreshStart.Check(folder, file));
+                    await NGame.Instance!.ReturnToMainMenu();
+                }
                 results.Add(await CheckOne(folder, file));
                 await NGame.Instance!.ReturnToMainMenu();
                 if (CommandLineHelper.GetValue("replay-cleanup") != "off")
@@ -269,12 +274,51 @@ internal static class ReplayCheck
         }
     }
 
+    /// <summary>
+    /// After a room segment's events and inputs are played, the game should move on to the next room and reach exactly
+    /// the state the next segment starts from.
+    /// </summary>
+    private static async Task<(string, List<string>)> CheckNextRoomState(SceneTree tree, string file, string? endReason, DateTime started)
+    {
+        if (endReason == "cleanup")
+        {
+            return ("run left here (save and quit, or run over)", new());
+        }
+        string? next = Directory.GetFiles(Path.GetDirectoryName(file)!, "*.mcr")
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .FirstOrDefault(f => string.CompareOrdinal(Path.GetFileName(f), Path.GetFileName(file)) > 0);
+        if (next == null)
+        {
+            return ("no next segment", new());
+        }
+        var waitStart = DateTime.UtcNow;
+        while (SegmentPlayback.NextRoomState == null && (DateTime.UtcNow - waitStart).TotalSeconds < IdleSeconds * 2
+               && (DateTime.UtcNow - started).TotalSeconds < TimeoutSeconds)
+        {
+            await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        if (SegmentPlayback.NextRoomState == null)
+        {
+            return ("next room not reached", new());
+        }
+        var reader = new PacketReader();
+        reader.Reset(File.ReadAllBytes(next));
+        SerializableRun expectedState = reader.Read<CombatReplay>().serializableRun;
+        var diffs = SegmentPlayback.Diff(expectedState, SegmentPlayback.NextRoomState);
+        return (diffs.Count == 0 ? "matches next segment" : "diverged", diffs);
+    }
+
     private static async Task<object> CheckOne(string folder, string file)
     {
         Matched = Mismatched = Unknown = 0;
         CountCancelsPatch.Cancelled = 0;
         ChaosProbe.MonsterFallbacks = 0;
         Divergences.Clear();
+        SegmentPlayback.Reset();
+        List<RunInput>? inputs = RunInputs.ReadSidecar(file);
+        string? endReason = RunInputs.ReadEndReason(file);
+        string stateCheck = inputs == null ? "not a segment" : "not checked";
+        List<string> stateDiffs = new();
         string relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
         int expected = -1;
         int events = -1;
@@ -297,7 +341,7 @@ internal static class ReplayCheck
             }
 
             SceneTree tree = NGame.Instance!.GetTree();
-            var run = ReplayRunner.RunAsync(replay, tree, EventChoices.ReadSidecar(file));
+            var run = ReplayRunner.RunAsync(replay, tree, EventChoices.ReadSidecar(file), inputs: inputs);
             var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(TimeoutSeconds)));
             if (finished != run)
             {
@@ -328,8 +372,12 @@ internal static class ReplayCheck
                 await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }
 
-            status = Mismatched > 0 || Unknown > 0 ? "diverged"
-                : Matched < expected ? "incomplete"
+            if (inputs != null)
+            {
+                (stateCheck, stateDiffs) = await CheckNextRoomState(tree, file, endReason, started);
+            }
+            status = Mismatched > 0 || Unknown > 0 || stateCheck == "diverged" ? "diverged"
+                : Matched < expected || stateCheck == "next room not reached" ? "incomplete"
                 : "ok";
         }
         catch (Exception e)
@@ -348,6 +396,11 @@ internal static class ReplayCheck
             unknownIds = Unknown,
             events,
             eventsQueued = ReplayRunner.EventsQueued,
+            inputs = inputs?.Count,
+            inputsPlayed = SegmentPlayback.InputsPlayed,
+            endReason,
+            stateCheck,
+            stateDiffs,
             cancelledActions = CountCancelsPatch.Cancelled,
             divergences = Divergences.Take(5).ToList(),
             seconds = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),

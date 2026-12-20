@@ -239,12 +239,50 @@ state checks between rooms too. The approach that fits what exists:
 The per-input server seed in the design slots in at the same points: each recorded input is where the server would
 release the next seed.
 
+## Part 5: whole-run log (built, not yet tested on a real run)
+
+### Design
+
+The game already snapshots the run (the same state a save file holds) every time it enters a map point, Neow's room
+included. Its combat recording just stops between fights. The mod now keeps that recording running for the whole room
+and archives one **segment per room** in `archive/<seed>/segments/`:
+
+- `NNN_actA_floorFF.mcr`: the snapshot at room entry plus every action, hook, resume and player choice until the next
+  room's snapshot. Potions, map moves and card-reward picks are all ordinary actions or choices, so they are captured as is.
+- `NNN_….mcr.inputs.json`: the local inputs that bypass the action queue, each tagged with its position in the
+  event stream. These are event options, reward picks and skips, rest-site options, treasure relic picks and shop purchases.
+- `segments.jsonl`: one line per segment (hash, floor, HP, event and input counts, why it ended).
+
+Segments chain. The verifier replays a segment, lets the game walk into the next room, and compares the state it
+reaches with the next segment's snapshot, field by field (only timestamps are ignored). The first segment (Neow) is
+also checked against a **fresh run**: a new run is built from the recorded seed, character, ascension, acts,
+modifiers and unlocks, and its first-room state must equal the recording's. Together these say the whole run follows
+from the seed and the recorded inputs. Neither an edited save nor a replayed fight can slip in between rooms.
+
+### Gaps and caveats
+
+- A save-and-quit ends a segment ("cleanup"); the continued run starts a new one from the save. The server must
+  check that the continued snapshot equals the state the previous segment would have reached. That is the same
+  next-room comparison, but the playback has to stop at the quit point.
+- Shop purchases bypass every synchronizer, so the mod hooks `MerchantEntry.OnTryPurchaseWrapper` directly.
+  Anything else that changes state through a local-only path would be missed in the same way. Any such gap shows up
+  as a next-room state mismatch, not as a silent pass.
+- The unlock state comes from the player's profile and shapes card and relic pools. A competitive server should
+  require a fixed unlock state (everything unlocked), and the fresh-start check enforces whatever it is given.
+- Card-reward picks wait for a UI click even in replay mode; during checks the mod treats the player as remote while
+  a card reward opens, so the recorded choice is used.
+
+### Test data
+
+Auto mode blocked launching the game's built-in AutoSlay bot (`tools/botrun.py`, `--bot-run=SEED`) to generate
+test runs in a private profile, so the recorder and playback still need a real recorded run.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
 2. **Many real combats:** Ironclad and Necrobinder wins verified; record runs with the other characters and confirm zero
    divergences across all of them.
 3. ~~Event-started fights~~, ~~crash handling~~ and ~~isolated verifier profile~~: done (part 4).
-4. **Whole-run log:** one snapshot at run start, and record the message-based synchronizers (rewards, rest sites,
-   shops, events) as in the table above. Then confirm a full run replays from its starting seed.
+4. **Whole-run log:** recorder, segment playback, next-room and fresh-start checks are built (part 5). Still to do:
+   record a real run (or a bot run) and get every segment to `matches next segment`.
 5. Repeat the clock-RNG probe once non-combat rooms replay, and check the `Niche` stream.

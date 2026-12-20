@@ -58,3 +58,16 @@ process if the game dies or hangs:
 ```
 python tools/verify.py --game game-ref\v0.111.1\SlayTheSpire2.exe --out results.json C:\path\to\replays
 ```
+
+## Whole-run segments
+
+In single-player play the mod also writes one segment per room to `archive/<seed>/segments/` (turn off with
+`--runlog=off`). Check them with:
+
+    python tools/verify.py --game <exe> --out results.json --segments <archive>/<seed>
+
+Each segment is replayed with its recorded inputs. Its result has `stateCheck`: `matches next segment` when the
+game reaches exactly the next segment's starting state. The first segment also gets a `fresh-start` result, which
+compares it with a brand-new run built from the same seed.
+
+`tools/botrun.py` plays whole test runs with the game's AutoSlay bot (`--bot-run=SEED`) in a private profile.

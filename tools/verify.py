@@ -23,6 +23,14 @@ from pathlib import Path
 READY_LINE = "for jobs"
 
 
+def isolated_env(work: Path) -> dict:
+    """Environment that gives the game a private user folder under work/appdata, seeded with settings.save only."""
+    appdata = work / "appdata"
+    appdata.mkdir(parents=True, exist_ok=True)
+    Verifier._seed_settings(appdata)
+    return {**os.environ, "APPDATA": str(appdata)}
+
+
 class Verifier:
     def __init__(self, game: Path, work: Path, timescale: str, isolate: bool = True, extra_args: list[str] | None = None):
         self.game = game
@@ -31,10 +39,7 @@ class Verifier:
         if isolate:
             # Godot finds its user data folder through APPDATA, so this gives the verifier its own empty profile
             # instead of the player's saves.
-            appdata = work / "appdata"
-            appdata.mkdir(parents=True, exist_ok=True)
-            self.env = {**os.environ, "APPDATA": str(appdata)}
-            self._seed_settings(appdata)
+            self.env = isolated_env(work)
         self.work = work
         self.timescale = timescale
         self.inbox = work / "inbox"
@@ -128,11 +133,14 @@ def main() -> int:
                         help="extra argument for the game, e.g. --game-arg=--replay-chaotic-seed=1 (repeatable)")
     parser.add_argument("--no-isolate", action="store_true",
                         help="use the normal save folder instead of a private one under --work")
+    parser.add_argument("--segments", action="store_true",
+                        help="check whole-run room segments (segments/ folders) instead of per-fight replays")
     parser.add_argument("--simulate-crash", type=int, metavar="N",
                         help="testing: kill the game 1 s into the first attempt of fight N (1-based)")
     args = parser.parse_args()
 
-    replays = sorted(p for d in args.replay_dirs for p in d.rglob("*.mcr") if p.name != "latest.mcr")
+    replays = sorted(p for d in args.replay_dirs for p in d.rglob("*.mcr")
+                     if p.name != "latest.mcr" and (p.parent.name == "segments") == args.segments)
     if not replays:
         print("no replays found", file=sys.stderr)
         return 2

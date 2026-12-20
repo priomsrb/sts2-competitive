@@ -29,9 +29,14 @@ internal static class ReplayRunner
 {
     public static int EventsQueued;
 
-    public static async Task RunAsync(CombatReplay replay, SceneTree tree, IReadOnlyList<EventChoice>? eventChoices = null, int playerIndex = 0)
+    /// <summary>True once the recorded starting room has been loaded and playback of its events has begun.</summary>
+    public static bool PlaybackStarted;
+
+    public static async Task RunAsync(CombatReplay replay, SceneTree tree, IReadOnlyList<EventChoice>? eventChoices = null, int playerIndex = 0,
+        IReadOnlyList<RunInput>? inputs = null)
     {
         EventsQueued = 0;
+        PlaybackStarted = false;
         RunState runState = RunState.FromSerializable(replay.serializableRun);
         ulong netId = runState.Players[playerIndex].NetId;
         RunManager rm = RunManager.Instance;
@@ -53,7 +58,12 @@ internal static class ReplayRunner
         {
             await Frame(tree);
         }
-        await ReplayEventChoices(rm, tree, eventChoices);
+        PlaybackStarted = true;
+        if (inputs == null)
+        {
+            await ReplayEventChoices(rm, tree, eventChoices);
+        }
+        int nextInput = 0;
 
         int? roundAtEndTurn = null;
         bool verbose = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("replay-verbose");
@@ -62,8 +72,17 @@ internal static class ReplayRunner
             Log.Info($"[{ReplayRecorderMod.Id}] start room: {replay.serializableRun.PreFinishedRoom?.RoomType} " +
                      $"current room now: {runState.CurrentRoom?.GetType().Name}, combat in progress: {CombatManager.Instance.IsInProgress}");
         }
-        foreach (CombatReplayEvent e in replay.events)
+        for (int pos = 0; pos <= replay.events.Count; pos++)
         {
+            while (inputs != null && nextInput < inputs.Count && inputs[nextInput].Pos <= pos)
+            {
+                await SegmentPlayback.PlayInput(rm, tree, inputs[nextInput++]);
+            }
+            if (pos == replay.events.Count)
+            {
+                break;
+            }
+            CombatReplayEvent e = replay.events[pos];
             if (verbose)
             {
                 Log.Info($"[{ReplayRecorderMod.Id}] event {e.eventType}: action={e.action?.GetType().Name} hook={e.hookId} choice={e.choiceId} " +
