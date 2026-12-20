@@ -434,6 +434,12 @@ player quits and continues. Then:
 - the RNGs the game builds from the run seed while that input runs (each monster's AI, each event, each encounter's
   monster roll) have the seed mixed in.
 
+A choice inside an action (pick a card to exhaust or discard, discover one of three, choose a relic) draws one too.
+The game signals the end of a choice once the answer is known, both live (from the screen) and in a replay (from the
+log), and before the answer is used. The mod draws there, in the three choice contexts that do the work (blocking,
+action and hook; the branching one only passes the call on). The options shown come from the seed before the choice;
+whatever the answer then leads to comes from a seed drawn after it.
+
 A decision is a recordable action the player chose (card plays, potions, End Turn, map votes, console commands in
 multiplayer form), one of the local inputs the recorder logs (event options, rewards, rest sites, treasure, shop, Crystal
 Sphere), or a Continue. The game's automatic follow-ups are left out: `ReadyToBeginEnemyTurnAction` after End Turn
@@ -456,6 +462,8 @@ randomness. A client without S can't: nothing it holds says what the next input 
   targeting: lightning orbs (176 Zap, Dualcast, Tesla Coil and similar plays, plus every end-of-turn lightning hit)
   and Bouncing Flask (32 plays). All of it comes from `CombatTargets`, which each input reseeds, so which enemy gets
   hit is fixed only once the input that causes it is committed.
+- **Choices:** four more ranked runs (Silent ×2, Defect, Necrobinder; 8 quit-and-continues) drew 82 seeds at
+  choices: 68 inside actions, 13 inside hooks, 1 blocking. 144 checks in 316 s, all ok.
 - **Wrong secret:** RK-C checked with another secret goes off course at the first checksum after the first input, in
   every segment tried (6 game starts before I stopped it; each off-course replay waits out its idle timer).
 - **Save-scumming no longer rerolls into the same fight.** Unranked, quitting mid-fight on floor 1 gives the same
@@ -469,10 +477,6 @@ randomness. A client without S can't: nothing it holds says what the next input 
 
 ### What this doesn't cover yet
 
-- **Choices inside an action** (pick a card to exhaust, discover one of three). A live choice is used the moment it's
-  made, while a replay feeds it in from the log earlier, so drawing a seed there needs a different hook. Until then,
-  the results of each option come from the seed of the action that opened the choice, and a memory reader could see
-  them before choosing.
 - **Within one input, the order is still fixed.** The draw pile is shuffled once; after a shuffle, a memory reader
   knows the next draws until the next input reseeds things. Drawing a random card at draw time (the "bag" model in
   the design) closes that.
@@ -490,5 +494,5 @@ randomness. A client without S can't: nothing it holds says what the next input 
 4. ~~Whole-run log~~: done (parts 5 to 7), through acts 2–3, bosses, victory, Crystal Sphere and save and quit.
    Next: real (non-bot) runs with the new recorder; `tools/logview.py` shows what it logs while you play.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
-6. **Ranked randomness:** per-input seeds work and verify (part 8). Next: seeds for choices inside actions, a draw
+6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too. Next: a draw
    pile rolled at draw time, lazy `UpFront` generation, and a real seed server.

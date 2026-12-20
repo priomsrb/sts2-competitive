@@ -277,3 +277,22 @@ internal static class SeedNewRunPatch
 {
     private static void Prefix() => InputSeeds.ResetForNewRun();
 }
+
+/// <summary>
+/// A choice inside an action (pick a card to exhaust, discover one of three, choose a relic) is an input too. The game
+/// signals the choice's end once the answer is known, both live (from the screen) and in a replay (from the log), and
+/// before the answer is used, so what the choice leads to comes from a seed drawn after it was made.
+/// <see cref="BranchingPlayerChoiceContext"/> only forwards to one of these, so it isn't patched itself.
+/// </summary>
+[HarmonyPatch]
+internal static class SeedOnChoicePatch
+{
+    private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new[]
+    {
+        AccessTools.Method(typeof(BlockingPlayerChoiceContext), nameof(PlayerChoiceContext.SignalPlayerChoiceEnded)),
+        AccessTools.Method(typeof(GameActionPlayerChoiceContext), nameof(PlayerChoiceContext.SignalPlayerChoiceEnded)),
+        AccessTools.Method(typeof(HookPlayerChoiceContext), nameof(PlayerChoiceContext.SignalPlayerChoiceEnded)),
+    };
+
+    private static void Prefix(PlayerChoiceContext __instance) => InputSeeds.Advance("choice:" + __instance.GetType().Name);
+}
