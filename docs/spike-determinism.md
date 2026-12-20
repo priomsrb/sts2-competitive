@@ -420,6 +420,14 @@ it and the retried room passed.
 For ranked play the log shows every quit and what it threw away, so the server can count them, or refuse a run
 that quit mid-fight.
 
+## Real run 3: a Defect victory
+
+48 rooms, all verified except the act 3 shop. There the player bought a card and also used the card-removal
+service, but the recording had only the purchase: the removal entry has its own purchase method, which the recorder
+didn't patch. The replay therefore ended with one more card and 37 more gold. The recorder now logs removals too, and
+playback finds the removal entry by type; the card picked comes from the choice already recorded with the room's
+events. With the missing input added by hand to a copy of the run, all 49 checks pass.
+
 ## Part 8: fresh randomness after every input (ranked-mode prototype)
 
 ### What it does

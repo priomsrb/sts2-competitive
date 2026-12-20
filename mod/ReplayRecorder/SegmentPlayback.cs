@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Helpers;
@@ -113,6 +114,13 @@ internal static class SegmentPlayback
             {
                 var inventory = await WaitFor(tree, () => RunInputs.LocalInventory()!, i => i != null, "shop inventory");
                 var entries = inventory.AllEntries.ToList();
+                if (input.Key == nameof(MerchantCardRemovalEntry))
+                {
+                    var removal = inventory.CardRemovalEntry
+                                  ?? throw new InvalidOperationException("shop has no card removal entry");
+                    TaskHelper.RunSafely(removal.OnTryPurchaseWrapper(inventory));
+                    break;
+                }
                 if (input.Index < 0 || input.Index >= entries.Count || entries[input.Index].GetType().Name != input.Key)
                 {
                     throw new InvalidOperationException($"shop entry {input.Index} ({input.Key}) not found");

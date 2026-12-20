@@ -435,6 +435,21 @@ internal static class LogShopPurchasePatch
     }
 }
 
+/// <summary>
+/// The card-removal service has its own purchase method (it hides the base one rather than overriding it), so it needs
+/// its own patch. The card picked for removal goes through the choice sync and is recorded with the replay's events.
+/// </summary>
+[HarmonyPatch(typeof(MerchantCardRemovalEntry), nameof(MerchantCardRemovalEntry.OnTryPurchaseWrapper))]
+internal static class LogShopCardRemovalPatch
+{
+    private static void Prefix(MerchantCardRemovalEntry __instance, MerchantInventory? inventory)
+    {
+        MerchantInventory? inv = inventory ?? RunInputs.LocalInventory();
+        int index = inv?.AllEntries.ToList().IndexOf(__instance) ?? -1;
+        RunLog.AddInput("shop", index, nameof(MerchantCardRemovalEntry));
+    }
+}
+
 /// <summary>Lookups shared by recording and playback of inputs.</summary>
 internal static class RunInputs
 {
