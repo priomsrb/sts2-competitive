@@ -76,7 +76,18 @@ compares it with a brand-new run built from the same seed.
 
 Bot options (pass with `botrun.py --game-arg=...`): `--bot-survive` queues `block 999` each turn as a recorded
 action so runs reach acts 2–3; `--bot-direct-console=gold_77` runs a console command directly at fight 2, the
-unrecorded single-player way, as a tamper test the verifier must catch.
+unrecorded single-player way, as a tamper test the verifier must catch. `--bot-save-quit=fight@F,rewards@F,map@F` saves
+and quits at those points on floor F and continues the run; `--bot-edit-save=N` adds N gold to the save before
+continuing (another tamper test). A quit segment passes when the continued run starts from exactly the last save it
+made.
 
 Both tools start the game with `--force-steam=off`, and the mod blocks Steam Cloud writes and Steam stat updates
 while a check or bot run is active, so test games never touch the player's Steam account.
+
+## Live log viewer
+
+    python tools/logview.py
+
+then open http://127.0.0.1:8765 while you play. The left side lists the rooms recorded for your newest run (how each
+ended, events, checksums, HP, recorded inputs); the right side follows the recorder's lines in the game's log, plus
+rewards, run starts and errors. It only reads files and only this PC can open it.

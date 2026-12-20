@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Recorder log</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e3de;
+    --accent: #2f6fb2; --ok: #2e7d4f; --warn: #a86b00; --bad: #b3261e; --game: #7a5aa6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33332f;
+            --accent: #6fa8e6; --ok: #5cbf86; --warn: #e0a84a; --bad: #ef7a72; --game: #b79be0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+  .meta { font-size: 13px; color: var(--muted); }
+  .meta b { color: var(--ink); font-weight: 600; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px 20px; height: calc(100vh - 56px); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } section { max-height: 70vh; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-height: 0; }
+  section h2 { font-size: 13px; font-weight: 600; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  section h2 span { font-weight: 400; color: var(--muted); }
+  .scroll { overflow: auto; flex: 1; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 500; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td { white-space: nowrap; }
+  td.inputs { white-space: normal; min-width: 180px; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; }
+  th.num { text-align: right; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .tag.quit { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  .tag.win { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+  .tag.loss { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+  .inputs { color: var(--muted); font-size: 12px; }
+  tr.new td { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background: color-mix(in srgb, var(--accent) 18%, transparent); } to { background: transparent; } }
+  #feed { font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 6px 0; }
+  .ln { padding: 1px 14px; white-space: pre-wrap; word-break: break-word; }
+  .ln .src { display: inline-block; width: 64px; color: var(--muted); }
+  .ln.game .src { color: var(--game); }
+  .ln.warn { color: var(--warn); }
+  .ln.error { color: var(--bad); }
+  .ln.input { color: var(--accent); }
+  .empty { padding: 24px 14px; color: var(--muted); }
+  label { font-weight: 400; color: var(--muted); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Recorder log</h1>
+  <span class="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></span>
+  <span class="meta" id="runMeta"></span>
+</header>
+<main>
+  <section>
+    <h2>Rooms recorded <span id="segCount"></span></h2>
+    <div class="scroll" id="segScroll">
+      <table>
+        <thead><tr><th>#</th><th>Where</th><th>Ended</th><th class="num">Events</th><th class="num">Checks</th><th class="num">HP</th><th>Inputs</th></tr></thead>
+        <tbody id="segs"></tbody>
+      </table>
+      <div class="empty" id="segEmpty">No rooms recorded yet. Start or continue a run with the recorder mod installed.</div>
+    </div>
+  </section>
+  <section>
+    <h2>Live log <label><input type="checkbox" id="follow" checked> follow</label></h2>
+    <div class="scroll" id="feedScroll"><div id="feed"></div><div class="empty" id="feedEmpty">Waiting for the game's log…</div></div>
+  </section>
+</main>
+<script>
+let offset = 0, logPath = null, known = new Set(), first = true;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function endTag(s) {
+  if (s.endReason === "end-state") return s.victory ? '<span class="tag win">victory</span>' : '<span class="tag loss">run over</span>';
+  if (s.endReason === "cleanup") return '<span class="tag quit">quit</span>';
+  if (s.endReason === "next-room") return '<span class="tag">next room</span>';
+  if (s.endReason === "victory") return '<span class="tag win">won</span>';
+  if (s.endReason === "defeat") return '<span class="tag loss">died</span>';
+  return `<span class="tag">${esc(s.endReason || "open")}</span>`;
+}
+
+function renderSegments(segs) {
+  $("segEmpty").style.display = segs.length ? "none" : "block";
+  $("segCount").textContent = segs.length ? `${segs.length} file${segs.length > 1 ? "s" : ""}` : "";
+  const scroller = $("segScroll");
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 30;
+  $("segs").innerHTML = segs.map(s => {
+    const n = s.file.slice(0, 3);
+    const isNew = !first && !known.has(s.file);
+    const where = s.file.endsWith("_end.mcr") ? "end of run" : (s.act != null ? `Act ${s.act} · F${s.floor}` : esc(s.file));
+    const hp = s.hp != null ? `${s.hp}/${s.maxHp}` : "";
+    const inputs = s.inputs.length ? esc(s.inputs.join(", ")) : "";
+    return `<tr class="${isNew ? "new" : ""}" title="${esc(s.file)}"><td>${n}</td><td>${where}</td><td>${endTag(s)}</td>` +
+           `<td class="num">${s.events ?? ""}</td><td class="num">${s.checksums ?? ""}</td><td class="num">${hp}</td>` +
+           `<td class="inputs">${inputs}</td></tr>`;
+  }).join("");
+  segs.forEach(s => known.add(s.file));
+  if (atBottom || first) scroller.scrollTop = scroller.scrollHeight;
+}
+
+function addLines(lines) {
+  if (!lines.length) return;
+  $("feedEmpty").style.display = "none";
+  const feed = $("feed");
+  const frag = document.createDocumentFragment();
+  for (const l of lines) {
+    const div = document.createElement("div");
+    const kind = l.level !== "info" ? l.level : (l.text.startsWith("logged input") ? "input" : "");
+    div.className = `ln ${l.src} ${kind}`;
+    div.innerHTML = `<span class="src">${l.src === "game" ? "game" : "recorder"}</span>${esc(l.text)}`;
+    frag.appendChild(div);
+  }
+  feed.appendChild(frag);
+  while (feed.childNodes.length > 3000) feed.removeChild(feed.firstChild);
+  if ($("follow").checked) $("feedScroll").scrollTop = $("feedScroll").scrollHeight;
+}
+
+async function tick() {
+  try {
+    const r = await fetch(`/api/state?offset=${offset}`, { cache: "no-store" });
+    const d = await r.json();
+    if (d.log !== logPath) { logPath = d.log; offset = 0; $("feed").innerHTML = ""; }
+    else { offset = d.offset; addLines(d.lines); }
+    if (first && d.offset) { offset = d.offset; addLines(d.lines); }
+    const live = d.logUpdated && d.now - d.logUpdated < 10;
+    $("dot").className = "dot" + (live ? " live" : "");
+    $("statusText").textContent = !d.log ? "No game log found" : live ? "Game running" : "Game idle";
+    const s = d.segments[0];
+    $("runMeta").innerHTML = d.run ? `Run <b>${esc(d.run)}</b>` + (s && s.character ? ` · ${esc(s.character.toLowerCase())}` : "") +
+      (s && s.ascension != null ? ` · ascension ${s.ascension}` : "") : "";
+    renderSegments(d.segments);
+    first = false;
+  } catch (e) {
+    $("dot").className = "dot";
+    $("statusText").textContent = "Viewer stopped";
+  }
+  setTimeout(tick, 1000);
+}
+tick();
+</script>
+</body>
+</html>

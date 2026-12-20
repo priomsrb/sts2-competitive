@@ -113,6 +113,16 @@ internal static class FairBot
             {
                 rm.ActionQueueSynchronizer.RequestEnqueue(new EndPlayerTurnAction(player, turn));
             }
+            if (CombatManager.Instance.IsInProgress && BotSaveQuit.Due("fight"))
+            {
+                await Idle(ct);
+                await BotSaveQuit.QuitAndContinue("mid-fight");
+                // The continued run restarts the fight from the room's save, with a new player object.
+                await Until(() => CombatManager.Instance.IsInProgress, ct, 30, "continued combat to start");
+                player = LocalContext.GetMe(rm.DebugOnlyGetState())!;
+                lastTurn = 0;
+                started = DateTime.UtcNow;
+            }
         }
     }
 

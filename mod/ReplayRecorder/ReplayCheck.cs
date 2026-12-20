@@ -300,15 +300,32 @@ internal static class ReplayCheck
     /// After a room segment's events and inputs are played, the game should move on to the next room and reach exactly
     /// the state the next segment starts from.
     /// </summary>
+    private static SerializableRun ReadSnapshot(string file)
+    {
+        var reader = new PacketReader();
+        reader.Reset(File.ReadAllBytes(file));
+        return reader.Read<CombatReplay>().serializableRun;
+    }
+
     private static async Task<(string, List<string>)> CheckNextRoomState(SceneTree tree, string file, string? endReason, DateTime started)
     {
-        if (endReason == "cleanup")
-        {
-            return ("run left here (save and quit, or run over)", new());
-        }
         string? next = Directory.GetFiles(Path.GetDirectoryName(file)!, "*.mcr")
             .OrderBy(f => f, StringComparer.Ordinal)
             .FirstOrDefault(f => string.CompareOrdinal(Path.GetFileName(f), Path.GetFileName(file)) > 0);
+        if (endReason == "cleanup")
+        {
+            if (next == null || next.EndsWith("_end.mcr", StringComparison.Ordinal))
+            {
+                return ("run left here", new());
+            }
+            // Save and quit: the continued run must start from the last save this segment made (or, with none, from
+            // the room-entry save, which is this segment's own start). Anything after that save is thrown away.
+            SerializableRun saved = SegmentPlayback.LastSave ?? ReadSnapshot(file);
+            var quitDiffs = SegmentPlayback.Diff(ReadSnapshot(next), saved);
+            return (quitDiffs.Count == 0
+                ? $"continued run matches its save ({(SegmentPlayback.LastSave == null ? "room entry" : "saved in room")})"
+                : "continued run diverged", quitDiffs);
+        }
         if (next == null)
         {
             return ("no next segment", new());
@@ -411,7 +428,7 @@ internal static class ReplayCheck
             {
                 (stateCheck, stateDiffs) = await CheckNextRoomState(tree, file, endReason, started);
             }
-            status = Mismatched > 0 || Unknown > 0 || stateCheck == "diverged" ? "diverged"
+            status = Mismatched > 0 || Unknown > 0 || stateCheck is "diverged" or "continued run diverged" ? "diverged"
                 : Matched < expected || stateCheck == "next room not reached" ? "incomplete"
                 : "ok";
         }
@@ -433,6 +450,7 @@ internal static class ReplayCheck
             eventsQueued = ReplayRunner.EventsQueued,
             inputs = inputs?.Count,
             inputsPlayed = SegmentPlayback.InputsPlayed,
+            savesSeen = SegmentPlayback.SavesSeen,
             endReason,
             stateCheck,
             stateDiffs,

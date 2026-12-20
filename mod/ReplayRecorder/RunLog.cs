@@ -74,6 +74,7 @@ internal static class RunLog
             return;
         }
         Inputs.Add(new RunInput(pos, kind, index, key));
+        Log.Info($"[{ReplayRecorderMod.Id}] logged input: {kind} {index} {key} (after event {pos})");
     }
 
     /// <summary>Called as a room's recording starts (the run state snapshot is taken).</summary>
@@ -84,6 +85,11 @@ internal static class RunLog
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
         _segmentAct = (state?.CurrentActIndex ?? -1) + 1;
         _segmentFloor = state?.TotalFloor ?? -1;
+        if (Enabled)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] segment started: act {_segmentAct}, floor {_segmentFloor}, " +
+                     $"{state?.CurrentRoom?.RoomType.ToString() ?? "map"}");
+        }
     }
 
     /// <summary>Writes the run's final state as <c>NNN_end.mcr</c>: what the last segment must lead to.</summary>
@@ -529,6 +535,41 @@ internal static class LogSphereCellPatch
         if (!ReplayCheck.Active)
         {
             RunLog.AddInput("sphereCell", clickedCell.X * 1000 + clickedCell.Y, $"{clickedCell.X},{clickedCell.Y}");
+        }
+    }
+}
+
+
+/// <summary>
+/// A continued run (save and quit, then Continue) starts from its save file. The segment it opens records exactly that
+/// save, finished-room rewards included, so the verifier starts the segment the way the game did, and can check that
+/// the save is what the quit segment left behind.
+/// </summary>
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpSavedSingleplayer))]
+internal static class NoteContinuedRunPatch
+{
+    internal static SerializableRun? LoadedSave;
+
+    private static void Prefix(SerializableRun save)
+    {
+        if (!ReplayCheck.Active)
+        {
+            LoadedSave = SegmentPlayback.Copy(save);
+        }
+    }
+}
+
+[HarmonyPatch(typeof(CombatReplayWriter), nameof(CombatReplayWriter.RecordInitialState))]
+internal static class ContinuedRunSnapshotPatch
+{
+    [HarmonyPriority(Priority.First)]
+    private static void Prefix(ref SerializableRun serializableRun)
+    {
+        if (NoteContinuedRunPatch.LoadedSave is { } save && !ReplayCheck.Active)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] continued run: the segment starts from the loaded save");
+            serializableRun = save;
+            NoteContinuedRunPatch.LoadedSave = null;
         }
     }
 }

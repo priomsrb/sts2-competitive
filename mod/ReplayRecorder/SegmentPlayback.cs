@@ -23,6 +23,10 @@ namespace Sts2Competitive.ReplayRecorder;
 internal static class SegmentPlayback
 {
     public static SerializableRun? NextRoomState;
+
+    /// <summary>The last run save the game made during this playback (what a save and quit would leave behind).</summary>
+    public static SerializableRun? LastSave;
+    public static int SavesSeen;
     public static int InputsPlayed;
     public static string? LastInputError;
     private const double InputWaitSeconds = 15;
@@ -43,6 +47,8 @@ internal static class SegmentPlayback
     public static void Reset()
     {
         NextRoomState = null;
+        LastSave = null;
+        SavesSeen = 0;
         InputsPlayed = 0;
         LastInputError = null;
     }
@@ -271,6 +277,8 @@ internal static class SegmentPlayback
     private static readonly HashSet<string> Volatile = new(StringComparer.OrdinalIgnoreCase)
     {
         "run_time", "save_time", "start_time", "win_time", "platform_type", "build_id",
+        // Not in the game's packet format, so replay files never carry it; save files do.
+        "can_modify",
         // The player's pen marks on the map: no effect on play.
         "map_drawings",
     };
@@ -389,6 +397,23 @@ internal static class CaptureEndStatePatch
         if (ReplayCheck.Active && SegmentPlayback.NextRoomState == null && ReplayRunner.PlaybackStarted)
         {
             SegmentPlayback.NextRoomState = SegmentPlayback.Copy(__result);
+        }
+    }
+}
+
+
+/// <summary>During checks, note each run save the game makes, as the save file would hold it.</summary>
+[HarmonyPatch(typeof(SaveManager), nameof(SaveManager.SaveRun), new[] { typeof(MegaCrit.Sts2.Core.Rooms.AbstractRoom), typeof(bool) })]
+internal static class CaptureRunSavePatch
+{
+    // Before the check-mode guard that skips the save itself.
+    [HarmonyPriority(Priority.First)]
+    private static void Prefix(MegaCrit.Sts2.Core.Rooms.AbstractRoom? preFinishedRoom)
+    {
+        if (ReplayCheck.Active && ReplayRunner.PlaybackStarted && RunManager.Instance.DebugOnlyGetState() != null)
+        {
+            SegmentPlayback.LastSave = SegmentPlayback.Copy(RunManager.Instance.ToSave(preFinishedRoom));
+            SegmentPlayback.SavesSeen++;
         }
     }
 }

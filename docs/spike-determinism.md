@@ -311,7 +311,7 @@ Fixes needed along the way:
 - **Runs without Neow** start on the map. The fresh-start check makes the same first map move before comparing.
 - **The end of a run** (`RunManager.OnEnded`) closes the last segment and writes the final state as `NNN_end.mcr`.
 
-Crystal Sphere and runs into acts 2–3 are covered in part 6. Save-and-quit continuations aren't covered yet.
+Crystal Sphere and runs into acts 2–3 are covered in part 6. Save and quit is covered in part 7.
 
 ## Part 6: full runs, bosses, victory and tampering
 
@@ -373,12 +373,59 @@ and added to a Steam stat (The Architect damage). Both tools now start the game 
 mod drops every Steam Cloud write and stat update while a check or bot run is active. Runs since then leave the
 cloud folder untouched.
 
+## Part 7: save and quit
+
+### What the game saves
+
+The run is saved at three points: on entering a room, after a won fight (with the room marked finished, so its
+rewards come back on Continue), and after a finished event. Nothing else saves. Quitting writes nothing; Continue
+loads the last save and re-enters that room. So:
+
+- **Quit mid-fight:** the fight restarts from the room-entry save, with the same RNG state, so the same draws and
+  enemy moves. This is the save-scum the design's per-input server seeds exist for.
+- **Quit after a won fight, rewards taken or not:** the rewards are offered again, but whatever was claimed after the
+  save is undone (gold and cards included). A revert, not a duplicate.
+- **Quit after a shop, treasure room or most events:** these are saved only on entry, so the room starts over and
+  purchases or picks made there are undone.
+
+### Recording and checking
+
+- **Recording:** a quit ends the segment ("cleanup"). On Continue, the new segment's starting snapshot is the save the
+  game loaded, finished-room rewards included. The verifier already starts a segment the way Continue does, so the
+  continued segment replays like any other.
+- **Checking a quit segment:** replay it and note every run save the game makes on the way. The last one, or the
+  room-entry state if there was none, must equal the continued segment's snapshot. Everything after that save (a
+  half-played fight, rewards claimed) is dropped, exactly as the game drops it.
+- **Fix needed:** the verifier's guard that skips save writes during checks ran before the capture. The capture now
+  runs first. Map points' `can_modify` flag isn't in the game's packet format, so replay files never carry it while
+  save files do; the comparison ignores it.
+
+### Test runs
+
+`--bot-save-quit=fight@F,rewards@F,map@F` makes the bot quit at those points on floor F and continue the way the
+main menu does. The bot's own loop holds the run's state object, which a continue replaces, so with this option the
+mod runs a copy of that loop that re-reads the run each room. `--bot-edit-save=N` adds N gold to the save between
+quitting and continuing: a hand-edited save file.
+
+Two runs quit 29 times: 7 mid-fight, 6 on the rewards screen and 16 after a finished room. All 29 continued runs
+match the save their quit segment left: 16 from a save made in the room, 13 from the room-entry save. Every other
+room in those runs passes the usual checks.
+
+The edited save is caught: the continued run starts with 218 gold where the quit segment's last save had 118.
+
+Everything together (the act-1 runs, the full runs, the save-and-quit runs and both tamper runs): 323 checks in 743 s.
+All 321 honest checks pass and both tampers are caught. The game crashed once along the way; the supervisor restarted
+it and the retried room passed.
+
+For ranked play the log shows every quit and what it threw away, so the server can count them, or refuse a run
+that quit mid-fight.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
 2. **Many real combats:** Ironclad and Necrobinder wins verified; record runs with the other characters and confirm zero
    divergences across all of them.
 3. ~~Event-started fights~~, ~~crash handling~~ and ~~isolated verifier profile~~: done (part 4).
-4. ~~Whole-run log~~: done (parts 5 and 6), through acts 2–3, bosses, victory and Crystal Sphere. Next:
-   save-and-quit continuations, and real (non-bot) runs with the new recorder.
+4. ~~Whole-run log~~: done (parts 5 to 7), through acts 2–3, bosses, victory, Crystal Sphere and save and quit.
+   Next: real (non-bot) runs with the new recorder; `tools/logview.py` shows what it logs while you play.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
