@@ -92,6 +92,10 @@ grab-bag population need separate patches to defer them.
 **Result: both recorded fights replay headless with every state checksum matching** (25/25 and 26/26, seed
 `W7ZHNPEVQPRD`, Ironclad A0, v0.111.1), about 5 seconds per fight at `Engine.TimeScale` 8.
 
+**Then a full winning run:** all 20 combats of an Ironclad A0 win (seed `5ECGLD27Q7GA`, floors 2 to 48, Act 3
+boss included) replay with every checksum matching: 22 of 22 fights and 653 checksums in total, no cancelled
+actions. Checking took 2 to 54 seconds per fight (about 7 minutes in all) at time scale 8.
+
 ### What was built
 
 - `mod/ReplayRecorder` records: after every single-player combat it archives the game's own `replays/latest.mcr`
@@ -118,12 +122,13 @@ grab-bag population need separate patches to defer them.
   profile, prefs, progress, settings, run history and the replay write), and the main saves stay byte-identical.
   But Steam cloud sync at startup refreshes `prefs.save.backup` / `progress.save.backup` and can recreate
   `modded/profile.save`. A real verifier must run under its own OS user or a Steam-less build so it has no player
-  profile at all.
+  profile at all. (A `modded/profile.save` written during an early test reached Steam Cloud and now comes back at
+  every launch; it only records `last_profile_id: 1`, identical to the unmodded file.)
 
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
-2. **Many real combats:** record a few full runs (different characters, elites, bosses, potions) and confirm zero
+2. **Many real combats:** one full Ironclad win verified; record runs with the other characters and confirm zero
    divergences across all of them.
 3. **Isolated verifier profile:** run the verifier where it cannot see any player's saves.
 4. **Whole-run log:** extend recording to out-of-combat actions and choices, then confirm a full run can be replayed
