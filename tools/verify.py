@@ -98,7 +98,7 @@ class Verifier:
                 self.kill()
         self.proc = None
 
-    def check(self, replay: Path, name: str, timeout: float, kill_after: float | None = None) -> dict | None:
+    def check(self, replay: Path, name: str, timeout: float, kill_after: float | None = None) -> list[dict] | None:
         """Checks one replay. Returns its result, or None if the game died or timed out."""
         if self.proc is None or self.proc.poll() is not None:
             self.start()
@@ -118,7 +118,7 @@ class Verifier:
                 return None
             time.sleep(0.05)
         data = json.loads(results.read_text(encoding="utf-8-sig"))
-        return data["results"][0]
+        return data["results"]
 
 
 def main() -> int:
@@ -158,18 +158,25 @@ def main() -> int:
             for attempt in (1, 2):
                 kill_after = 1.0 if args.simulate_crash == i and attempt == 1 else None
                 a0 = time.monotonic()
-                result = verifier.check(replay, f"{name}-{attempt}", args.fight_timeout, kill_after)
+                job_results = verifier.check(replay, f"{name}-{attempt}", args.fight_timeout, kill_after)
+                # A whole-run first segment also yields a fresh-start result after its own.
+                result = job_results[0] if job_results else None
                 attempts.append({"attempt": attempt, "seconds": round(time.monotonic() - a0, 1),
-                                 "outcome": result["status"] if result else "crashed"})
+                                 "outcome": result.get("status", "error") if result else "crashed"})
                 if result is not None:
                     break
                 print(f"  {label}: game died on attempt {attempt}, restarting", flush=True)
             if result is None:
                 result = {"file": label, "status": "crashed"}
+            result.setdefault("status", "error")
             result["attempts"] = attempts
+            for extra in (job_results or [])[1:] if result.get("status") != "crashed" else []:
+                results.append(extra)
+                print(f"    {label}: {extra.get('kind')} {extra['status']} {extra.get('stateDiffs') or ''}", flush=True)
             results.append(result)
+            state = f", {result['stateCheck']}" if result.get("stateCheck") else ""
             print(f"{i:3d}/{len(replays)} {label}: {result['status']} "
-                  f"({result.get('matched', 0)}/{result.get('expectedChecksums', '?')} checksums)", flush=True)
+                  f"({result.get('matched', 0)}/{result.get('expectedChecksums', '?')} checksums{state})", flush=True)
     finally:
         verifier.stop()
 
@@ -178,7 +185,7 @@ def main() -> int:
     for r in results:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     summary = {"replays": len(results), "statuses": counts, "seconds": total, "gameStarts": verifier.starts,
-               "retried": sum(1 for r in results if len(r["attempts"]) > 1), "results": results}
+               "retried": sum(1 for r in results if len(r.get("attempts", [])) > 1), "results": results}
     args.out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(f"{len(results)} replays in {total}s, {verifier.starts} game start(s): "
           + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + f". Results in {args.out}")

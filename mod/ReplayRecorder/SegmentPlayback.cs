@@ -159,16 +159,24 @@ internal static class SegmentPlayback
     /// <summary>Paths where two run states differ, as JSON, at most <paramref name="max"/>.</summary>
     public static List<string> Diff(SerializableRun expected, SerializableRun actual, int max = 12)
     {
+        // Player ids are anonymized with a random value per game session, so the same player has a different id on
+        // each side: treat the two ids as equal.
         using var a = JsonDocument.Parse(JsonSerializationUtility.ToJson(expected));
         using var b = JsonDocument.Parse(JsonSerializationUtility.ToJson(actual));
         var diffs = new List<string>();
+        _idA = expected.Players.FirstOrDefault()?.NetId.ToString();
+        _idB = actual.Players.FirstOrDefault()?.NetId.ToString();
         Compare(a.RootElement, b.RootElement, "$", diffs, max);
         return diffs;
     }
 
+    private static string? _idA, _idB;
+
     private static readonly HashSet<string> Volatile = new(StringComparer.OrdinalIgnoreCase)
     {
         "run_time", "save_time", "start_time", "platform_type", "build_id",
+        // The player's pen marks on the map: no effect on play.
+        "map_drawings",
     };
 
     private static void Compare(JsonElement a, JsonElement b, string path, List<string> diffs, int max)
@@ -222,7 +230,7 @@ internal static class SegmentPlayback
                 break;
             }
             default:
-                if (a.GetRawText() != b.GetRawText())
+                if (a.GetRawText() != b.GetRawText() && !(a.GetRawText() == _idA && b.GetRawText() == _idB))
                 {
                     diffs.Add($"{path}: {Short(a)} -> {Short(b)}");
                 }

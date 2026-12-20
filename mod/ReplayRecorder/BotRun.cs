@@ -35,6 +35,7 @@ internal static class BotRun
         _started = true;
         Active = true;
         var bot = new AutoSlayer();
+        FairBot.Bot = bot;
         if (KeepInteractive)
         {
             NonInteractiveMode.AutoSlayerCheck = () => false;

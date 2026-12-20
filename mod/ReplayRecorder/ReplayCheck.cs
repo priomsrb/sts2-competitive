@@ -167,12 +167,12 @@ internal static class ReplayCheck
 
             foreach (string file in files)
             {
+                results.Add(await CheckOne(folder, file));
                 if (Path.GetFileName(Path.GetDirectoryName(file)) == "segments" && Path.GetFileName(file).StartsWith("001_", StringComparison.Ordinal))
                 {
-                    results.Add(await FreshStart.Check(folder, file));
                     await NGame.Instance!.ReturnToMainMenu();
+                    results.Add(await FreshStart.Check(folder, file));
                 }
-                results.Add(await CheckOne(folder, file));
                 await NGame.Instance!.ReturnToMainMenu();
                 if (CommandLineHelper.GetValue("replay-cleanup") != "off")
                 {

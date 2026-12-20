@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.AutoSlay;
+using MegaCrit.Sts2.Core.AutoSlay.Handlers.Rooms;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
+using MegaCrit.Sts2.Core.Random;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.TestSupport;
+
+namespace Sts2Competitive.ReplayRecorder;
+
+/// <summary>
+/// The game's AutoSlay bot wins fights by cheating: it gives itself huge Plating, Regen and Strength and plays cards
+/// with a direct command, so its fights can't be replayed. For test runs, its fight handlers are replaced with one that
+/// plays like a person: random playable cards through the normal play path, then end turn.
+/// </summary>
+internal static class FairBot
+{
+    public static AutoSlayer? Bot;
+
+    public static async Task PlayCombat(Rng random, CancellationToken ct)
+    {
+        var rm = RunManager.Instance;
+        await Until(() => CombatManager.Instance.IsInProgress, ct, 30, "combat to start");
+        Player player = LocalContext.GetMe(rm.DebugOnlyGetState())!;
+        int lastTurn = 0;
+        var started = DateTime.UtcNow;
+        while (CombatManager.Instance.IsInProgress)
+        {
+            ct.ThrowIfCancellationRequested();
+            if ((DateTime.UtcNow - started).TotalMinutes > 10)
+            {
+                throw new TimeoutException("fight took over 10 minutes");
+            }
+            await Idle(ct);
+            var pcs = player.PlayerCombatState;
+            if (!CombatManager.Instance.IsInProgress || pcs == null || pcs.Phase != PlayerTurnPhase.Play || pcs.TurnNumber <= lastTurn)
+            {
+                await Task.Delay(30, ct);
+                continue;
+            }
+            int turn = pcs.TurnNumber;
+            var tried = new HashSet<CardModel>();
+            for (int plays = 0; plays < 40; plays++)
+            {
+                await Idle(ct);
+                pcs = player.PlayerCombatState;
+                if (!CombatManager.Instance.IsInProgress || pcs == null || pcs.Phase != PlayerTurnPhase.Play || pcs.TurnNumber != turn)
+                {
+                    break;
+                }
+                var cards = PileType.Hand.GetPile(player).Cards
+                    .Where(c => !tried.Contains(c) && c.CanPlay(out UnplayableReason _, out AbstractModel _)).ToList();
+                if (cards.Count == 0)
+                {
+                    break;
+                }
+                CardModel card = random.NextItem(cards)!;
+                tried.Add(card);
+                Creature? target = null;
+                if (card.TargetType == TargetType.AnyEnemy)
+                {
+                    var enemies = card.CombatState?.HittableEnemies.ToList() ?? new List<Creature>();
+                    if (enemies.Count == 0)
+                    {
+                        continue;
+                    }
+                    target = random.NextItem(enemies);
+                }
+                card.TryManualPlay(target);
+            }
+            lastTurn = turn;
+            await Idle(ct);
+            pcs = player.PlayerCombatState;
+            if (CombatManager.Instance.IsInProgress && pcs != null && pcs.Phase == PlayerTurnPhase.Play && pcs.TurnNumber == turn)
+            {
+                rm.ActionQueueSynchronizer.RequestEnqueue(new EndPlayerTurnAction(player, turn));
+            }
+        }
+    }
+
+    /// <summary>Waits until queued actions have run, answering any selection screen that comes up meanwhile.</summary>
+    private static async Task Idle(CancellationToken ct)
+    {
+        var rm = RunManager.Instance;
+        var start = DateTime.UtcNow;
+        while ((DateTime.UtcNow - start).TotalSeconds < 30)
+        {
+            if (!CombatManager.Instance.IsInProgress)
+            {
+                return;
+            }
+            if (NOverlayStack.Instance?.Peek() != null && Bot != null)
+            {
+                await (Task)AccessTools.Method(typeof(AutoSlayer), "DrainOverlayScreensAsync").Invoke(Bot, new object[] { ct, false })!;
+            }
+            Task done = rm.ActionExecutor.FinishedExecutingActions();
+            if (await Task.WhenAny(done, Task.Delay(100, ct)) == done && NOverlayStack.Instance?.Peek() == null)
+            {
+                await Task.Delay(30, ct);
+                if (rm.ActionExecutor.FinishedExecutingActions().IsCompleted)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    private static async Task Until(Func<bool> cond, CancellationToken ct, double seconds, string what)
+    {
+        var start = DateTime.UtcNow;
+        while (!cond())
+        {
+            if ((DateTime.UtcNow - start).TotalSeconds > seconds)
+            {
+                throw new TimeoutException($"timed out waiting for {what}");
+            }
+            await Task.Delay(30, ct);
+        }
+    }
+}
+
+[HarmonyPatch(typeof(CombatRoomHandler), nameof(CombatRoomHandler.HandleAsync))]
+internal static class FairCombatPatch
+{
+    private static bool Prefix(Rng random, CancellationToken ct, ref Task __result)
+    {
+        if (!BotRun.Active || !BotRun.KeepInteractive)
+        {
+            return true;
+        }
+        __result = FairBot.PlayCombat(random, ct);
+        return false;
+    }
+}
+
+[HarmonyPatch(typeof(EventRoomHandler), "HandleEventCombat")]
+internal static class FairEventCombatPatch
+{
+    private static bool Prefix(CancellationToken ct, ref Task __result)
+    {
+        if (!BotRun.Active || !BotRun.KeepInteractive)
+        {
+            return true;
+        }
+        __result = FairBot.PlayCombat(new Rng(12345), ct);
+        return false;
+    }
+}
+
+/// <summary>
+/// The bot answers card selections through a test selector that skips the choice sync, so the choice never reaches the
+/// recording. Install it as a local-only selector instead (the game still reserves a choice id) and sync each answer
+/// the way the selection screen would.
+/// </summary>
+[HarmonyPatch(typeof(CardSelectCmd), nameof(CardSelectCmd.UseSelector))]
+internal static class RecordBotSelectionsPatch
+{
+    private static void Prefix(ref ICardSelector selector, ref bool localOnly)
+    {
+        if (BotRun.Active && BotRun.KeepInteractive && selector is not RecordingSelector)
+        {
+            selector = new RecordingSelector(selector);
+            localOnly = true;
+        }
+    }
+}
+
+internal sealed class RecordingSelector : ICardSelector
+{
+    private readonly ICardSelector _inner;
+    public RecordingSelector(ICardSelector inner) => _inner = inner;
+
+    public async Task<IEnumerable<CardModel>> GetSelectedCards(IEnumerable<CardModel> options, int minSelect, int maxSelect)
+    {
+        var opts = options.ToList();
+        var result = (await _inner.GetSelectedCards(opts, minSelect, maxSelect)).ToList();
+        Player? player = LocalContext.GetMe(RunManager.Instance.DebugOnlyGetState());
+        uint? id = SelectionTracking.ReservedChoiceId;
+        string kind = SelectionTracking.Kind;
+        if (player == null || id == null)
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] bot selection with no reserved choice ({kind})");
+            return result;
+        }
+        PlayerChoiceResult r = kind switch
+        {
+            "index" => PlayerChoiceResult.FromIndex(result.Count > 0 ? opts.IndexOf(result[0]) : -1),
+            "indexes" => PlayerChoiceResult.FromIndexes(result.Select(c => opts.IndexOf(c)).ToList()),
+            "combatCards" => PlayerChoiceResult.FromMutableCombatCards(result),
+            "combatCard" => PlayerChoiceResult.FromMutableCombatCard(result.FirstOrDefault()),
+            "deckCards" => PlayerChoiceResult.FromMutableDeckCards(result),
+            _ => throw new InvalidOperationException($"bot selection from unknown method ({kind})"),
+        };
+        RunManager.Instance.PlayerChoiceSynchronizer.SyncLocalChoice(player, id.Value, r);
+        SelectionTracking.ReservedChoiceId = null;
+        return result;
+    }
+
+    public CardRewardSelection GetSelectedCardReward(IReadOnlyList<MegaCrit.Sts2.Core.Entities.Cards.CardCreationResult> options,
+        IReadOnlyList<MegaCrit.Sts2.Core.Entities.CardRewardAlternatives.CardRewardAlternative> alternatives) =>
+        _inner.GetSelectedCardReward(options, alternatives);
+}
+
+/// <summary>Which selection method is running and which choice id it reserved, for <see cref="RecordingSelector"/>.</summary>
+[HarmonyPatch]
+internal static class SelectionTracking
+{
+    public static string Kind = "";
+    public static uint? ReservedChoiceId;
+
+    private static readonly Dictionary<string, string> Kinds = new()
+    {
+        ["FromChooseACardScreen"] = "index",
+        ["FromSimpleGridForRewards"] = "indexes",
+        ["FromSimpleGrid"] = "indexes",
+        ["FromCombatPile"] = "combatCards",
+        ["FromHand"] = "combatCards",
+        ["FromHandForUpgrade"] = "combatCard",
+        ["FromDeckForUpgrade"] = "deckCards",
+        ["FromDeckForTransformation"] = "deckCards",
+        ["FromDeckForEnchantment"] = "deckCards",
+        ["FromDeckGeneric"] = "deckCards",
+    };
+
+    private static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
+        typeof(CardSelectCmd).GetMethods().Where(m => m.IsStatic && Kinds.ContainsKey(m.Name));
+
+    private static void Prefix(System.Reflection.MethodBase __originalMethod)
+    {
+        Kind = Kinds[__originalMethod.Name];
+        ReservedChoiceId = null;
+    }
+}
+
+[HarmonyPatch(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.ReserveChoiceId))]
+internal static class TrackReservedChoicePatch
+{
+    private static void Postfix(uint __result) => SelectionTracking.ReservedChoiceId = __result;
+}

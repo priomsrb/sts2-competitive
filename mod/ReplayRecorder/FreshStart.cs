@@ -7,6 +7,8 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Replay;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Nodes;
@@ -39,7 +41,7 @@ internal static class FreshStart
             SerializableRun recorded = reader.Read<CombatReplay>().serializableRun;
             SerializablePlayer sp = recorded.Players.Single();
             var character = ModelDb.GetById<CharacterModel>(sp.CharacterId!);
-            Player player = Player.CreateForNewRun(character, UnlockState.FromSerializable(sp.UnlockState), sp.NetId);
+            Player player = Player.CreateForNewRun(character, UnlockState.FromSerializable(sp.UnlockState), 1uL);
             var acts = recorded.Acts.Select(a => ModelDb.GetById<ActModel>(a.Id!).ToMutable()).ToList();
             var modifiers = recorded.Modifiers.Select(ModifierModel.FromSerializable).ToList();
             RunState state = RunState.CreateForNewRun(new[] { player }, acts, modifiers, recorded.GameMode, recorded.Ascension,
@@ -50,11 +52,26 @@ internal static class FreshStart
             ReplayRunner.PlaybackStarted = true;
             var run = (Task)AccessTools.Method(typeof(NGame), "StartRun").Invoke(NGame.Instance, new object[] { state })!;
             SceneTree tree = NGame.Instance!.GetTree();
+            bool moved = false;
             while (SegmentPlayback.NextRoomState == null && (DateTime.UtcNow - started).TotalSeconds < 60)
             {
                 if (run.IsFaulted)
                 {
                     throw run.Exception!;
+                }
+                if (run.IsCompleted && !moved && recorded.VisitedMapCoords.Count > 0)
+                {
+                    // No Neow room: the run starts on the map, and the recording starts in the first room the player
+                    // picked. Pick the same one, the way the map screen does.
+                    moved = true;
+                    var rm = RunManager.Instance;
+                    var vote = new MapVote
+                    {
+                        coord = recorded.VisitedMapCoords[0],
+                        mapGenerationCount = rm.MapSelectionSynchronizer.MapGenerationCount,
+                    };
+                    rm.ActionQueueSynchronizer.RequestEnqueue(new VoteForMapCoordAction(player,
+                        new MapLocation(state.CurrentMapCoord, state.CurrentActIndex), vote));
                 }
                 await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }
@@ -63,6 +80,16 @@ internal static class FreshStart
                 throw new TimeoutException("the new run never entered its first room");
             }
             diffs = SegmentPlayback.Diff(recorded, SegmentPlayback.NextRoomState);
+            // Let the room finish loading so the run can be torn down cleanly.
+            var settle = DateTime.UtcNow;
+            while ((DateTime.UtcNow - settle).TotalSeconds < 3 && (!run.IsCompleted || RunManager.Instance.ActionExecutor.IsPaused))
+            {
+                await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
+            for (int i = 0; i < 30; i++)
+            {
+                await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
             status = diffs.Count == 0 ? "ok" : "diverged";
         }
         catch (Exception e)
@@ -84,5 +111,23 @@ internal static class FreshStart
             seconds = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),
             error,
         };
+    }
+}
+
+/// <summary>
+/// The emote wheel (UI only) looks up the local player when a run starts, and fails for a run started from the check
+/// mode. Ignore that during checks; it doesn't touch game state.
+/// </summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Nodes.Reaction.NReactionWheel), "OnRunStarted")]
+internal static class IgnoreReactionWheelDuringCheckPatch
+{
+    private static Exception? Finalizer(Exception? __exception)
+    {
+        if (__exception != null && ReplayCheck.Active)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] ignored emote wheel error: {__exception.Message}");
+            return null;
+        }
+        return __exception;
     }
 }
