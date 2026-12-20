@@ -1,0 +1,152 @@
+"""Check archived combat replays with a long-lived headless game, retrying fights that crash it.
+
+Starts the pinned game copy in ReplayRecorder's watch mode, sends it one replay at a time, and restarts it when it
+dies or stops responding. A fight whose first attempt crashes is retried once in a fresh process; a second crash is
+reported as "crashed". Writes the combined results as JSON and prints a summary.
+
+    python tools/verify.py --game game-ref/v0.111.1/SlayTheSpire2.exe --out results.json REPLAY_DIR [REPLAY_DIR ...]
+
+Each REPLAY_DIR holds run folders (<seed>/NNN_actA_floorFF.mcr), like the recorder's replays/archive folder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+READY_LINE = "for jobs"
+
+
+class Verifier:
+    def __init__(self, game: Path, work: Path, timescale: str):
+        self.game = game
+        self.work = work
+        self.timescale = timescale
+        self.inbox = work / "inbox"
+        self.inbox.mkdir(parents=True, exist_ok=True)
+        self.proc: subprocess.Popen | None = None
+        self.starts = 0
+        self.log: Path | None = None
+
+    def start(self, timeout: float = 180) -> None:
+        for f in self.inbox.iterdir():
+            f.unlink()
+        self.starts += 1
+        self.log = self.work / f"game-{self.starts}.log"
+        args = [
+            str(self.game), "--headless", "--log-file", str(self.log),
+            f"--replay-watch={self.inbox}", "--replay-fast=waits", f"--replay-timescale={self.timescale}",
+        ]
+        self.proc = subprocess.Popen(args, cwd=self.game.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"game exited during start-up (code {self.proc.returncode}), see {self.log}")
+            if self.log.exists() and READY_LINE in self.log.read_text(encoding="utf-8", errors="replace"):
+                return
+            time.sleep(0.2)
+        self.kill()
+        raise RuntimeError(f"game not ready after {timeout}s, see {self.log}")
+
+    def kill(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        self.proc = None
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            (self.inbox / "stop").touch()
+            try:
+                self.proc.wait(60)
+            except subprocess.TimeoutExpired:
+                self.kill()
+        self.proc = None
+
+    def check(self, replay: Path, name: str, timeout: float, kill_after: float | None = None) -> dict | None:
+        """Checks one replay. Returns its result, or None if the game died or timed out."""
+        if self.proc is None or self.proc.poll() is not None:
+            self.start()
+        job = self.inbox / f"{name}.job"
+        job.write_text(str(replay), encoding="ascii")
+        done = job.with_suffix(".done")
+        results = job.with_suffix(".results.json")
+        started = time.monotonic()
+        while not done.exists():
+            if self.proc.poll() is not None:
+                return None
+            if kill_after is not None and time.monotonic() - started > kill_after:
+                self.kill()  # simulated crash, for testing the retry path
+                return None
+            if time.monotonic() - started > timeout:
+                self.kill()
+                return None
+            time.sleep(0.05)
+        data = json.loads(results.read_text(encoding="utf-8-sig"))
+        return data["results"][0]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("replay_dirs", nargs="+", type=Path)
+    parser.add_argument("--game", type=Path, required=True, help="pinned game exe with ReplayRecorder in mods/")
+    parser.add_argument("--out", type=Path, default=Path("verify-results.json"))
+    parser.add_argument("--timescale", default="16")
+    parser.add_argument("--fight-timeout", type=float, default=180, help="seconds before a fight counts as hung")
+    parser.add_argument("--work", type=Path, help="scratch folder for logs and jobs (default: a temp folder)")
+    parser.add_argument("--simulate-crash", type=int, metavar="N",
+                        help="testing: kill the game 1 s into the first attempt of fight N (1-based)")
+    args = parser.parse_args()
+
+    replays = sorted(p for d in args.replay_dirs for p in d.rglob("*.mcr") if p.name != "latest.mcr")
+    if not replays:
+        print("no replays found", file=sys.stderr)
+        return 2
+    work = args.work or Path(tempfile.mkdtemp(prefix="sts2-verify-"))
+    verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale)
+
+    results = []
+    t0 = time.monotonic()
+    try:
+        for i, replay in enumerate(replays, 1):
+            name = f"{i:04d}"
+            label = f"{replay.parent.name}/{replay.name}"
+            attempts = []
+            result = None
+            for attempt in (1, 2):
+                kill_after = 1.0 if args.simulate_crash == i and attempt == 1 else None
+                a0 = time.monotonic()
+                result = verifier.check(replay, f"{name}-{attempt}", args.fight_timeout, kill_after)
+                attempts.append({"attempt": attempt, "seconds": round(time.monotonic() - a0, 1),
+                                 "outcome": result["status"] if result else "crashed"})
+                if result is not None:
+                    break
+                print(f"  {label}: game died on attempt {attempt}, restarting", flush=True)
+            if result is None:
+                result = {"file": label, "status": "crashed"}
+            result["attempts"] = attempts
+            results.append(result)
+            print(f"{i:3d}/{len(replays)} {label}: {result['status']} "
+                  f"({result.get('matched', 0)}/{result.get('expectedChecksums', '?')} checksums)", flush=True)
+    finally:
+        verifier.stop()
+
+    total = round(time.monotonic() - t0, 1)
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    summary = {"replays": len(results), "statuses": counts, "seconds": total, "gameStarts": verifier.starts,
+               "retried": sum(1 for r in results if len(r["attempts"]) > 1), "results": results}
+    args.out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(f"{len(results)} replays in {total}s, {verifier.starts} game start(s): "
+          + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + f". Results in {args.out}")
+    return 0 if counts.get("ok", 0) == len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

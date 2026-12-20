@@ -46,3 +46,15 @@ Options:
 - `--replay-watch="C:\inbox"` keeps the game open instead: each `*.job` file dropped in the folder names a replay
   folder to check, and is renamed to `*.done` afterwards. A file named `stop` ends the session.
 - `--replay-cleanup=off` disables freeing leaked pooled nodes between fights.
+
+In watch mode a job file may also name a single `.mcr` file; its results go next to the job as
+`<job>.results.json`.
+
+## Verifying many replays
+
+`tools/verify.py` drives one long-lived verifier, sends it one fight at a time, and retries a fight once in a fresh
+process if the game dies or hangs:
+
+```
+python tools/verify.py --game game-ref\v0.111.1\SlayTheSpire2.exe --out results.json C:\path\to\replays
+```

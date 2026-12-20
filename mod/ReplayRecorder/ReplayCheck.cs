@@ -83,7 +83,7 @@ internal static class ReplayCheck
 
     private static async Task RunOnceAndQuit(string? folder)
     {
-        await RunFolder(folder);
+        await RunFolder(folder, null);
         // Leave Active on: quitting triggers saves, which must stay blocked.
         NGame.Instance?.Quit();
     }
@@ -110,8 +110,8 @@ internal static class ReplayCheck
                     await tree.ToSignal(tree.CreateTimer(0.25, processAlways: true, processInPhysics: false, ignoreTimeScale: true), SceneTreeTimer.SignalName.Timeout);
                     continue;
                 }
-                string folder = File.ReadAllText(job).Trim();
-                await RunFolder(folder);
+                string target = File.ReadAllText(job).Trim();
+                await RunFolder(target, Path.ChangeExtension(job, ".results.json"));
                 File.Move(job, Path.ChangeExtension(job, ".done"), overwrite: true);
             }
         }
@@ -122,19 +122,33 @@ internal static class ReplayCheck
         NGame.Instance?.Quit();
     }
 
-    private static async Task RunFolder(string? folder)
+    /// <summary>
+    /// Checks every replay under <paramref name="folder"/>, or the single replay it names when it is a .mcr file.
+    /// Results go to <paramref name="resultsPath"/>, or to replay-check-results.json in the folder.
+    /// </summary>
+    private static async Task RunFolder(string? folder, string? resultsPath)
     {
         var results = new List<object>();
-        string resultsPath = "replay-check-results.json";
+        resultsPath ??= "replay-check-results.json";
         var batchStarted = DateTime.UtcNow;
         try
         {
+            string[]? single = null;
+            if (folder != null && File.Exists(folder) && folder.EndsWith(".mcr", StringComparison.OrdinalIgnoreCase))
+            {
+                single = new[] { folder };
+                // Report the file relative to the folder above its run folder, as in a whole-folder check.
+                folder = Path.GetDirectoryName(Path.GetDirectoryName(folder));
+            }
             if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
             {
                 throw new DirectoryNotFoundException($"replay folder not found: {folder}");
             }
-            resultsPath = Path.Combine(folder, "replay-check-results.json");
-            string[] files = Directory.GetFiles(folder, "*.mcr", SearchOption.AllDirectories)
+            if (resultsPath == "replay-check-results.json")
+            {
+                resultsPath = Path.Combine(folder, resultsPath);
+            }
+            string[] files = single ?? Directory.GetFiles(folder, "*.mcr", SearchOption.AllDirectories)
                 .Where(f => !f.EndsWith("latest.mcr", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(f => f, StringComparer.Ordinal)
                 .ToArray();
