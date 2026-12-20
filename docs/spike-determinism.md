@@ -176,7 +176,7 @@ verifiers at once, and runs need no ordering, so checking scales by adding machi
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
-2. **Many real combats:** one full Ironclad win verified; record runs with the other characters and confirm zero
+2. **Many real combats:** Ironclad and Necrobinder wins verified; record runs with the other characters and confirm zero
    divergences across all of them.
 3. **Event-started fights:** load these through the event that starts them, so they play back.
 4. **Crash handling:** run each fight in a supervised process and retry it once in a fresh process if it crashes.
