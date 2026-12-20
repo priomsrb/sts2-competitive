@@ -1,0 +1,11 @@
+# Decompiled game code is Mega Crit's copyright: never commit it
+decompiled/
+# Game binaries
+*.pck
+game-ref/
+
+# .NET build output
+bin/
+obj/
+*.user
+.vs/
