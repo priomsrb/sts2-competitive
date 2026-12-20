@@ -173,14 +173,78 @@ Every setup gave the same results: all fights match except the event-started fig
 At about 45 s for a full run, one core checks roughly 80 runs an hour. Ordinary cloud machines run several
 verifiers at once, and runs need no ordering, so checking scales by adding machines.
 
+## Part 4: event fights, crashes, isolation, hidden randomness
+
+**Result:** all 46 fights of both winning runs pass in a private profile, through the supervisor, in 111 s with one
+game start. That includes the event-started fight.
+
+### Event-started fights
+
+The game's replay starts at room entry and doesn't record event option choices. Five events start fights (Battleworn
+Dummy, Dense Vegetation, Fake Merchant, Punch Off, The Lantern Key), and in replays of those the fight never began.
+The recorder now hooks `EventSynchronizer.ChooseLocalOption` and saves the choices made since the snapshot in a sidecar
+(`<replay>.mcr.events.json`). The checker makes the same choices, matched by option text key, before playing the fight.
+The Battleworn Dummy fight passes (36/36) with a sidecar built from run history. The live recording hook is untested
+until a player picks one of these events with the mod on.
+
+### Crash and hang handling
+
+`tools/verify.py` keeps one verifier open, sends it one fight at a time, and kills and restarts it if it exits or a
+fight runs past a time limit. A failed fight is retried once in a fresh process; a second failure is reported as
+`crashed`. Tested with a simulated crash, and on a real hang (below). Real crashes seen so far: 2 on one boss fight
+(engine out of memory), in about 300 fight checks.
+
+### Isolation from player saves
+
+- Godot finds its user folder through `APPDATA`. The supervisor points it at a private folder seeded only with the
+  machine's `settings.save`, which records that the mods warning was accepted. Without it, mods don't load.
+- Check mode turns on when the mod loads, before the main menu. Every save is blocked from then on, and the start-up
+  Steam Cloud sync is skipped. That sync copies cloud saves locally and deletes stale run saves through the
+  cloud-backed store, so it could touch a player's cloud files.
+- A private profile has seen no tutorials. The combat-rules tutorial at a boss fight threw with no screen and killed
+  the turn loop, which hung the fight. Check mode now treats every tutorial as seen.
+- Result: nothing under the player's save folder changes during a check.
+
+### Hidden randomness
+
+- `Rng.Chaotic` (clock-seeded) is used for visuals: skins, screen shake, card-add timing, Dense Vegetation's
+  layout. It is also used for the Trial event's displayed entrant number, `LocString` variants, new-run seed generation
+  (our server supplies seeds) and `MonsterModel.Rng` on non-mutable monster models.
+- `--replay-chaotic-seed=N` reseeds it. All 46 fights match under two different seeds, and `MonsterModel.Rng` never
+  fell back to it during combat.
+- Not yet covered: events and non-combat rooms, which aren't replayed yet.
+
+### Whole-run logging: what it would take
+
+| Part of a run | How it reaches game state | In today's combat replay? |
+| --- | --- | --- |
+| Card plays, potions, end turn | `GameAction`s through the action queue | Yes |
+| Card choices inside effects (discover, etc.) | `PlayerChoiceSynchronizer` | Yes |
+| Map moves | `MoveToMapCoordAction` (a `GameAction`) | Only if recording spans rooms |
+| Treasure relic pick | `PickRelicAction` | Same |
+| Potion use/discard out of combat | `UsePotionAction` / `DiscardPotionGameAction` | Same |
+| Next act | `VoteToMoveToNextActAction` | Same |
+| Console commands | `ConsoleCmdGameAction` | Same; would make console use visible in the log |
+| Event options | `EventSynchronizer` messages | No; recorder sidecar now covers the fight case |
+| Combat rewards (cards, gold, potions, relics) | `RewardsSetSynchronizer` / `RewardSynchronizer` messages | No |
+| Rest site choices | `RestSiteSynchronizer` messages | No |
+| Shop purchases, card removal | `OneOffSynchronizer`, `MerchantCardRemovalMessage` | No |
+
+Checksums are already taken after every action and when leaving event and rest rooms, so a whole-run log would get
+state checks between rooms too. The approach that fits what exists:
+1. Take one snapshot at run start, and keep the action and choice stream running across rooms.
+2. Record the local entry point of each message-based synchronizer (as done for event options).
+3. On playback, call those entry points in order.
+
+The per-input server seed in the design slots in at the same points: each recorded input is where the server would
+release the next seed.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
 2. **Many real combats:** Ironclad and Necrobinder wins verified; record runs with the other characters and confirm zero
    divergences across all of them.
-3. **Event-started fights:** load these through the event that starts them, so they play back.
-4. **Crash handling:** run each fight in a supervised process and retry it once in a fresh process if it crashes.
-5. **Isolated verifier profile:** run the verifier where it cannot see any player's saves.
-6. **Whole-run log:** extend recording to out-of-combat actions and choices, then confirm a full run can be replayed
-   from the starting seed.
-7. Test the `MonsterModel.Rng` → `Rng.Chaotic` fallback and the `Niche` stream for hidden non-determinism.
+3. ~~Event-started fights~~, ~~crash handling~~ and ~~isolated verifier profile~~: done (part 4).
+4. **Whole-run log:** one snapshot at run start, and record the message-based synchronizers (rewards, rest sites,
+   shops, events) as in the table above. Then confirm a full run replays from its starting seed.
+5. Repeat the clock-RNG probe once non-combat rooms replay, and check the `Niche` stream.
