@@ -96,6 +96,12 @@ grab-bag population need separate patches to defer them.
 boss included) replay with every checksum matching: 22 of 22 fights and 653 checksums in total, no cancelled
 actions. Checking took 2 to 54 seconds per fight (about 7 minutes in all) at time scale 8.
 
+**Then a Necrobinder win** (seed `ZJAE163DM4AQ`, 26 combats): 25 fights match every checksum (1,531 checksums), the
+whole check took 189 s including game start-up (171 s of playback). The run itself took 62 minutes to play. The
+first run's check took about 7.5 minutes because the player's own game was running on the same machine. One fight
+(floor 38) was started by an event; the checker loads the run into the event room, so the fight never starts and
+its 27 actions are cancelled. That is a harness gap, not a divergence: zero mismatches across both runs.
+
 ### What was built
 
 - `mod/ReplayRecorder` records: after every single-player combat it archives the game's own `replays/latest.mcr`
