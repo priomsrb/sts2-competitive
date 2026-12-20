@@ -73,3 +73,10 @@ compares it with a brand-new run built from the same seed.
 `tools/botrun.py` plays whole test runs with the game's AutoSlay bot (`--bot-run=SEED`), several at once
 (`--jobs`), each in a private profile. The mod makes the bot play fights fairly so its runs replay.
 `verify.py --only-failed results.json` re-checks just the replays that weren't ok last time.
+
+Bot options (pass with `botrun.py --game-arg=...`): `--bot-survive` queues `block 999` each turn as a recorded
+action so runs reach acts 2–3; `--bot-direct-console=gold_77` runs a console command directly at fight 2, the
+unrecorded single-player way, as a tamper test the verifier must catch.
+
+Both tools start the game with `--force-steam=off`, and the mod blocks Steam Cloud writes and Steam stat updates
+while a check or bot run is active, so test games never touch the player's Steam account.

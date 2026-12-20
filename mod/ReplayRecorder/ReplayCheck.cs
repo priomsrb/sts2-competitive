@@ -173,10 +173,10 @@ internal static class ReplayCheck
                 results.Add(await CheckOne(folder, file));
                 if (Path.GetFileName(Path.GetDirectoryName(file)) == "segments" && Path.GetFileName(file).StartsWith("001_", StringComparison.Ordinal))
                 {
-                    await NGame.Instance!.ReturnToMainMenu();
+                    await LeaveRun();
                     results.Add(await FreshStart.Check(folder, file));
                 }
-                await NGame.Instance!.ReturnToMainMenu();
+                await LeaveRun();
                 if (CommandLineHelper.GetValue("replay-cleanup") != "off")
                 {
                     ReleaseLeakedPoolNodes();
@@ -211,6 +211,25 @@ internal static class ReplayCheck
     /// Replays leave pooled nodes (mostly cards) checked out of the game's node pools after the run's scene is gone.
     /// They pile up and slow every later fight, so free the ones that are no longer in the scene tree.
     /// </summary>
+    /// <summary>
+    /// Back to the main menu. A segment whose next room is a fight (the last one of an unfinished run) leaves that fight
+    /// starting; drop it first, or the half-built combat screen throws during clean-up and breaks every later check.
+    /// </summary>
+    private static async Task LeaveRun()
+    {
+        var tree = (SceneTree)Engine.GetMainLoop();
+        for (int i = 0; i < 30; i++)
+        {
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        if (MegaCrit.Sts2.Core.Combat.CombatManager.Instance.IsInProgress)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] dropping the fight in progress before leaving the run");
+            MegaCrit.Sts2.Core.Combat.CombatManager.Instance.Reset(graceful: false);
+        }
+        await NGame.Instance!.ReturnToMainMenu();
+    }
+
     private static void ReleaseLeakedPoolNodes()
     {
         var pools = Traverse.Create(typeof(MegaCrit.Sts2.Core.Nodes.Pooling.NodePool)).Field("_pools").GetValue() as System.Collections.IDictionary;

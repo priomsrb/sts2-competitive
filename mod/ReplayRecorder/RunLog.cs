@@ -506,3 +506,29 @@ internal static class SegmentOnRunEndPatch
         }
     }
 }
+
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame),
+    nameof(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame.SetTool))]
+internal static class LogSphereToolPatch
+{
+    private static void Prefix(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame.CrystalSphereToolType tool)
+    {
+        if (!ReplayCheck.Active)
+        {
+            RunLog.AddInput("sphereTool", (int)tool, tool.ToString());
+        }
+    }
+}
+
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame),
+    nameof(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame.CellClicked))]
+internal static class LogSphereCellPatch
+{
+    private static void Prefix(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereCell clickedCell)
+    {
+        if (!ReplayCheck.Active)
+        {
+            RunLog.AddInput("sphereCell", clickedCell.X * 1000 + clickedCell.Y, $"{clickedCell.X},{clickedCell.Y}");
+        }
+    }
+}

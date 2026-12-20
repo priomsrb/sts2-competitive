@@ -311,8 +311,67 @@ Fixes needed along the way:
 - **Runs without Neow** start on the map. The fresh-start check makes the same first map move before comparing.
 - **The end of a run** (`RunManager.OnEnded`) closes the last segment and writes the final state as `NNN_end.mcr`.
 
-Still open: Crystal Sphere (another local-only reward path) and save-and-quit continuations aren't covered yet.
-Bot runs never reach acts 2–3, bosses or ancients, so real runs are still needed there.
+Crystal Sphere and runs into acts 2–3 are covered in part 6. Save-and-quit continuations aren't covered yet.
+
+## Part 6: full runs, bosses, victory and tampering
+
+### How the runs were made
+
+The fair bot dies in act 1, so `--bot-survive` lets it reach the later acts. Each turn it queues the console command
+`block 999` as a **recorded action** (`ConsoleCmdGameAction`, the path multiplayer uses), so the replay applies the
+same block and the run stays checkable. Four survive runs were recorded:
+
+- Ironclad: a victory through act 3, 48 rooms, The Architect included;
+- Defect and Silent: deaths at the act 2 boss, 33 rooms each, so both passed the act 1 boss. The Silent run includes
+  the Crystal Sphere event and was re-recorded after that input was added;
+- Regent: stopped by the 10-minute watchdog after 27 rooms in act 2, which leaves an open-ended last room.
+
+**Console commands in single-player are not recorded.** `DevConsole.ProcessCommand` runs them directly; only
+multiplayer turns them into actions. So `--bot-direct-console=gold_77` makes the bot run `gold 77` directly at the
+start of its second fight, the way a cheater with the console would.
+
+### Results
+
+The four full runs, the tamper run and the six act-1 runs from part 5, checked together in one game process in
+490 s:
+
+| Check | Count | Result |
+|---|---|---|
+| Fresh start: new run from the seed equals the recorded start | 11 | all match |
+| Room boundary: replayed room reaches the next room's recorded state | 196 | all match, act changes after bosses included |
+| Run end: the last room reaches the recorded final state | 10 | all match, the victory included |
+| Open-ended last room (watchdog stop) | 1 | checksums match, nothing to compare after it |
+| Fight and room checksums | 5,603 | all match on the honest runs (63 with only the leftover fight fields) |
+| Inputs replayed | 395 | rewards 264, events 43, shop 29, rest 27, chest 13, treasure relic 13, Crystal Sphere 6 |
+| **Tamper run: `gold 77` typed into the console** | 1 | **caught** |
+
+The tamper shows up at the first checksum after the command: the recording has 193 gold where the replay has 116,
+exactly 77 apart, and every later checksum and the next room's state differ the same way. A player who uses the
+console in single-player can't hide it: the change isn't in the log, so the replay can't reproduce it.
+
+### Fixes needed along the way
+
+- **Act change after a boss.** `VoteToMoveToNextActAction` starts the act change, which runs on its own. The replay
+  fired the next act's first map move before that finished, so the run never reached the next room. The replay now
+  waits for the act index to change and the queue to drain.
+- **The victory state.** A win (`RunManager.WinRun`) ends the run, then kills the player for the death screen,
+  which rewrites the last history entry's HP to 0. The captured state shared that object with the live run, so it
+  changed after capture. Captured states are now deep copies; `win_time` joins the ignored timestamps.
+- **Crystal Sphere.** The minigame's tool choice and cell clicks are local-only and are now recorded
+  (`sphereTool`, `sphereCell`) and replayed on the minigame itself.
+- **Events with repeated option keys.** "The Future of Potions" offers one option per potion, all with the same text
+  key. The replay picked the first match; it now uses the recorded index when its key agrees.
+- **A run's open-ended last room.** When the next room is a fight, playback leaves that fight starting. Going back to
+  the menu then threw in the half-built combat screen and broke every check after it. The checker now drops a fight
+  in progress before leaving each run.
+
+### Keeping tests away from the player's Steam account
+
+The bot and verifier ran with Steam on, in a private user folder. That kept local saves apart, but not Steam Cloud:
+the game wrote the private profile's progress, prefs and run histories to the player's cloud slot for modded saves,
+and added to a Steam stat (The Architect damage). Both tools now start the game with `--force-steam=off`, and the
+mod drops every Steam Cloud write and stat update while a check or bot run is active. Runs since then leave the
+cloud folder untouched.
 
 ## Next steps
 
@@ -320,6 +379,6 @@ Bot runs never reach acts 2–3, bosses or ancients, so real runs are still need
 2. **Many real combats:** Ironclad and Necrobinder wins verified; record runs with the other characters and confirm zero
    divergences across all of them.
 3. ~~Event-started fights~~, ~~crash handling~~ and ~~isolated verifier profile~~: done (part 4).
-4. ~~Whole-run log~~: done for act 1 (part 5). Next: a real full run (acts 2–3, bosses), save-and-quit
-   continuations and Crystal Sphere.
+4. ~~Whole-run log~~: done (parts 5 and 6), through acts 2–3, bosses, victory and Crystal Sphere. Next:
+   save-and-quit continuations, and real (non-bot) runs with the new recorder.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).

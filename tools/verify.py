@@ -198,6 +198,7 @@ def main() -> int:
     total = round(time.monotonic() - t0, 1)
     counts: dict[str, int] = {}
     for r in results:
+        r.setdefault("status", "error")
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     summary = {"replays": len(results), "statuses": counts, "seconds": total, "gameStarts": verifier.starts,
                "retried": sum(1 for r in results if len(r.get("attempts", [])) > 1), "results": results}

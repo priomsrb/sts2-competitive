@@ -27,6 +27,19 @@ internal static class SegmentPlayback
     public static string? LastInputError;
     private const double InputWaitSeconds = 15;
 
+    /// <summary>
+    /// A deep copy. A snapshot shares objects (the run-history entries) with the live run, which keeps changing them,
+    /// e.g. the kill that follows a win rewrites the last entry's HP.
+    /// </summary>
+    public static SerializableRun Copy(SerializableRun run)
+    {
+        var writer = new MegaCrit.Sts2.Core.Multiplayer.Serialization.PacketWriter();
+        writer.Write(run);
+        var reader = new MegaCrit.Sts2.Core.Multiplayer.Serialization.PacketReader();
+        reader.Reset(writer.Buffer.AsSpan(0, writer.BytePosition).ToArray());
+        return reader.Read<SerializableRun>();
+    }
+
     public static void Reset()
     {
         NextRoomState = null;
@@ -101,6 +114,24 @@ internal static class SegmentPlayback
                 TaskHelper.RunSafely(entries[input.Index].OnTryPurchaseWrapper(inventory));
                 break;
             }
+            case "sphereTool":
+            case "sphereCell":
+            {
+                var screen = await WaitFor(tree,
+                    () => FindNode<MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen>(tree.Root)!,
+                    n => n != null, "crystal sphere screen");
+                var game = Traverse.Create(screen).Field("_entity")
+                    .GetValue<MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame>();
+                if (input.Kind == "sphereTool")
+                {
+                    game.SetTool((MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame.CrystalSphereToolType)input.Index);
+                }
+                else
+                {
+                    TaskHelper.RunSafely(game.CellClicked(game.cells[input.Index / 1000, input.Index % 1000]));
+                }
+                break;
+            }
             default:
                 throw new InvalidOperationException($"unknown input kind {input.Kind}");
         }
@@ -149,6 +180,12 @@ internal static class SegmentPlayback
     {
         if (!string.IsNullOrEmpty(input.Key))
         {
+            bool Same(string key) => key == input.Key || input.Key.StartsWith(key + ".", StringComparison.Ordinal);
+            // Options can share a key (one per potion, say): the recorded index wins when its key agrees.
+            if (input.Index >= 0 && input.Index < keys.Count && Same(keys[input.Index]))
+            {
+                return input.Index;
+            }
             for (int i = 0; i < keys.Count; i++)
             {
                 if (keys[i] == input.Key || input.Key.StartsWith(keys[i] + ".", StringComparison.Ordinal))
@@ -233,7 +270,7 @@ internal static class SegmentPlayback
 
     private static readonly HashSet<string> Volatile = new(StringComparer.OrdinalIgnoreCase)
     {
-        "run_time", "save_time", "start_time", "platform_type", "build_id",
+        "run_time", "save_time", "start_time", "win_time", "platform_type", "build_id",
         // The player's pen marks on the map: no effect on play.
         "map_drawings",
     };
@@ -312,7 +349,7 @@ internal static class CaptureNextRoomStatePatch
     {
         if (ReplayCheck.Active && SegmentPlayback.NextRoomState == null && ReplayRunner.PlaybackStarted)
         {
-            SegmentPlayback.NextRoomState = serializableRun;
+            SegmentPlayback.NextRoomState = SegmentPlayback.Copy(serializableRun);
         }
     }
 }
@@ -351,7 +388,7 @@ internal static class CaptureEndStatePatch
     {
         if (ReplayCheck.Active && SegmentPlayback.NextRoomState == null && ReplayRunner.PlaybackStarted)
         {
-            SegmentPlayback.NextRoomState = __result;
+            SegmentPlayback.NextRoomState = SegmentPlayback.Copy(__result);
         }
     }
 }
