@@ -524,8 +524,31 @@ randomness. A client without S can't: nothing it holds says what the next input 
   the map, so the player sees them anyway. Each act's set of events and fights is also still chosen at run start;
   only their order is decided as you go. A memory reader can see which fights remain in an act, but not which one
   is next.
-- **The server stand-in** lives in the game process. A real one keeps the counter and secret, releases seed `k` only
-  after receiving input `k`, and logs it.
+- **The seed server** is a local prototype (part 9): no accounts, no network security, no rate limits.
+
+## Part 9: a seed server
+
+`tools/seedserver.py` holds the secret and a counter per run. With `--ranked-server=URL` (and no secret), the game
+asks it for each seed as the input is committed: `POST /seed {run, input}` returns `k` and the seed. The server
+logs every seed it hands out, with the input it was for, and keeps its counters in that log across restarts. The
+verifier is given the secret, so it derives the same seeds; the game process never sees it.
+
+**Seed audit.** `verify.py --seed-log seeds.jsonl` compares the server's log with the recordings. Every seed handed
+out must be used: drawn by an input in some room, or the seed a room starts from (the first map move, each
+Continue). A seed handed out and never used means the client asked for randomness and threw it away, which is how
+someone would fish for good outcomes. A seed the recording uses that the server never handed out can't come from
+honest play either.
+
+**Results.** Two ranked bot runs got all their seeds from the server (Silent with 3 quit-and-continues, Necrobinder;
+1,769 seeds, nothing on their command lines but the address) and pass all 71 checks with the secret. The server's
+seeds match the .NET derivation bit for bit. The audit accounts for every seed: 5 that no room drew were the first
+map moves and the Continues. One extra seed requested by hand for RUN6-B, and never used, is flagged and fails
+the check.
+
+**Still a prototype.** Each seed is a blocking HTTP call on the game's main thread: instant on localhost, a stall at
+real-world latency. A real client would prefetch or run the request off-thread and hold the input until the seed
+arrives. The server trusts the run name the client sends and has no accounts, so anyone could ask for anyone's
+seeds; the design doc's per-player keys and run registration cover that.
 
 ## Next steps
 
@@ -537,4 +560,5 @@ randomness. A client without S can't: nothing it holds says what the next input 
    Next: real (non-bot) runs with the new recorder; `tools/logview.py` shows what it logs while you play.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
-   has no hidden order, and hidden run-start rolls are made when used. Next: a real seed server.
+   has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, and the verifier
+   audits its log (part 9). Next: an off-thread seed client, and run registration with per-player keys.
