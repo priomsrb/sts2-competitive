@@ -420,6 +420,61 @@ it and the retried room passed.
 For ranked play the log shows every quit and what it threw away, so the server can count them, or refuse a run
 that quit mid-fight.
 
+## Part 8: fresh randomness after every input (ranked-mode prototype)
+
+### What it does
+
+With `--ranked-secret=S`, the mod makes each player decision draw a new seed from a stand-in for the server:
+seed number `k` is `HMAC(S, runSeed|k)`, and `k` is a per-run counter that only goes up. It doesn't go back when the
+player quits and continues. Then:
+
+- every run stream (`UpFront`, `Shuffle`, `MonsterAi`, `Niche` and the rest) and every per-player stream (`Rewards`,
+  `Shops`, `Transformations`) is reseeded from that seed and its own name. Only the generator state changes, so saves,
+  snapshots and checksums carry it as usual;
+- the RNGs the game builds from the run seed while that input runs (each monster's AI, each event, each encounter's
+  monster roll) have the seed mixed in.
+
+A decision is a recordable action the player chose (card plays, potions, End Turn, map votes, console commands in
+multiplayer form), one of the local inputs the recorder logs (event options, rewards, rest sites, treasure, shop, Crystal
+Sphere), or a Continue. The game's automatic follow-ups are left out: `ReadyToBeginEnemyTurnAction` after End Turn
+and `MoveToMapCoordAction` after a vote. Their timing relative to the game's own work differs between live play and a
+replay; the first try included them, and one end-of-turn checksum in two boss fights differed because of it.
+
+Each segment records the seed numbers its inputs drew, the one current when it started, and whether that one was a
+fresh draw (a Continue). The verifier knows S, so it re-derives each seed at the same input and replays the same
+randomness. A client without S can't: nothing it holds says what the next input will bring.
+
+### Results
+
+- **Right secret:** four ranked bot runs (RK-A victory at 49 rooms, RK-C 34, RK-D 28, RK-E 35; RK-D and RK-E quit
+  and continued 10 times: mid-fight, on the rewards screen and after the room). The verifier was given the same secret.
+  148 checks in 398 s, all ok: 4 fresh starts, 130 rooms matching the next room, 2 matching the end of the run, 10
+  continued runs matching their saves. Every segment used exactly the seeds it recorded.
+- **Wrong secret:** RK-C checked with another secret goes off course at the first checksum after the first input, in
+  every segment tried (6 game starts before I stopped it; each off-course replay waits out its idle timer).
+- **Save-scumming no longer rerolls into the same fight.** Unranked, quitting mid-fight on floor 1 gives the same
+  opening hand again. Ranked, each of the 5 mid-fight quits in RK-D and RK-E gave a different opening hand
+  (the Continue is an input, so it draws a new seed). The player can't pick a better one by retrying: every retry
+  is logged and the counter only goes up.
+- **Same game seed, different runs:** ranked and unranked RK-A share the seed but draw a different floor 1 hand.
+- **Ranked mode off:** 128 earlier unranked checks (bot-replays8, bot-sq2) still pass, so the patches do nothing
+  without the flag.
+- **Cost:** one HMAC and 15 generator reseeds per input; RK-A's 946 inputs add nothing visible to run or check time.
+
+### What this doesn't cover yet
+
+- **Choices inside an action** (pick a card to exhaust, discover one of three). A live choice is used the moment it's
+  made, while a replay feeds it in from the log earlier, so drawing a seed there needs a different hook. Until then,
+  the results of each option come from the seed of the action that opened the choice, and a memory reader could see
+  them before choosing.
+- **Within one input, the order is still fixed.** The draw pile is shuffled once; after a shuffle, a memory reader
+  knows the next draws until the next input reseeds things. Drawing a random card at draw time (the "bag" model in
+  the design) closes that.
+- **`UpFront` work done at run start** (every act's rooms, ancients, relic bags) still comes from the run seed. It needs
+  to be rolled lazily, on entry, from the seed current then.
+- **The server stand-in** lives in the game process. A real one keeps the counter and secret, releases seed `k` only
+  after receiving input `k`, and logs it.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
@@ -429,3 +484,5 @@ that quit mid-fight.
 4. ~~Whole-run log~~: done (parts 5 to 7), through acts 2–3, bosses, victory, Crystal Sphere and save and quit.
    Next: real (non-bot) runs with the new recorder; `tools/logview.py` shows what it logs while you play.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
+6. **Ranked randomness:** per-input seeds work and verify (part 8). Next: seeds for choices inside actions, a draw
+   pile rolled at draw time, lazy `UpFront` generation, and a real seed server.

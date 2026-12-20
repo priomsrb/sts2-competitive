@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from verify import isolated_env
 def play(seed: str, game: Path, args: argparse.Namespace) -> bool:
     """Plays one bot run in its own private profile. Returns True if the run reached its end (a win or a loss)."""
     # A new folder per attempt; nothing is ever deleted.
-    work = (args.work / f"{seed}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
+    work = (args.work / f"{seed}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
     work.mkdir(parents=True)
     env = isolated_env(work)
     cmd = [str(game), "--headless", "--force-steam=off", "--log-file", str(work / "game.log"), f"--bot-run={seed}",

@@ -81,6 +81,11 @@ and quits at those points on floor F and continues the run; `--bot-edit-save=N` 
 continuing (another tamper test). A quit segment passes when the continued run starts from exactly the last save it
 made.
 
+Ranked randomness prototype: `--ranked-secret=S` (on the bot and on the verifier) makes every player decision draw a
+fresh seed, `HMAC(S, runSeed|k)` for a per-run counter `k`, and reseeds the game's RNG streams from it. Segments record
+which `k` each input drew; checking with any other secret goes off course at the first input. See part 8 of
+`docs/spike-determinism.md`.
+
 Both tools start the game with `--force-steam=off`, and the mod blocks Steam Cloud writes and Steam stat updates
 while a check or bot run is active, so test games never touch the player's Steam account.
 

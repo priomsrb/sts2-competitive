@@ -41,6 +41,7 @@ internal static class ReplayRunner
         ulong netId = runState.Players[playerIndex].NetId;
         RunManager rm = RunManager.Instance;
         rm.SetUpReplay(runState, replay, netId);
+        InputSeeds.BeginPendingReplay(runState);
         rm.CombatStateSynchronizer.IsDisabled = true;
         await PreloadManager.LoadRunAssets(runState.Players.Select((Player p) => p.Character));
         await PreloadManager.LoadActAssets(runState.Act);

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Linq;
@@ -47,6 +48,9 @@ internal static class FreshStart
             RunState state = RunState.CreateForNewRun(new[] { player }, acts, modifiers, recorded.GameMode, recorded.Ascension,
                 recorded.SerializableRng.Seed!);
             RunManager.Instance.SetUpNewSingleplayer(state, false, recorded.DailyTime);
+            // A run without Neow starts with a map move: an input, which drew the seed the first segment starts with.
+            var seeds = RunInputs.ReadSeeds(Path.Combine(folder, file));
+            InputSeeds.BeginReplay(state, -1, false, seeds.start >= 0 ? new List<int> { seeds.start } : new List<int>());
 
             SegmentPlayback.Reset();
             ReplayRunner.PlaybackStarted = true;

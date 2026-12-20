@@ -369,6 +369,8 @@ internal static class ReplayCheck
         LeftoverOnlyMatches = 0;
         List<RunInput>? inputs = RunInputs.ReadSidecar(file);
         string? endReason = RunInputs.ReadEndReason(file);
+        InputSeeds.Pending = RunInputs.ReadSeeds(file);
+        int seedDrawsRecorded = InputSeeds.Pending.draws.Count;
         string stateCheck = inputs == null ? "not a segment" : "not checked";
         List<string> stateDiffs = new();
         string relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
@@ -428,6 +430,11 @@ internal static class ReplayCheck
             {
                 (stateCheck, stateDiffs) = await CheckNextRoomState(tree, file, endReason, started);
             }
+            if (InputSeeds.Enabled && (InputSeeds.ReplayError != null || InputSeeds.ReplayDrawsLeft > 0))
+            {
+                Divergences.Add($"seed draws: {InputSeeds.ReplayError ?? $"{InputSeeds.ReplayDrawsLeft} recorded draw(s) never used"}");
+                Mismatched++;
+            }
             status = Mismatched > 0 || Unknown > 0 || stateCheck is "diverged" or "continued run diverged" ? "diverged"
                 : Matched < expected || stateCheck == "next room not reached" ? "incomplete"
                 : "ok";
@@ -451,6 +458,7 @@ internal static class ReplayCheck
             inputs = inputs?.Count,
             inputsPlayed = SegmentPlayback.InputsPlayed,
             savesSeen = SegmentPlayback.SavesSeen,
+            seedDraws = InputSeeds.Enabled ? $"{InputSeeds.ReplayDrawsUsed}/{seedDrawsRecorded}" : null,
             endReason,
             stateCheck,
             stateDiffs,

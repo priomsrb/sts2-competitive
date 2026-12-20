@@ -1,0 +1,279 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Rngs;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Random;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
+
+namespace Sts2Competitive.ReplayRecorder;
+
+/// <summary>
+/// Spike of the ranked mode's core: fresh randomness after every committed input, so nothing the client holds says what
+/// comes next. With --ranked-secret=S, each player input (a recordable action when it starts, or one of the local
+/// inputs the recorder logs) draws seed number k from a stand-in for the server: HMAC(S, runSeed|k), with k a per-run
+/// counter that never goes back, even when the player quits and continues. Every run and player RNG stream is then
+/// reseeded from that seed and its name, and the monster, event and encounter RNGs created meanwhile mix it in.
+/// <para>
+/// Segments record which k each input drew (the server's log). The verifier knows S, so it re-derives the seeds and
+/// replays the same randomness; a client without S can't, and can't predict anything past its last input.
+/// </para>
+/// </summary>
+internal static class InputSeeds
+{
+    public static string? Secret => CommandLineHelper.GetValue("ranked-secret");
+
+    public static bool Enabled => !string.IsNullOrEmpty(Secret);
+
+    // ---- The server stand-in: one counter per run, kept for the life of the process. ----
+    private static readonly Dictionary<string, int> ServerCounters = new();
+
+    /// <summary>The seed number of the latest input, or -1 before the run's first.</summary>
+    public static int CurrentK { get; private set; } = -1;
+
+    private static ulong _current;
+
+    // ---- Recording (live play) ----
+    public static readonly List<int> SegmentDraws = new();
+    public static int SegmentStartK = -1;
+    public static bool SegmentStartDraw;
+    private static bool _continueDrawPending;
+
+    // ---- Checking (replays) ----
+    private static Queue<int>? _replayDraws;
+    public static int ReplayDrawsUsed;
+    public static string? ReplayError;
+
+    private static readonly ConditionalWeakTable<GameAction, object> PlayerActions = new();
+
+    public static ulong Derive(string runSeed, int k)
+    {
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(Secret ?? ""));
+        byte[] mac = hmac.ComputeHash(Encoding.UTF8.GetBytes($"{runSeed}|{k}"));
+        return BitConverter.ToUInt64(mac, 0);
+    }
+
+    public static ulong Mix(ulong seed, string name)
+    {
+        ulong x = seed ^ (ulong)StringHelper.GetDeterministicHashCode(name) * 0x9E3779B97F4A7C15UL;
+        return MegaRandom.Splitmix64(ref x);
+    }
+
+    private static void Reinit(Rng rng, ulong seed) =>
+        Traverse.Create(rng).Field("_random").GetValue<MegaRandom>().Reinitialise(seed);
+
+    private static RunState? State => RunManager.Instance.DebugOnlyGetState();
+
+    /// <summary>A player input is about to take effect: draw the next seed and reseed every stream.</summary>
+    public static void Advance(string why, RunState? state = null)
+    {
+        state ??= State;
+        if (!Enabled || state == null)
+        {
+            return;
+        }
+        string runSeed = state.Rng.StringSeed;
+        int k;
+        if (ReplayCheck.Active)
+        {
+            if (_replayDraws == null || _replayDraws.Count == 0)
+            {
+                ReplayError ??= $"input with no recorded seed ({why})";
+                k = -1;
+            }
+            else
+            {
+                k = _replayDraws.Dequeue();
+                ReplayDrawsUsed++;
+            }
+        }
+        else
+        {
+            k = ServerCounters.TryGetValue(runSeed, out int next) ? next : 0;
+            ServerCounters[runSeed] = k + 1;
+            SegmentDraws.Add(k);
+        }
+        SetCurrent(runSeed, k);
+        Reseed(state);
+        Log.Info($"[{ReplayRecorderMod.Id}] seed {k} for {why} (next checksum {RunManager.Instance.ChecksumTracker?.NextId}, " +
+                 $"floor {state.TotalFloor})");
+    }
+
+    private static void SetCurrent(string runSeed, int k)
+    {
+        CurrentK = k;
+        _current = k >= 0 ? Derive(runSeed, k) : 0;
+    }
+
+    private static void Reseed(RunState state)
+    {
+        foreach (RunRngType type in Enum.GetValues<RunRngType>())
+        {
+            Reinit(state.Rng.GetRng(type), Mix(_current, "run:" + type));
+        }
+        foreach (Player player in state.Players)
+        {
+            foreach (PlayerRngType type in Enum.GetValues<PlayerRngType>())
+            {
+                Reinit(player.PlayerRng.GetRng(type), Mix(_current, $"player{state.GetPlayerSlotIndex(player)}:{type}"));
+            }
+        }
+    }
+
+    /// <summary>An RNG the game builds from the run seed (monster AI, events, encounters): mix the current seed in.</summary>
+    public static Rng Remix(Rng original, string what)
+    {
+        if (!Enabled || CurrentK < 0)
+        {
+            return original;
+        }
+        Reinit(original, Mix(_current, what + ":" + original.ToSerializable().state0));
+        return original;
+    }
+
+    // ---- Segment bookkeeping ----
+
+    /// <summary>Live: a segment starts (room entry or continue).</summary>
+    public static void OnSegmentStarted()
+    {
+        SegmentDraws.Clear();
+        SegmentStartK = CurrentK;
+        SegmentStartDraw = _continueDrawPending;
+        _continueDrawPending = false;
+    }
+
+    /// <summary>Live: Continue loads a save. That is an input too, so a restarted fight gets new randomness.</summary>
+    public static void OnContinue(RunState state)
+    {
+        if (!Enabled || ReplayCheck.Active)
+        {
+            return;
+        }
+        Advance("continue", state);
+        SegmentDraws.Clear();
+        _continueDrawPending = true;
+    }
+
+    /// <summary>Check: before a segment's room is entered, restore the seed state the live game had there.</summary>
+    public static void BeginReplay(RunState state, int startK, bool startDraw, IEnumerable<int> draws)
+    {
+        ReplayError = null;
+        ReplayDrawsUsed = 0;
+        _replayDraws = new Queue<int>(draws);
+        if (!Enabled)
+        {
+            return;
+        }
+        SetCurrent(state.Rng.StringSeed, startK);
+        if (startDraw && startK >= 0)
+        {
+            Reseed(state);
+        }
+    }
+
+    public static int ReplayDrawsLeft => _replayDraws?.Count ?? 0;
+
+    /// <summary>Set by the checker before a segment's replay starts; applied once its state is loaded.</summary>
+    public static (int start, bool startDraw, List<int> draws) Pending = (-1, false, new());
+
+    public static void BeginPendingReplay(RunState state)
+    {
+        var (start, startDraw, draws) = Pending;
+        Pending = (-1, false, new());
+        BeginReplay(state, start, startDraw, draws);
+    }
+
+    public static void ResetForNewRun()
+    {
+        CurrentK = -1;
+        _current = 0;
+    }
+
+    public static void MarkPlayerAction(GameAction action) => PlayerActions.AddOrUpdate(action, true);
+
+    public static bool TakePlayerAction(GameAction action) => PlayerActions.Remove(action);
+}
+
+/// <summary>Recordable, non-hook actions are player inputs, live (from the player) and in replays (from the log),
+/// except the automatic ones below.</summary>
+[HarmonyPatch(typeof(ActionQueueSet), nameof(ActionQueueSet.EnqueueWithoutSynchronizing))]
+internal static class MarkPlayerActionsPatch
+{
+    /// <summary>
+    /// Synced, but sent by the game rather than chosen: the readiness signal after End Turn and the move that follows a
+    /// map vote. Their timing relative to the game's own work differs between live play and a replay, and the decision
+    /// before them already drew a seed.
+    /// </summary>
+    private static readonly HashSet<string> Automatic = new() { "ReadyToBeginEnemyTurnAction", "MoveToMapCoordAction" };
+
+    private static void Prefix(GameAction gameAction)
+    {
+        if (InputSeeds.Enabled && gameAction is not GenericHookGameAction && gameAction.RecordableToReplay
+            && !Automatic.Contains(gameAction.GetType().Name))
+        {
+            InputSeeds.MarkPlayerAction(gameAction);
+        }
+    }
+}
+
+[HarmonyPatch(typeof(GameAction), nameof(GameAction.Execute))]
+internal static class SeedOnPlayerActionPatch
+{
+    private static void Prefix(GameAction __instance)
+    {
+        if (InputSeeds.TakePlayerAction(__instance))
+        {
+            InputSeeds.Advance(__instance.GetType().Name);
+        }
+    }
+}
+
+[HarmonyPatch(typeof(MonsterModel), nameof(MonsterModel.Rng), MethodType.Setter)]
+internal static class RemixMonsterRngPatch
+{
+    private static void Prefix(ref Rng value) => value = InputSeeds.Remix(value, "monster");
+}
+
+[HarmonyPatch(typeof(EventModel), nameof(EventModel.Rng), MethodType.Setter)]
+internal static class RemixEventRngPatch
+{
+    private static void Prefix(ref Rng value) => value = InputSeeds.Remix(value, "event");
+}
+
+[HarmonyPatch(typeof(EncounterModel), nameof(EncounterModel.GenerateMonstersWithSlots))]
+internal static class RemixEncounterRngPatch
+{
+    private static void Prefix(EncounterModel __instance, IRunState runState)
+    {
+        var field = Traverse.Create(__instance).Field("_rng");
+        if (InputSeeds.Enabled && InputSeeds.CurrentK >= 0 && field.GetValue() == null)
+        {
+            ulong seed = (ulong)((long)runState.Rng.Seed + runState.TotalFloor) + StringHelper.GetDeterministicHashCode(__instance.Id.Entry);
+            field.SetValue(InputSeeds.Remix(new Rng(seed), "encounter"));
+        }
+    }
+}
+
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpSavedSingleplayer))]
+internal static class SeedOnContinuePatch
+{
+    // After NoteContinuedRunPatch has copied the save as loaded.
+    [HarmonyPriority(Priority.Low)]
+    private static void Prefix(RunState state) => InputSeeds.OnContinue(state);
+}
+
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpNewSingleplayer))]
+internal static class SeedNewRunPatch
+{
+    private static void Prefix() => InputSeeds.ResetForNewRun();
+}

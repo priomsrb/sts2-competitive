@@ -63,6 +63,7 @@ internal static class RunLog
 
     public static void AddInput(string kind, int index, string key = "")
     {
+        InputSeeds.Advance(kind);
         if (!Enabled)
         {
             return;
@@ -80,6 +81,10 @@ internal static class RunLog
     /// <summary>Called as a room's recording starts (the run state snapshot is taken).</summary>
     public static void OnSegmentStarted()
     {
+        if (!ReplayCheck.Active)
+        {
+            InputSeeds.OnSegmentStarted();
+        }
         Inputs.Clear();
         SegmentClosed = false;
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
@@ -144,7 +149,11 @@ internal static class RunLog
             var writer = new PacketWriter();
             writer.Write(replay.Anonymized());
             File.WriteAllBytes(target, writer.Buffer.AsSpan(0, writer.BytePosition).ToArray());
-            File.WriteAllText(target + ".inputs.json", JsonSerializer.Serialize(new { endReason, inputs = Inputs }));
+            File.WriteAllText(target + ".inputs.json", JsonSerializer.Serialize(new
+            {
+                endReason, inputs = Inputs,
+                seeds = InputSeeds.SegmentDraws, seedStart = InputSeeds.SegmentStartK, seedStartDraw = InputSeeds.SegmentStartDraw,
+            }));
             var player = state?.Players.FirstOrDefault();
             var entry = new
             {
@@ -412,13 +421,7 @@ internal static class LogRelicPickPatch
 [HarmonyPatch(typeof(MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom), "OpenChest")]
 internal static class LogChestOpenPatch
 {
-    private static void Prefix()
-    {
-        if (!ReplayCheck.Active)
-        {
-            RunLog.AddInput("chest", -1);
-        }
-    }
+    private static void Prefix() => RunLog.AddInput("chest", -1);
 }
 
 [HarmonyPatch(typeof(MerchantEntry), nameof(MerchantEntry.OnTryPurchaseWrapper))]
@@ -426,10 +429,6 @@ internal static class LogShopPurchasePatch
 {
     private static void Prefix(MerchantEntry __instance, MerchantInventory? inventory)
     {
-        if (ReplayCheck.Active)
-        {
-            return;
-        }
         MerchantInventory? inv = inventory ?? RunInputs.LocalInventory();
         int index = inv?.AllEntries.ToList().IndexOf(__instance) ?? -1;
         RunLog.AddInput("shop", index, __instance.GetType().Name);
@@ -464,6 +463,23 @@ internal static class RunInputs
             .Select(e => new RunInput(e.GetProperty("Pos").GetInt32(), e.GetProperty("Kind").GetString()!,
                 e.GetProperty("Index").GetInt32(), e.GetProperty("Key").GetString() ?? ""))
             .ToList();
+    }
+
+    /// <summary>The seed numbers a segment drew: the one current at its start, whether that was a fresh draw (a
+    /// continue), and one per input.</summary>
+    public static (int start, bool startDraw, List<int> draws) ReadSeeds(string mcrPath)
+    {
+        string path = mcrPath + ".inputs.json";
+        if (!File.Exists(path))
+        {
+            return (-1, false, new());
+        }
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var root = doc.RootElement;
+        int start = root.TryGetProperty("seedStart", out var s) ? s.GetInt32() : -1;
+        bool startDraw = root.TryGetProperty("seedStartDraw", out var d) && d.GetBoolean();
+        var draws = root.TryGetProperty("seeds", out var a) ? a.EnumerateArray().Select(e => e.GetInt32()).ToList() : new List<int>();
+        return (start, startDraw, draws);
     }
 
     public static string? ReadEndReason(string mcrPath)
@@ -519,10 +535,7 @@ internal static class LogSphereToolPatch
 {
     private static void Prefix(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame.CrystalSphereToolType tool)
     {
-        if (!ReplayCheck.Active)
-        {
-            RunLog.AddInput("sphereTool", (int)tool, tool.ToString());
-        }
+        RunLog.AddInput("sphereTool", (int)tool, tool.ToString());
     }
 }
 
@@ -532,10 +545,7 @@ internal static class LogSphereCellPatch
 {
     private static void Prefix(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereCell clickedCell)
     {
-        if (!ReplayCheck.Active)
-        {
-            RunLog.AddInput("sphereCell", clickedCell.X * 1000 + clickedCell.Y, $"{clickedCell.X},{clickedCell.Y}");
-        }
+        RunLog.AddInput("sphereCell", clickedCell.X * 1000 + clickedCell.Y, $"{clickedCell.X},{clickedCell.Y}");
     }
 }
 

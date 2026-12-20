@@ -71,6 +71,8 @@ internal static class FairBot
                 continue;
             }
             int turn = pcs.TurnNumber;
+            Log.Info($"[{ReplayRecorderMod.Id}] bot: floor {rm.DebugOnlyGetState()?.TotalFloor} turn {turn} hand: " +
+                     string.Join(", ", PileType.Hand.GetPile(player).Cards.Select(c => c.Id.Entry)));
             var tried = new HashSet<CardModel>();
             if (Survive)
             {
