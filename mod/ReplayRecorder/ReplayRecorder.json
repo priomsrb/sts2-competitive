@@ -1,0 +1,12 @@
+{
+  "id": "ReplayRecorder",
+  "name": "Replay Recorder (sts2-competitive spike)",
+  "author": "sts2-competitive",
+  "description": "Archives the game's own combat replay after every single-player fight, for determinism testing. Does not change gameplay.",
+  "version": "0.1.0",
+  "has_dll": true,
+  "has_pck": false,
+  "dependencies": [],
+  "affects_gameplay": false,
+  "min_game_version": "0.111.1"
+}

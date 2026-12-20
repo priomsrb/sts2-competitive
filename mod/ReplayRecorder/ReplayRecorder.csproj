@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Build:    dotnet build -c Release
+    Install:  dotnet build -c Release -p:InstallToGame=true
+    Override the game folder with -p:GameDir="D:\path\to\Slay the Spire 2"
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ReplayRecorder</AssemblyName>
+    <RootNamespace>Sts2Competitive.ReplayRecorder</RootNamespace>
+    <GameDir Condition="'$(GameDir)' == ''">E:\SteamLibrary\steamapps\common\Slay the Spire 2</GameDir>
+    <GameDataDir>$(GameDir)\data_sts2_windows_x86_64</GameDataDir>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <!-- Compile against the game's own assemblies; never copy them into the output. -->
+  <ItemGroup>
+    <Reference Include="sts2">
+      <HintPath>$(GameDataDir)\sts2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GodotSharp">
+      <HintPath>$(GameDataDir)\GodotSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameDataDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="ReplayRecorder.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="InstallToGame" AfterTargets="Build" Condition="'$(InstallToGame)' == 'true'">
+    <PropertyGroup>
+      <ModInstallDir>$(GameDir)\mods\ReplayRecorder</ModInstallDir>
+    </PropertyGroup>
+    <Copy SourceFiles="$(OutputPath)ReplayRecorder.dll;$(OutputPath)ReplayRecorder.json" DestinationFolder="$(ModInstallDir)" />
+    <Message Importance="high" Text="Installed ReplayRecorder to $(ModInstallDir)" />
+  </Target>
+
+</Project>
