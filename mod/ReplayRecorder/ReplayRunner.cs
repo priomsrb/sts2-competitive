@@ -116,10 +116,29 @@ internal static class ReplayRunner
                     {
                         roundAtEndTurn = CombatManager.Instance.DebugOnlyGetState()?.RoundNumber ?? 0;
                     }
+                    int actBefore = runState.CurrentActIndex;
                     rm.ActionQueueSet.EnqueueWithoutSynchronizing(action);
                     if (action is EndPlayerTurnAction || action is ReadyToBeginEnemyTurnAction)
                     {
                         await rm.ActionExecutor.FinishedExecutingActions();
+                    }
+                    else if (action is VoteToMoveToNextActAction)
+                    {
+                        // The act change runs asynchronously; the next act's first map move must wait for it.
+                        var waitStart = DateTime.UtcNow;
+                        while (runState.CurrentActIndex == actBefore && (DateTime.UtcNow - waitStart).TotalSeconds < 30)
+                        {
+                            await Frame(tree);
+                        }
+                        while (rm.ActionExecutor.IsPaused && (DateTime.UtcNow - waitStart).TotalSeconds < 30)
+                        {
+                            await Frame(tree);
+                        }
+                        await rm.ActionExecutor.FinishedExecutingActions();
+                        for (int i = 0; i < 10; i++)
+                        {
+                            await Frame(tree);
+                        }
                     }
                     break;
                 }

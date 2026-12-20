@@ -31,6 +31,16 @@ namespace Sts2Competitive.ReplayRecorder;
 internal static class FairBot
 {
     public static AutoSlayer? Bot;
+    private static int _fights;
+
+    /// <summary>--bot-survive: a recorded "block 999" each turn, so the bot lives to see acts 2-3 and the bosses.</summary>
+    private static bool Survive => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("bot-survive");
+
+    /// <summary>
+    /// --bot-direct-console=CMD: tamper test. At the start of the second fight, run CMD the way the console does in
+    /// single-player (directly, outside the action queue, so it isn't recorded).
+    /// </summary>
+    private static string? DirectConsole => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("bot-direct-console")?.Replace('_', ' ');
 
     public static async Task PlayCombat(Rng random, CancellationToken ct)
     {
@@ -38,6 +48,13 @@ internal static class FairBot
         await Until(() => CombatManager.Instance.IsInProgress, ct, 30, "combat to start");
         Player player = LocalContext.GetMe(rm.DebugOnlyGetState())!;
         int lastTurn = 0;
+        _fights++;
+        if (_fights == 2 && DirectConsole is { } direct)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] tamper test: running '{direct}' directly");
+            var console = Traverse.Create(MegaCrit.Sts2.Core.Nodes.Debug.NDevConsole.Instance).Field("_devConsole").GetValue();
+            Traverse.Create(console).Method("ProcessCommand", new[] { typeof(string) }).GetValue(direct);
+        }
         var started = DateTime.UtcNow;
         while (CombatManager.Instance.IsInProgress)
         {
@@ -55,6 +72,12 @@ internal static class FairBot
             }
             int turn = pcs.TurnNumber;
             var tried = new HashSet<CardModel>();
+            if (Survive)
+            {
+                // Recorded like a multiplayer console command, so replays apply it too.
+                rm.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, "block 999", true));
+                await Idle(ct);
+            }
             for (int plays = 0; plays < 40; plays++)
             {
                 await Idle(ct);

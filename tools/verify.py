@@ -55,8 +55,13 @@ class Verifier:
         Only settings are copied, never progress or run saves. Without them the game skips loading mods.
         """
         real = Path(os.environ["APPDATA"]) / "SlayTheSpire2"
-        for settings in real.glob("*/*/settings.save"):
-            target = appdata / "SlayTheSpire2" / settings.relative_to(real)
+        found = sorted(real.glob("*/*/settings.save"))
+        accepted = [f for f in found if '"mods_enabled": true' in f.read_text(encoding="utf-8", errors="replace")]
+        pairs = [(s, appdata / "SlayTheSpire2" / s.relative_to(real)) for s in found]
+        if accepted:
+            # The game runs with Steam off (--force-steam=off) and then uses the default/1 profile folder.
+            pairs.insert(0, (accepted[0], appdata / "SlayTheSpire2" / "default" / "1" / "settings.save"))
+        for settings, target in pairs:
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(settings.read_bytes())
@@ -67,7 +72,7 @@ class Verifier:
         self.starts += 1
         self.log = self.work / f"game-{self.starts}.log"
         args = [
-            str(self.game), "--headless", "--log-file", str(self.log),
+            str(self.game), "--headless", "--force-steam=off", "--log-file", str(self.log),
             f"--replay-watch={self.inbox}", "--replay-fast=waits", f"--replay-timescale={self.timescale}",
             *self.extra_args,
         ]
@@ -182,7 +187,7 @@ def main() -> int:
             for extra in (job_results or [])[1:] if result.get("status") != "crashed" else []:
                 extra["path"] = str(replay.resolve())
                 results.append(extra)
-                print(f"    {label}: {extra.get('kind')} {extra['status']} {extra.get('stateDiffs') or ''}", flush=True)
+                print(f"    {label}: {extra.get('kind')} {extra.get('status', 'error')} {extra.get('stateDiffs') or ''}", flush=True)
             results.append(result)
             state = f", {result['stateCheck']}" if result.get("stateCheck") else ""
             print(f"{i:3d}/{len(replays)} {label}: {result['status']} "

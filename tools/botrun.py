@@ -26,7 +26,7 @@ def play(seed: str, game: Path, args: argparse.Namespace) -> bool:
     work = (args.work / f"{seed}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
     work.mkdir(parents=True)
     env = isolated_env(work)
-    cmd = [str(game), "--headless", "--log-file", str(work / "game.log"), f"--bot-run={seed}",
+    cmd = [str(game), "--headless", "--force-steam=off", "--log-file", str(work / "game.log"), f"--bot-run={seed}",
            f"--bot-log={work / 'autoslay.log'}", *args.game_arg]
     t0 = time.monotonic()
     proc = subprocess.Popen(cmd, cwd=game.parent, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
