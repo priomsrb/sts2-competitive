@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Timeline;
+using MegaCrit.Sts2.Core.Timeline.Epochs;
 using MegaCrit.Sts2.Core.AutoSlay;
 using MegaCrit.Sts2.Core.AutoSlay.Handlers.Screens;
 using MegaCrit.Sts2.Core.AutoSlay.Helpers;
@@ -86,6 +88,13 @@ internal static class BotSaveQuit
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }
+        // Leaving the run cleared the card-choice selector stack, so the bot would stall at its next choice.
+        if (FairBot.Bot is { } bot)
+        {
+            var t = Traverse.Create(bot);
+            var random = t.Field("_random").GetValue<Rng>();
+            t.Field("_cardSelectorScope").SetValue(CardSelectCmd.UseSelector(new AutoSlayCardSelector(random)));
+        }
         Log.Info($"[{ReplayRecorderMod.Id}] bot: continued at floor {state.TotalFloor}, room {state.CurrentRoom?.RoomType}, " +
                  $"pre-finished {save.PreFinishedRoom != null}");
         return save.PreFinishedRoom != null;
@@ -123,6 +132,11 @@ internal static class BotRunLoopPatch
         SaveManager.Instance.PrefsSave.FastMode = FastModeType.Fast;
         SaveManager.Instance.SetFtuesEnabled(enabled: false);
         SaveManager.Instance.MarkFtueAsComplete("ascension_singleplayer_ftue");
+        // As the bot's own loop does: unlock the other characters so the seed picks among all five.
+        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Silent1Epoch>(), EpochState.Revealed);
+        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Regent1Epoch>(), EpochState.Revealed);
+        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Defect1Epoch>(), EpochState.Revealed);
+        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Necrobinder1Epoch>(), EpochState.Revealed);
         var random = new Rng(StringHelper.GetDeterministicHashCode(seed));
         t.Field("_random").SetValue(random);
         t.Field("_cardSelectorScope").SetValue(CardSelectCmd.UseSelector(new AutoSlayCardSelector(random)));

@@ -446,10 +446,16 @@ randomness. A client without S can't: nothing it holds says what the next input 
 
 ### Results
 
-- **Right secret:** four ranked bot runs (RK-A victory at 49 rooms, RK-C 34, RK-D 28, RK-E 35; RK-D and RK-E quit
+- **Right secret:** four ranked bot runs (Ironclad except RK-C, a Necrobinder; RK-A victory at 49 rooms, RK-C 34, RK-D 28, RK-E 35; RK-D and RK-E quit
   and continued 10 times: mid-fight, on the rewards screen and after the room). The verifier was given the same secret.
   148 checks in 398 s, all ok: 4 fresh starts, 130 rooms matching the next room, 2 matching the end of the run, 10
   continued runs matching their saves. Every segment used exactly the seeds it recorded.
+- **Every character:** eight more ranked runs: Defect ×3, Silent ×2 (one a victory), Regent ×2, Necrobinder ×1.
+  Five of them quit and continued 11 times between them. 300 checks in 670 s, all ok: 8 fresh starts, 273 rooms
+  matching the next room, 8 run ends, 11 continued runs matching their saves. These runs cover a lot of random
+  targeting: lightning orbs (176 Zap, Dualcast, Tesla Coil and similar plays, plus every end-of-turn lightning hit)
+  and Bouncing Flask (32 plays). All of it comes from `CombatTargets`, which each input reseeds, so which enemy gets
+  hit is fixed only once the input that causes it is committed.
 - **Wrong secret:** RK-C checked with another secret goes off course at the first checksum after the first input, in
   every segment tried (6 game starts before I stopped it; each off-course replay waits out its idle timer).
 - **Save-scumming no longer rerolls into the same fight.** Unranked, quitting mid-fight on floor 1 gives the same
