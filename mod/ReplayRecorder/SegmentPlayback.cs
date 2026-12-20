@@ -243,6 +243,8 @@ internal static class SegmentPlayback
     {
         // Player ids are anonymized with a random value per game session, so the same player has a different id on
         // each side: treat the two ids as equal.
+        FixExtraRewardIds(expected);
+        FixExtraRewardIds(actual);
         using var a = JsonDocument.Parse(JsonSerializationUtility.ToJson(expected));
         using var b = JsonDocument.Parse(JsonSerializationUtility.ToJson(actual));
         var diffs = new List<string>();
@@ -253,6 +255,29 @@ internal static class SegmentPlayback
     }
 
     private static string? _idA, _idB;
+
+    /// <summary>
+    /// Replay snapshots anonymize player ids but leave the keys of a finished room's extra rewards as they were, so in
+    /// a single-player run they name no player (and loading the room fails). Key them to the run's one player.
+    /// </summary>
+    public static void FixExtraRewardIds(SerializableRun run)
+    {
+        var extra = run.PreFinishedRoom?.ExtraRewards;
+        if (extra == null || extra.Count == 0 || run.Players.Count != 1)
+        {
+            return;
+        }
+        ulong id = run.Players[0].NetId;
+        foreach (ulong key in extra.Keys.ToList())
+        {
+            if (key != id)
+            {
+                var rewards = extra[key];
+                extra.Remove(key);
+                extra[id] = rewards;
+            }
+        }
+    }
 
     /// <summary>Field paths where two objects differ, compared as JSON with public fields included.</summary>
     public static List<string> DiffObjects(object? expected, object? actual, int max = 6)
@@ -311,7 +336,9 @@ internal static class SegmentPlayback
                     {
                         continue;
                     }
-                    if (b.TryGetProperty(prop.Name, out var other))
+                    // A key that is a player's id (extra rewards) is the other side's id there.
+                    if (b.TryGetProperty(prop.Name, out var other)
+                        || (prop.Name == _idA && _idB != null && b.TryGetProperty(_idB, out other)))
                     {
                         Compare(prop.Value, other, $"{path}.{prop.Name}", diffs, max);
                     }
@@ -322,7 +349,8 @@ internal static class SegmentPlayback
                 }
                 foreach (var prop in b.EnumerateObject())
                 {
-                    if (!Ignored(path, prop.Name) && !a.TryGetProperty(prop.Name, out _))
+                    if (!Ignored(path, prop.Name) && !a.TryGetProperty(prop.Name, out _)
+                        && !(prop.Name == _idB && _idA != null && a.TryGetProperty(_idA, out _)))
                     {
                         diffs.Add($"{path}.{prop.Name}: only in replay");
                     }

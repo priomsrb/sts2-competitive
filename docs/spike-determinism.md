@@ -462,6 +462,14 @@ others an effect put on top, cards an enchantment sends to the bottom at the sta
 on top after a shuffle. One rule change: a card added "to the bottom" by other effects joins the unknown part of the
 pile instead of staying at the bottom.
 
+What the game rolls at run start and doesn't show is decided only when it's used. The game lays out each act's
+events, normal fights and elites as lists at run start and takes them in order. In ranked mode, just before the next
+one is taken, a random one of those not yet used is swapped into its place, using the seed of the input that led
+there (usually the map move). The game's own rules still hold. An act's first fights come from its weak fights. A
+fight isn't picked right after one sharing a tag with it, if another is left. An event is picked only from those the
+game would allow now and hasn't shown yet. Relics come from pre-shuffled bags; the bag is shuffled again before
+every pull. A Continue draws a seed too, so continuing into an unfinished fight can bring a different fight.
+
 Each segment records the seed numbers its inputs drew, the one current when it started, and whether that one was a
 fresh draw (a Continue). The verifier knows S, so it re-derives each seed at the same input and replays the same
 randomness. A client without S can't: nothing it holds says what the next input will bring.
@@ -488,6 +496,17 @@ randomness. A client without S can't: nothing it holds says what the next input 
   fight (Defect's orbs fire at the end of the turn), an idle action executor reported "finished" before it had
   picked up the End Turn. The runner now waits for that action to start. 162 unranked checks still pass with the
   fixed runner.
+- **Up-front rolls:** four ranked runs (Ironclad victory, Silent, Defect, Regent; 8 quit-and-continues) made 209
+  lazy picks. The pre-rolled answer was kept for 24 of 71 fights (pools of 3 to 5 weak fights make that chance),
+  3 of 9 elites, 0 of 18 events and 2 of 48 relic pulls.
+  All 158 checks pass with the secret. The first version asked every remaining event whether it was allowed even
+  outside ranked mode. Some of those checks look at the relic bag, and looking at it drops disallowed relics (Lasting
+  Candy on an Ironclad first run), which broke two unranked checks. It now does nothing outside ranked mode, and all
+  211 unranked checks pass, including real run 3.
+  One check exposed an old gap. A fight that ends with extra rewards (here from a relic) stores them under the
+  player's id, but replay snapshots anonymize player ids and leave those keys alone. A save-and-quit after such a
+  fight then failed to compare, and the continued room failed to load. The verifier now re-keys them to the run's
+  one player and treats the two ids as equal in comparisons.
 - **Wrong secret:** RK-C checked with another secret goes off course at the first checksum after the first input, in
   every segment tried (6 game starts before I stopped it; each off-course replay waits out its idle timer).
 - **Save-scumming no longer rerolls into the same fight.** Unranked, quitting mid-fight on floor 1 gives the same
@@ -501,8 +520,10 @@ randomness. A client without S can't: nothing it holds says what the next input 
 
 ### What this doesn't cover yet
 
-- **`UpFront` work done at run start** (every act's rooms, ancients, relic bags) still comes from the run seed. It needs
-  to be rolled lazily, on entry, from the seed current then.
+- **What run start still fixes:** the map, each act's boss, the second boss and ancients. All of these are shown on
+  the map, so the player sees them anyway. Each act's set of events and fights is also still chosen at run start;
+  only their order is decided as you go. A memory reader can see which fights remain in an act, but not which one
+  is next.
 - **The server stand-in** lives in the game process. A real one keeps the counter and secret, releases seed `k` only
   after receiving input `k`, and logs it.
 
@@ -516,4 +537,4 @@ randomness. A client without S can't: nothing it holds says what the next input 
    Next: real (non-bot) runs with the new recorder; `tools/logview.py` shows what it logs while you play.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
-   has no hidden order. Next: lazy `UpFront` generation, and a real seed server.
+   has no hidden order, and hidden run-start rolls are made when used. Next: a real seed server.

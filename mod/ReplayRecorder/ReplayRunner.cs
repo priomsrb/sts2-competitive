@@ -38,6 +38,7 @@ internal static class ReplayRunner
     {
         EventsQueued = 0;
         PlaybackStarted = false;
+        SegmentPlayback.FixExtraRewardIds(replay.serializableRun);
         RunState runState = RunState.FromSerializable(replay.serializableRun);
         ulong netId = runState.Players[playerIndex].NetId;
         RunManager rm = RunManager.Instance;

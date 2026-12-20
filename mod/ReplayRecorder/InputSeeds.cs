@@ -34,10 +34,44 @@ internal static class InputSeeds
 {
     public static string? Secret => CommandLineHelper.GetValue("ranked-secret");
 
-    public static bool Enabled => !string.IsNullOrEmpty(Secret);
+    /// <summary>
+    /// Address of the seed server (tools/seedserver.py). Live play with a server never holds the secret: it asks the
+    /// server for each seed. Without one, a secret on the command line stands in for the server (test runs).
+    /// </summary>
+    public static string? Server => CommandLineHelper.GetValue("ranked-server");
 
-    // ---- The server stand-in: one counter per run, kept for the life of the process. ----
+    public static bool Enabled => !string.IsNullOrEmpty(Secret) || !string.IsNullOrEmpty(Server);
+
+    // ---- The in-process server stand-in (no --ranked-server): one counter per run, for the life of the process. ----
     private static readonly Dictionary<string, int> ServerCounters = new();
+
+    private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+
+    /// <summary>Ask the seed server for the next seed of a run. Null if it can't be reached.</summary>
+    private static (int k, ulong seed)? AskServer(string runSeed, string why)
+    {
+        try
+        {
+            string body = System.Text.Json.JsonSerializer.Serialize(new { run = runSeed, input = why });
+            using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, Server!.TrimEnd('/') + "/seed")
+            {
+                Content = new System.Net.Http.StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            using var response = Http.Send(request);
+            response.EnsureSuccessStatusCode();
+            using var stream = response.Content.ReadAsStream();
+            using var doc = System.Text.Json.JsonDocument.Parse(stream);
+            int k = doc.RootElement.GetProperty("k").GetInt32();
+            ulong seed = Convert.ToUInt64(doc.RootElement.GetProperty("seed").GetString(), 16);
+            return (k, seed);
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[{ReplayRecorderMod.Id}] seed server unreachable ({e.Message}); this input gets no fresh seed " +
+                      "and the run will not verify");
+            return null;
+        }
+    }
 
     /// <summary>The seed number of the latest input, or -1 before the run's first.</summary>
     public static int CurrentK { get; private set; } = -1;
@@ -98,6 +132,15 @@ internal static class InputSeeds
                 ReplayDrawsUsed++;
             }
         }
+        else if (!string.IsNullOrEmpty(Server))
+        {
+            var answer = AskServer(runSeed, why);
+            k = answer?.k ?? -1;
+            SegmentDraws.Add(k);
+            SetCurrent(k, answer?.seed ?? 0);
+            Finish(state, k, why);
+            return;
+        }
         else
         {
             k = ServerCounters.TryGetValue(runSeed, out int next) ? next : 0;
@@ -105,6 +148,11 @@ internal static class InputSeeds
             SegmentDraws.Add(k);
         }
         SetCurrent(runSeed, k);
+        Finish(state, k, why);
+    }
+
+    private static void Finish(RunState state, int k, string why)
+    {
         Reseed(state);
         if (CombatManager.Instance.IsInProgress)
         {
@@ -118,10 +166,25 @@ internal static class InputSeeds
                  $"floor {state.TotalFloor})");
     }
 
-    private static void SetCurrent(string runSeed, int k)
+    private static int _subDraws;
+
+    /// <summary>
+    /// A generator for one random pick made while the current input runs (which room content comes next, which relic
+    /// the bag gives). Picks within one input are numbered, so each gets its own stream. Null outside ranked mode or
+    /// before the run's first input.
+    /// </summary>
+    public static bool CanPick => Enabled && CurrentK >= 0;
+
+    public static Rng? Pick(string what) =>
+        Enabled && CurrentK >= 0 ? new Rng(Mix(_current, $"{what}:{_subDraws++}")) : null;
+
+    private static void SetCurrent(string runSeed, int k) => SetCurrent(k, k >= 0 ? Derive(runSeed, k) : 0);
+
+    private static void SetCurrent(int k, ulong seed)
     {
+        _subDraws = 0;
         CurrentK = k;
-        _current = k >= 0 ? Derive(runSeed, k) : 0;
+        _current = seed;
     }
 
     private static void Reseed(RunState state)
