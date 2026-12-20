@@ -286,7 +286,7 @@ replayed:
 
 ### Results
 
-Six bot runs (Ironclad, Silent, Defect, Regent, Necrobinder; all act 1 deaths), recorded in parallel in 88 s:
+Six bot runs (3 Regent, 2 Necrobinder, 1 Ironclad; all act 1 deaths), recorded in parallel in 88 s:
 
 | Check | Count | Result |
 |---|---|---|
