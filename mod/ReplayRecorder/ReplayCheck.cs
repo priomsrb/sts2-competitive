@@ -53,6 +53,15 @@ internal static class ReplayCheck
     /// <summary>How waits are shortened during a check: off, waits (skip timed waits) or noninteractive.</summary>
     public static string FastMode { get; private set; } = "off";
 
+    /// <summary>Turns on check mode (all saving blocked) if the game was started to check replays.</summary>
+    public static void ActivateIfRequested()
+    {
+        if (CommandLineHelper.HasArg(Arg) || CommandLineHelper.HasArg(WatchArg))
+        {
+            Active = true;
+        }
+    }
+
     public static void MaybeStart()
     {
         if (_started)
@@ -70,6 +79,7 @@ internal static class ReplayCheck
         // Speeds up animation waits; game logic doesn't depend on wall-clock time.
         _timeScale = double.TryParse(CommandLineHelper.GetValue("replay-timescale"), out double scale) ? scale : TimeScale;
         Engine.TimeScale = _timeScale;
+        Engine.MaxFps = 0; // no frame cap: playback is frame-bound once waits are skipped
         FastMode = CommandLineHelper.GetValue("replay-fast") ?? "off";
         if (FastMode == "noninteractive")
         {
@@ -271,6 +281,7 @@ internal static class ReplayCheck
         var started = DateTime.UtcNow;
         long framesAtStart = Frames;
         Engine.TimeScale = _timeScale;
+        Engine.MaxFps = 0;
         try
         {
             var reader = new PacketReader();
@@ -444,4 +455,23 @@ internal static class BlockReplayWriteDuringCheck
 {
     [HarmonyPriority(Priority.First)]
     private static bool Prefix() => !ReplayCheck.Active;
+}
+
+/// <summary>
+/// At start-up the game copies Steam Cloud saves into the local save folder and deletes stale run saves through the
+/// cloud-backed store. A verifier must not touch any player's saves, local or cloud, so skip the sync in check mode.
+/// </summary>
+[HarmonyPatch(typeof(SaveManager), nameof(SaveManager.SyncCloudToLocal))]
+internal static class SkipCloudSyncDuringCheck
+{
+    private static bool Prefix(ref Task __result)
+    {
+        if (!ReplayCheck.Active)
+        {
+            return true;
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] check mode: skipping cloud save sync");
+        __result = Task.CompletedTask;
+        return false;
+    }
 }

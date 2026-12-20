@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -23,8 +24,16 @@ READY_LINE = "for jobs"
 
 
 class Verifier:
-    def __init__(self, game: Path, work: Path, timescale: str):
+    def __init__(self, game: Path, work: Path, timescale: str, isolate: bool = True):
         self.game = game
+        self.env = None
+        if isolate:
+            # Godot finds its user data folder through APPDATA, so this gives the verifier its own empty profile
+            # instead of the player's saves.
+            appdata = work / "appdata"
+            appdata.mkdir(parents=True, exist_ok=True)
+            self.env = {**os.environ, "APPDATA": str(appdata)}
+            self._seed_settings(appdata)
         self.work = work
         self.timescale = timescale
         self.inbox = work / "inbox"
@@ -32,6 +41,19 @@ class Verifier:
         self.proc: subprocess.Popen | None = None
         self.starts = 0
         self.log: Path | None = None
+
+    @staticmethod
+    def _seed_settings(appdata: Path) -> None:
+        """Copies the machine's settings.save (where the player accepted the mods warning) into the private profile.
+
+        Only settings are copied, never progress or run saves. Without them the game skips loading mods.
+        """
+        real = Path(os.environ["APPDATA"]) / "SlayTheSpire2"
+        for settings in real.glob("*/*/settings.save"):
+            target = appdata / "SlayTheSpire2" / settings.relative_to(real)
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(settings.read_bytes())
 
     def start(self, timeout: float = 180) -> None:
         for f in self.inbox.iterdir():
@@ -42,7 +64,8 @@ class Verifier:
             str(self.game), "--headless", "--log-file", str(self.log),
             f"--replay-watch={self.inbox}", "--replay-fast=waits", f"--replay-timescale={self.timescale}",
         ]
-        self.proc = subprocess.Popen(args, cwd=self.game.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.proc = subprocess.Popen(args, cwd=self.game.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     env=self.env)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
@@ -99,6 +122,8 @@ def main() -> int:
     parser.add_argument("--timescale", default="16")
     parser.add_argument("--fight-timeout", type=float, default=180, help="seconds before a fight counts as hung")
     parser.add_argument("--work", type=Path, help="scratch folder for logs and jobs (default: a temp folder)")
+    parser.add_argument("--no-isolate", action="store_true",
+                        help="use the normal save folder instead of a private one under --work")
     parser.add_argument("--simulate-crash", type=int, metavar="N",
                         help="testing: kill the game 1 s into the first attempt of fight N (1-based)")
     args = parser.parse_args()
@@ -108,7 +133,7 @@ def main() -> int:
         print("no replays found", file=sys.stderr)
         return 2
     work = args.work or Path(tempfile.mkdtemp(prefix="sts2-verify-"))
-    verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale)
+    verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate)
 
     results = []
     t0 = time.monotonic()
