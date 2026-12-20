@@ -24,8 +24,9 @@ READY_LINE = "for jobs"
 
 
 class Verifier:
-    def __init__(self, game: Path, work: Path, timescale: str, isolate: bool = True):
+    def __init__(self, game: Path, work: Path, timescale: str, isolate: bool = True, extra_args: list[str] | None = None):
         self.game = game
+        self.extra_args = extra_args or []
         self.env = None
         if isolate:
             # Godot finds its user data folder through APPDATA, so this gives the verifier its own empty profile
@@ -63,6 +64,7 @@ class Verifier:
         args = [
             str(self.game), "--headless", "--log-file", str(self.log),
             f"--replay-watch={self.inbox}", "--replay-fast=waits", f"--replay-timescale={self.timescale}",
+            *self.extra_args,
         ]
         self.proc = subprocess.Popen(args, cwd=self.game.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      env=self.env)
@@ -122,6 +124,8 @@ def main() -> int:
     parser.add_argument("--timescale", default="16")
     parser.add_argument("--fight-timeout", type=float, default=180, help="seconds before a fight counts as hung")
     parser.add_argument("--work", type=Path, help="scratch folder for logs and jobs (default: a temp folder)")
+    parser.add_argument("--game-arg", action="append", default=[], metavar="ARG",
+                        help="extra argument for the game, e.g. --game-arg=--replay-chaotic-seed=1 (repeatable)")
     parser.add_argument("--no-isolate", action="store_true",
                         help="use the normal save folder instead of a private one under --work")
     parser.add_argument("--simulate-crash", type=int, metavar="N",
@@ -133,7 +137,7 @@ def main() -> int:
         print("no replays found", file=sys.stderr)
         return 2
     work = args.work or Path(tempfile.mkdtemp(prefix="sts2-verify-"))
-    verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate)
+    verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate, args.game_arg)
 
     results = []
     t0 = time.monotonic()

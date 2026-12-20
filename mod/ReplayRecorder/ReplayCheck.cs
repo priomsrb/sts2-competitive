@@ -59,6 +59,7 @@ internal static class ReplayCheck
         if (CommandLineHelper.HasArg(Arg) || CommandLineHelper.HasArg(WatchArg))
         {
             Active = true;
+            ChaosProbe.ReseedIfRequested();
         }
     }
 
@@ -272,6 +273,7 @@ internal static class ReplayCheck
     {
         Matched = Mismatched = Unknown = 0;
         CountCancelsPatch.Cancelled = 0;
+        ChaosProbe.MonsterFallbacks = 0;
         Divergences.Clear();
         string relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
         int expected = -1;
@@ -355,6 +357,7 @@ internal static class ReplayCheck
             memoryMb = Math.Round(Performance.GetMonitor(Performance.Monitor.MemoryStatic) / 1048576.0),
             managedMb = Math.Round(GC.GetTotalMemory(false) / 1048576.0),
             pools = PoolSizes(),
+            monsterChaoticFallbacks = ChaosProbe.MonsterFallbacks,
             frames = Frames - framesAtStart,
             timeScaleAtEnd = Engine.TimeScale,
             msPerFrame = Frames > framesAtStart ? Math.Round((DateTime.UtcNow - started).TotalMilliseconds / (Frames - framesAtStart), 2) : 0,
@@ -472,6 +475,24 @@ internal static class SkipCloudSyncDuringCheck
         }
         Log.Info($"[{ReplayRecorderMod.Id}] check mode: skipping cloud save sync");
         __result = Task.CompletedTask;
+        return false;
+    }
+}
+
+/// <summary>
+/// A verifier's private profile has seen no tutorials, and a tutorial popup at the start of a fight kills the combat
+/// loop when there is no screen. Tutorials only teach the player, so treat them all as seen during a check.
+/// </summary>
+[HarmonyPatch(typeof(SaveManager), nameof(SaveManager.SeenFtue))]
+internal static class SkipTutorialsDuringCheck
+{
+    private static bool Prefix(ref bool __result)
+    {
+        if (!ReplayCheck.Active)
+        {
+            return true;
+        }
+        __result = true;
         return false;
     }
 }
