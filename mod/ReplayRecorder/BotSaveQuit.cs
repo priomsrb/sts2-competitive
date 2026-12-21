@@ -68,6 +68,22 @@ internal static class BotSaveQuit
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }
+        if (CommandLineHelper.GetValue("bot-edit-save-file") is { } fileEdit && int.TryParse(fileEdit, out int fileGold))
+        {
+            // Tamper test: the save file on disk is edited between quitting and continuing.
+            var rsm = Traverse.Create(SaveManager.Instance).Field("_runSaveManager");
+            string path = rsm.Property("CurrentRunSavePath").GetValue<string>();
+            string full = Godot.ProjectSettings.GlobalizePath(rsm.Field("_saveStore").GetValue<MegaCrit.Sts2.Core.Saves.ISaveStore>().GetFullPath(path));
+            string text = System.IO.File.ReadAllText(full);
+            var match = System.Text.RegularExpressions.Regex.Match(text, "\"gold\":\\s*(\\d+)");
+            if (match.Success)
+            {
+                int gold = int.Parse(match.Groups[1].Value);
+                text = text.Remove(match.Groups[1].Index, match.Groups[1].Length).Insert(match.Groups[1].Index, (gold + fileGold).ToString());
+                System.IO.File.WriteAllText(full, text);
+                Log.Info($"[{ReplayRecorderMod.Id}] tamper test: edited the save file's gold {gold} -> {gold + fileGold}");
+            }
+        }
         var read = SaveManager.Instance.LoadRunSave();
         if (!read.Success || read.SaveData == null)
         {

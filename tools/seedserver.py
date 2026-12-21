@@ -25,6 +25,12 @@ without waiting) waits for it.
 
 Status lets a continued run pick up its count. Finishing reveals the run's secret, so anyone can check the run.
 
+    POST /save      {"op": "save", "run": "<run seed>", "k": <seeds drawn so far>, "save": "<the save file>"}
+    POST /load      {"op": "load"}  -> {"run", "k", "save"}: the account's active run and its latest save
+
+The game uploads each save as it writes it, and Continue loads the server's copy: the local save file is only a
+cache, so editing it changes nothing.
+
     GET /runs                   -> every run: account fingerprint, seeds handed out, active or result
     GET /log?run=SEED           -> one run's log (registration, seeds with their inputs, finish)
     GET /secret?run=SEED        -> {"secret": ...} once the run is finished, or at any time with X-Admin: <token>
@@ -77,6 +83,7 @@ class Store:
         self.runs: dict[str, dict] = {}
         self.active: dict[str, str] = {}  # account -> its active run
         self.nonces: set[str] = set()
+        self.saves = log.parent / (log.stem + "-saves")
         if log.exists():
             for line in log.read_text(encoding="utf-8").splitlines():
                 if line.strip():
@@ -145,6 +152,14 @@ class Store:
                 self.lock.notify_all()
                 return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()}
             run = str(body.get("run", ""))
+            if op == "load":
+                run = self.active.get(account)
+                if run is None:
+                    raise RequestError(404, "this account has no active run")
+                path = self.saves / f"{run}.json"
+                if not path.exists():
+                    raise RequestError(404, "no save for the active run yet")
+                return {"run": run, **json.loads(path.read_text(encoding="utf-8"))}
             if op == "status":
                 r = self.runs.get(run)
                 if r is None or r["account"] != account:
@@ -160,6 +175,16 @@ class Store:
                 self._record({"type": "seed", "run": run, "k": k, "input": str(body.get("input", ""))})
                 self.lock.notify_all()
                 return {"k": k, "seed": f"{derive(self.run_secret(run), run, k):016x}"}
+            if op == "save":
+                k = body.get("k")
+                if not isinstance(k, int) or k > r["next"]:
+                    raise RequestError(409, f"a save at seed {k} is ahead of the run (next is {r['next']})")
+                self.saves.mkdir(parents=True, exist_ok=True)
+                path = self.saves / f"{run}.json"
+                if path.exists() and json.loads(path.read_text(encoding="utf-8"))["k"] > k:
+                    raise RequestError(409, "an older save than the one kept")
+                path.write_text(json.dumps({"k": k, "save": str(body.get("save", ""))}), encoding="utf-8")
+                return {"kept": k}
             if op == "finish":
                 k = body.get("k")
                 self._wait_for_turn(r, k)

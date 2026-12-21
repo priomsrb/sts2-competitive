@@ -161,6 +161,20 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.post(a, {"op": "seed", "run": reg["run"], "k": 2, "input": "x"})[0], 200)
         self.assertEqual(self.get(f"/secret?run={reg['run']}", admin=True)[0], 200, "the verifier may look early")
 
+    def test_saves(self):
+        a, b = Account(), Account()
+        self.assertEqual(self.post(a, {"op": "load"})[0], 404, "no active run")
+        _, reg = self.register(a)
+        self.post(a, {"op": "seed", "run": reg["run"], "k": 0, "input": "x"})
+        self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 1, "save": "{\"gold\": 99}"})[0], 200)
+        self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 5, "save": "{}"})[0], 409, "ahead of the run")
+        self.assertEqual(self.post(b, {"op": "save", "run": reg["run"], "k": 1, "save": "{}"})[0], 403)
+        self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 0, "save": "{}"})[0], 409, "older")
+        self.assertEqual(self.post(a, {"op": "load"}), (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}"}))
+        self.assertEqual(self.post(b, {"op": "load"})[0], 404, "only the run's own account loads it")
+        self.post(a, {"op": "finish", "run": reg["run"], "k": 1, "result": "loss"})
+        self.assertEqual(self.post(a, {"op": "load"})[0], 404, "a finished run can't be continued")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

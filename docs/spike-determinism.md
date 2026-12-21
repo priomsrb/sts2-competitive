@@ -614,6 +614,33 @@ pass, and the audit accounts for every seed.
 **Still a prototype.** No display names, Steam verification, key backup or multi-device yet; registration and
 Continue wait for the server (they are loads anyway); and the server is a single local process with a log file.
 
+## Part 12: the server holds each input and the save
+
+**Inputs in full.** Seeds don't depend on the input, so if the server logs only an input's kind ("a card was
+played"), a cheater could ask for seeds with throwaway moves, search offline for the best moves against those seeds,
+and submit that recording; every seed would still be used. So each seed request now commits the input in full: a
+player action as the game sends it over the network (which card, which target), a local input with its index and
+key, and the results of any choices made since the previous input. The verifier passes the server's log to the game
+(`--ranked-inputs`), and the replay must make exactly the logged input with each seed.
+
+Two details made live play and replay agree: a replay delivers choice results ahead of time, so a choice is noted
+when the game takes its result (live: when it's synced; replay: when its wait ends); and choices that draw no seed
+of their own (the card to upgrade at a rest site) go with the next input, counted from the start of each room.
+
+**Saves on the server.** The game uploads every run save as it writes it (signed, in order, tagged with the seed
+count), and Continue loads the account's active run from the server. The local save is only a cache: a save file
+edited on disk is noticed and ignored. A finished run can't be continued. (Editing the loaded save in memory is not
+stopped by this; the verifier catches it, as before.)
+
+**Elites and fights follow the game's grab bag.** The game deals each act's elite list, weak fights and regular
+fights from grab bags (every encounter once before any repeats). The lazy picks now draw only from what is left of
+the current deal, plus the existing rule against the same or a tag-sharing encounter twice in a row.
+
+**Results.** Three ranked runs (one with 4 quit-and-continues) pass all 105 rooms with every input checked against
+the server's log. Changing one logged card play makes its room fail, naming the seed and both inputs. A run whose save
+file was edited (+500 gold) before each Continue played on from the server's copy and passes all 53 rooms (and won);
+a run whose loaded save was edited in memory is flagged at all 4 Continues. `seedserver_test.py`: 10 tests pass.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
@@ -625,6 +652,6 @@ Continue wait for the server (they are loads anyway); and the server is a single
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
    has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
-   audits its log, and seed requests don't freeze the game (part 9). Accounts and run registration work (part 11).
-   Next: the server streams and keeps each run's inputs, so Continue rebuilds from the server's log.
+   audits its log, and seed requests don't freeze the game (part 9). Accounts and run registration work (part 11). The server holds each input in full
+   and the latest save (part 12). Next: the server verifies runs itself in the background.
 7. ~~Crystal Sphere hidden layout~~: done (part 10).

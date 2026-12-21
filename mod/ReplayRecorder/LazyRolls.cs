@@ -16,8 +16,9 @@ namespace Sts2Competitive.ReplayRecorder;
 /// its place. Relics come from pre-shuffled bags; here, the bag is shuffled again before every pull. What the map
 /// shows (each act's boss, the second boss, the ancient) stays decided at run start.
 /// <para>
-/// The game's own rules for the lists still hold: an act's first fights come from its weak fights, and a fight is
-/// not picked right after one that shares a tag with it, when another is left.
+/// The game's own rules for the lists still hold: an act's first fights come from its weak fights, each list is dealt
+/// from a grab bag (every encounter once before any repeats), and a fight is not picked right after one that shares
+/// a tag with it, when another is left.
 /// </para>
 /// </summary>
 internal static class LazyRolls
@@ -40,27 +41,42 @@ internal static class LazyRolls
             return;
         }
         int at = visited % list.Count;
-        int end = list.Count;
+        // The game deals each list from a grab bag: every encounter of the bag once, in random order, then the bag
+        // refills. Weak fights (the act's first ones) and regular fights have their own bags. So the next encounter
+        // comes from what is left of the current bag: the entries from here to the end of this bag's deal, less any
+        // already met in this deal.
         int weak = Traverse.Create(act).Property<int>("NumberOfWeakEncounters").Value;
-        if (!elite && at < weak)
+        int bagSize, dealStart;
+        int end = list.Count;
+        if (elite)
         {
+            bagSize = act.AllEliteEncounters.Count();
+            dealStart = at / System.Math.Max(bagSize, 1) * bagSize;
+        }
+        else if (at < weak)
+        {
+            bagSize = act.AllWeakEncounters.Count();
+            dealStart = at / System.Math.Max(bagSize, 1) * bagSize;
             end = System.Math.Min(weak, list.Count);
         }
-        EncounterModel? previous = at > 0 ? list[at - 1] : null;
-        var allowed = new List<int>();
-        for (int j = at; j < end; j++)
+        else
         {
-            if (previous == null || (list[j] != previous && !list[j].SharesTagsWith(previous)))
-            {
-                allowed.Add(j);
-            }
+            bagSize = act.AllRegularEncounters.Count();
+            dealStart = weak + (at - weak) / System.Math.Max(bagSize, 1) * bagSize;
         }
+        end = System.Math.Min(end, dealStart + System.Math.Max(bagSize, 1));
+        var dealt = new HashSet<EncounterModel>(list.Skip(dealStart).Take(at - dealStart));
+        var inBag = Enumerable.Range(at, System.Math.Max(end - at, 0)).Where(j => !dealt.Contains(list[j])).ToList();
+        if (inBag.Count == 0)
+        {
+            inBag = Enumerable.Range(at, System.Math.Max(end - at, 0)).ToList();
+        }
+        // And, like the game, not the same encounter or one sharing a tag right after the previous one, if possible.
+        EncounterModel? previous = at > 0 ? list[at - 1] : null;
+        var allowed = inBag.Where(j => previous == null || (list[j] != previous && !list[j].SharesTagsWith(previous))).ToList();
         if (allowed.Count == 0)
         {
-            for (int j = at; j < end; j++)
-            {
-                allowed.Add(j);
-            }
+            allowed = inBag;
         }
         Swap(list, at, allowed, elite ? "elite" : "fight");
     }

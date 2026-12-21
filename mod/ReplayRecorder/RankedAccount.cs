@@ -198,3 +198,99 @@ internal static class FinishRankedRunPatch
         }
     }
 }
+
+/// <summary>
+/// The server keeps each ranked run's latest save: the game uploads every save as it writes it, in order, and
+/// Continue loads the server's copy. The local save file is only a cache, so editing it changes nothing.
+/// </summary>
+internal static class ServerSaves
+{
+    private static Task _uploads = Task.CompletedTask;
+
+    public static bool Active => !string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active;
+
+    public static void Upload(MegaCrit.Sts2.Core.Saves.SerializableRun save)
+    {
+        if (RankedAccount.Run is not { } run)
+        {
+            return;
+        }
+        // Resolve first, so the seed count the save is tagged with includes every input before it.
+        InputSeeds.Resolve("save");
+        int k = RankedAccount.NextK;
+        string json = JsonSerializer.Serialize(save,
+            MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
+        _uploads = _uploads.ContinueWith(async _ =>
+        {
+            try
+            {
+                await RankedAccount.PostAsync("save", new { op = "save", run, k, save = json });
+            }
+            catch (Exception e)
+            {
+                Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not upload the save at seed {k} ({e.Message})");
+            }
+        }).Unwrap();
+    }
+
+    /// <summary>Continue: the account's active run as the server has it, or null if the server has none.</summary>
+    public static MegaCrit.Sts2.Core.Saves.SerializableRun? Load(out string? why)
+    {
+        // A save written just before (save and quit) must reach the server before it is read back.
+        _uploads.Wait(TimeSpan.FromSeconds(10));
+        try
+        {
+            JsonElement answer = RankedAccount.Post("load", new { op = "load" });
+            why = null;
+            return JsonSerializer.Deserialize(answer.GetProperty("save").GetString()!,
+                MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
+        }
+        catch (Exception e)
+        {
+            why = e.Message;
+            return null;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Saves.Managers.RunSaveManager), nameof(MegaCrit.Sts2.Core.Saves.Managers.RunSaveManager.SaveRun),
+    new[] { typeof(MegaCrit.Sts2.Core.Saves.SerializableRun), typeof(bool) })]
+internal static class UploadSavePatch
+{
+    private static void Prefix(MegaCrit.Sts2.Core.Saves.SerializableRun save, bool isMultiplayer)
+    {
+        if (ServerSaves.Active && !isMultiplayer)
+        {
+            ServerSaves.Upload(save);
+        }
+    }
+}
+
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Saves.Managers.RunSaveManager), nameof(MegaCrit.Sts2.Core.Saves.Managers.RunSaveManager.LoadRunSave))]
+internal static class LoadServerSavePatch
+{
+    private static void Postfix(ref MegaCrit.Sts2.Core.Saves.ReadSaveResult<MegaCrit.Sts2.Core.Saves.SerializableRun> __result)
+    {
+        if (!ServerSaves.Active)
+        {
+            return;
+        }
+        var typeInfo = MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>();
+        if (ServerSaves.Load(out string? why) is not { } fromServer)
+        {
+            // No active run on the server: a local save is stale (a finished run) and can't be continued.
+            if (__result.Success)
+            {
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked: ignoring the local save, the server has no run to continue ({why})");
+            }
+            __result = new MegaCrit.Sts2.Core.Saves.ReadSaveResult<MegaCrit.Sts2.Core.Saves.SerializableRun>(
+                MegaCrit.Sts2.Core.Saves.ReadSaveStatus.FileNotFound);
+            return;
+        }
+        bool same = __result.Success && __result.SaveData != null
+                    && JsonSerializer.Serialize(__result.SaveData, typeInfo) == JsonSerializer.Serialize(fromServer, typeInfo);
+        Log.Info($"[{ReplayRecorderMod.Id}] ranked: continuing from the server's save" +
+                 (same ? " (the local save matches it)" : __result.Success ? " (the local save DIFFERS; it is ignored)" : " (no local save)"));
+        __result = new MegaCrit.Sts2.Core.Saves.ReadSaveResult<MegaCrit.Sts2.Core.Saves.SerializableRun>(fromServer);
+    }
+}

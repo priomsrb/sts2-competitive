@@ -11,7 +11,9 @@ using System.Text;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Actions;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Entities.Rngs;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
@@ -253,14 +255,100 @@ internal static class InputSeeds
 
     private static RunState? State => RunManager.Instance.DebugOnlyGetState();
 
+    // ---- What each input was, in full: committed to the server with its seed, checked by the verifier ----
+
+    /// <summary>Choice results made since the last input (synced live, or fed by a replay), oldest first.</summary>
+    public static readonly List<string> ChoiceResults = new();
+
+    public static void NoteChoice(string described, string how)
+    {
+        ChoiceResults.Add(described);
+        string from = string.Join(" < ", new StackTrace(2, false).GetFrames().Select(f => f.GetMethod())
+            .Where(m => m?.DeclaringType != null && m.DeclaringType.Namespace?.StartsWith("Sts2Competitive") != true
+                        && !m.DeclaringType.Name.Contains("AsyncMethodBuilder") && !m.DeclaringType.Name.StartsWith("<"))
+            .Take(3).Select(m => m!.DeclaringType!.Name + "." + m.Name));
+        Log.Info($"[{ReplayRecorderMod.Id}] choice result ({how}) {described} from {from}");
+    }
+
+    public static string TakeChoices()
+    {
+        string all = string.Join(";", ChoiceResults);
+        ChoiceResults.Clear();
+        return all;
+    }
+
+    private static string Bytes(IPacketSerializable value)
+    {
+        var writer = new PacketWriter();
+        value.Serialize(writer);
+        return Convert.ToBase64String(writer.Buffer, 0, writer.BytePosition);
+    }
+
+    /// <summary>A player action in full (which card, which target...), as the game sends it over the network.</summary>
+    public static string Describe(GameAction action)
+    {
+        try
+        {
+            return Bytes(action.ToNetAction());
+        }
+        catch (Exception e)
+        {
+            return "?" + e.GetType().Name;
+        }
+    }
+
+    /// <summary>A choice's result. Player ids differ between live play and a replay, so they are left out.</summary>
+    public static string Describe(NetPlayerChoiceResult result)
+    {
+        if (result.playerId.HasValue)
+        {
+            result.playerId = 0;
+        }
+        if (result.mutableCardOwner.HasValue)
+        {
+            result.mutableCardOwner = 0;
+        }
+        return Bytes(result);
+    }
+
+    private static Dictionary<string, Dictionary<int, string>>? _expectedInputs;
+
+    /// <summary>The verifier's copy of the server's log: what each seed number was asked for (--ranked-inputs=FILE).</summary>
+    private static string? ExpectedInput(string runSeed, int k)
+    {
+        if (_expectedInputs == null)
+        {
+            _expectedInputs = new();
+            if (CommandLineHelper.GetValue("ranked-inputs") is { } file && System.IO.File.Exists(file))
+            {
+                _expectedInputs = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<int, string>>>(
+                    System.IO.File.ReadAllText(file)) ?? new();
+            }
+        }
+        return _expectedInputs.TryGetValue(runSeed, out var inputs) && inputs.TryGetValue(k, out string? input) ? input : null;
+    }
+
+    public static string Full(string why, string? detail) => string.IsNullOrEmpty(detail) ? why : $"{why} {detail}";
+
+    /// <summary>
+    /// The input in full, with the results of the choices made since the last input (some choices, like the card to
+    /// upgrade at a rest site, draw no seed of their own: they go with the next input).
+    /// </summary>
+    private static string WithChoices(string? detail)
+    {
+        string choices = TakeChoices();
+        return choices.Length == 0 ? detail ?? "" : $"{detail} choices {choices}".TrimStart();
+    }
+
     /// <summary>A player input is about to take effect: draw the next seed and reseed every stream.</summary>
-    public static void Advance(string why, RunState? state = null)
+    public static void Advance(string why, RunState? state = null, string? detail = null)
     {
         state ??= State;
         if (!Enabled || state == null)
         {
             return;
         }
+        detail = WithChoices(detail);
         _mainThread = System.Environment.CurrentManagedThreadId;
         string runSeed = state.Rng.StringSeed;
         int k;
@@ -275,6 +363,13 @@ internal static class InputSeeds
             {
                 k = _replayDraws.Dequeue();
                 ReplayDrawsUsed++;
+                // The input the replay makes must be the one the server logged with this seed. Otherwise the
+                // recording was changed after the seeds were handed out (moves picked to suit seeds already seen).
+                if (ExpectedInput(runSeed, k) is { } expected && expected != Full(why, detail))
+                {
+                    ReplayError ??= $"seed {k}: the server logged \"{expected}\" but the replay made \"{Full(why, detail)}\"";
+                    Log.Warn($"[{ReplayRecorderMod.Id}] {ReplayError}");
+                }
             }
         }
         else if (!string.IsNullOrEmpty(Server))
@@ -282,7 +377,8 @@ internal static class InputSeeds
             // Ask now, apply later (Resolve): the game doesn't stop while the answer is on its way.
             NoteSeeded(state);
             // Seeds are numbered by the client too, so a request can't be replayed; the server checks the number.
-            Waiting.Enqueue(new Asked(AskServerAsync(runSeed, RankedAccount.NextK++, why), why, state, Stopwatch.StartNew()));
+            Waiting.Enqueue(new Asked(AskServerAsync(runSeed, RankedAccount.NextK++, Full(why, detail)), why, state,
+                Stopwatch.StartNew()));
             HasPending = true;
             return;
         }
@@ -382,6 +478,7 @@ internal static class InputSeeds
     public static void OnSegmentStarted()
     {
         Resolve("segment start");
+        ChoiceResults.Clear();
         SegmentDraws.Clear();
         SegmentStartK = CurrentK;
         SegmentStartDraw = _continueDrawPending;
@@ -395,6 +492,7 @@ internal static class InputSeeds
         {
             return;
         }
+        ChoiceResults.Clear();
         if (!string.IsNullOrEmpty(Server))
         {
             RankedAccount.Resume(state.Rng.StringSeed);
@@ -408,6 +506,7 @@ internal static class InputSeeds
     /// <summary>Check: before a segment's room is entered, restore the seed state the live game had there.</summary>
     public static void BeginReplay(RunState state, int startK, bool startDraw, IEnumerable<int> draws)
     {
+        ChoiceResults.Clear();
         ReplayError = null;
         ReplayDrawsUsed = 0;
         _replayDraws = new Queue<int>(draws);
@@ -436,6 +535,7 @@ internal static class InputSeeds
 
     public static void ResetForNewRun()
     {
+        ChoiceResults.Clear();
         Waiting.Clear();
         HasPending = false;
         DrawOrder.Clear();
@@ -482,7 +582,7 @@ internal static class SeedOnPlayerActionPatch
     {
         if (InputSeeds.TakePlayerAction(__instance))
         {
-            InputSeeds.Advance(__instance.GetType().Name);
+            InputSeeds.Advance(__instance.GetType().Name, null, InputSeeds.Describe(__instance));
         }
         if (!InputSeeds.HasPending)
         {
@@ -554,7 +654,8 @@ internal static class SeedOnChoicePatch
         AccessTools.Method(typeof(HookPlayerChoiceContext), nameof(PlayerChoiceContext.SignalPlayerChoiceEnded)),
     };
 
-    private static void Prefix(PlayerChoiceContext __instance) => InputSeeds.Advance("choice:" + __instance.GetType().Name);
+    private static void Prefix(PlayerChoiceContext __instance) =>
+        InputSeeds.Advance("choice:" + __instance.GetType().Name);
 
     /// <summary>The game awaits the signal before using the answer, so with a seed server it awaits the seed too.</summary>
     private static void Postfix(ref Task __result)
@@ -608,5 +709,40 @@ internal static class ResolveBeforeStatePatch
         {
             InputSeeds.Resolve(__originalMethod.Name);
         }
+    }
+}
+
+/// <summary>
+/// Note each choice's result when the game takes it: live, as it is synced to other players; in a replay, when the
+/// wait for it ends (a replay delivers results ahead of time, so noting them on delivery would run ahead).
+/// </summary>
+[HarmonyPatch(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.SyncLocalChoice))]
+internal static class NoteChoiceResultPatch
+{
+    private static void Prefix(PlayerChoiceResult result)
+    {
+        if (InputSeeds.Enabled)
+        {
+            InputSeeds.NoteChoice(InputSeeds.Describe(result.ToNetData()), "live");
+        }
+    }
+}
+
+[HarmonyPatch(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.WaitForRemoteChoice))]
+internal static class NoteReplayChoiceResultPatch
+{
+    private static void Postfix(ref Task<PlayerChoiceResult> __result)
+    {
+        if (InputSeeds.Enabled)
+        {
+            __result = Note(__result);
+        }
+    }
+
+    private static async Task<PlayerChoiceResult> Note(Task<PlayerChoiceResult> waiting)
+    {
+        PlayerChoiceResult result = await waiting;
+        InputSeeds.NoteChoice(InputSeeds.Describe(result.ToNetData()), "replay");
+        return result;
     }
 }

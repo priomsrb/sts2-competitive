@@ -153,7 +153,7 @@ def fetch_secrets(server: str, admin_token: str | None, replay_dirs: list[Path],
     """Each run's secret from the server, checked against the commitment it published when the run was registered."""
     import hashlib
     import urllib.parse
-    secrets, report = {}, {}
+    secrets, report, inputs = {}, {}, {}
     for run, _ in run_segment_dirs(replay_dirs):
         if run in secrets:
             continue
@@ -164,10 +164,13 @@ def fetch_secrets(server: str, admin_token: str | None, replay_dirs: list[Path],
             report[run] = f"no secret ({e})"
             continue
         commitment = next((e.get("commitment") for e in log if e.get("type") == "register"), None)
+        inputs[run] = {str(e["k"]): e.get("input", "") for e in log if e.get("type", "seed") == "seed"}
         ok = commitment == hashlib.sha256(secret.encode()).hexdigest()
         report[run] = "secret matches its commitment" if ok else "SECRET DOES NOT MATCH ITS COMMITMENT"
         secrets[run] = secret
     out.write_text(json.dumps(secrets), encoding="utf-8")
+    # What the server logged for each seed: the replay must make exactly these inputs.
+    out.with_name("ranked-inputs.json").write_text(json.dumps(inputs), encoding="utf-8")
     return report
 
 
@@ -258,6 +261,7 @@ def main() -> int:
         for run, status in fetch_secrets(args.seed_server, args.admin_token, args.replay_dirs, secrets_file).items():
             print(f"run {run}: {status}", flush=True)
         args.game_arg.append(f"--ranked-secrets={secrets_file}")
+        args.game_arg.append(f"--ranked-inputs={secrets_file.with_name('ranked-inputs.json')}")
     verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate, args.game_arg)
 
     results = []

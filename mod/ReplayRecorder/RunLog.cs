@@ -63,7 +63,7 @@ internal static class RunLog
 
     public static void AddInput(string kind, int index, string key = "")
     {
-        InputSeeds.Advance(kind);
+        InputSeeds.Advance(kind, null, $"{index} {key}");
         if (!Enabled)
         {
             return;
