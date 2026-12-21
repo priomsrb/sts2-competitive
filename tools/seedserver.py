@@ -347,7 +347,7 @@ def check_signature(account: str, signature: str, body: bytes):
         raise RequestError(401, "bad signature")
 
 
-def handler(store: Store, delay: float = 0.0, admin_token: str | None = None):
+def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fail_uploads: float = 0.0):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body):
             data = json.dumps(body).encode()
@@ -368,6 +368,8 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None):
                     raise RequestError(400, "body must be JSON")
                 if f"/{body.get('op')}" != urlparse(self.path).path:
                     raise RequestError(400, "the signed op doesn't match the address")
+                if body.get("op") in ("segment", "save", "finish") and secrets.randbelow(1000) < fail_uploads * 1000:
+                    raise RequestError(503, "testing: upload failed on purpose")
                 answer = store.handle(account, body)
             except RequestError as e:
                 return self._send(e.code, {"error": str(e)})
@@ -408,11 +410,14 @@ def main():
     p.add_argument("--log", type=Path, default=Path("seeds.jsonl"))
     p.add_argument("--admin-token", help="lets the verifier fetch the secrets of runs still in progress")
     p.add_argument("--delay-ms", type=int, default=0, help="testing: wait this long before each answer, like a slow network")
+    p.add_argument("--fail-uploads", type=float, default=0.0, metavar="P",
+                   help="testing: refuse this share of uploads (segment, save, finish) with 503, so the game retries")
     p.add_argument("--verify-game", type=Path, help="pinned game exe with ReplayRecorder: verify finished runs with it")
     p.add_argument("--verify-arg", action="append", default=[], metavar="ARG", help="extra game argument for verifying")
     args = p.parse_args()
     store = Store(args.secret, args.log)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,
+                                                                   args.fail_uploads))
     if args.verify_game:
         Verifier(store, f"http://127.0.0.1:{args.port}", args.verify_game.resolve(), args.verify_arg).start()
     print(f"seed server on http://127.0.0.1:{args.port}, log {args.log}"

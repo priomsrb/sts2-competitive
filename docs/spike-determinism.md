@@ -658,6 +658,15 @@ got +500 gold at each Continue: failed, naming the 2 rooms and the gold differen
 pass, covering segment uploads (no replacing, no foreign accounts, no odd names, nothing after the finish), a run
 with no end state, and a false win claim.
 
+**Upload retries.** Uploads (rooms, saves, the result) go through an outbox on disk (`ranked/outbox` next to the
+account key), one file each, sent strictly in order. A failure to reach the server, or a server error, is retried with
+backoff (0.5 s doubling to 10 s) and holds back everything after it; a refusal (4xx) is final. A newer save replaces
+the run's queued older ones. What's left at a quit or crash goes out on the next launch: registering a new run and
+Continue both wait (up to 15 s) for the outbox to empty, and don't go ahead if it won't. Tested with the server's
+`--fail-uploads P` switch: with 40% of uploads failing, a run with 4 save-and-quits retried 50 times and was verified.
+With every upload failing, a winning run closed with 52 uploads left on disk; the next launch sent them before
+registering its own run, and all three runs were verified.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

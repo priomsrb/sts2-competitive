@@ -23,7 +23,7 @@ internal static class RankedAccount
 {
     private static ECDsa? _key;
 
-    private static string KeyPath => CommandLineHelperValue("ranked-key")
+    public static string KeyPath => CommandLineHelperValue("ranked-key")
         ?? Path.Combine(Godot.OS.GetUserDataDir(), "ranked", "account.pem");
 
     private static string? CommandLineHelperValue(string name) => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue(name);
@@ -62,9 +62,10 @@ internal static class RankedAccount
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
 
-    private static HttpRequestMessage Signed(string op, object body)
+    private static HttpRequestMessage Signed(string op, object body) => Signed(op, JsonSerializer.SerializeToUtf8Bytes(body));
+
+    private static HttpRequestMessage Signed(string op, byte[] raw)
     {
-        byte[] raw = JsonSerializer.SerializeToUtf8Bytes(body);
         var request = new HttpRequestMessage(HttpMethod.Post, InputSeeds.Server!.TrimEnd('/') + "/" + op)
         {
             Content = new ByteArrayContent(raw),
@@ -91,6 +92,14 @@ internal static class RankedAccount
         return doc.RootElement.Clone();
     }
 
+    /// <summary>Send an already-serialized body: the status code and the answer's text. Throws if the server can't be reached.</summary>
+    public static async Task<(int status, string text)> SendAsync(string op, byte[] raw)
+    {
+        using HttpRequestMessage request = Signed(op, raw);
+        using HttpResponseMessage response = await Http.SendAsync(request).ConfigureAwait(false);
+        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+    }
+
     /// <summary>The same, waiting for the answer: only at run start and Continue, which are loads anyway.</summary>
     public static JsonElement Post(string op, object body)
     {
@@ -108,6 +117,11 @@ internal static class RankedAccount
     /// <summary>A new ranked run: register it, and play the seed the server picked.</summary>
     public static string? Register()
     {
+        if (!Outbox.Drain(TimeSpan.FromSeconds(15)))
+        {
+            Log.Error($"[{ReplayRecorderMod.Id}] ranked: the last run's uploads haven't reached the server; this run will not count");
+            return null;
+        }
         try
         {
             JsonElement answer = Post("register", new { op = "register", nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) });
@@ -153,19 +167,7 @@ internal static class RankedAccount
         int k = NextK;
         Run = null;
         // After every upload queued before it (the run's last segments), so the server has the whole run.
-        ServerSaves.Enqueue(async () =>
-        {
-            try
-            {
-                JsonElement answer = await PostAsync("finish", new { op = "finish", run, k, result = victory ? "win" : "loss" });
-                Log.Info($"[{ReplayRecorderMod.Id}] ranked: run {run} finished ({(victory ? "win" : "loss")}, {k} seeds); " +
-                         $"its secret is now public: {answer.GetProperty("secret").GetString()}");
-            }
-            catch (Exception e)
-            {
-                Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not report the end of run {run} ({e.Message})");
-            }
-        });
+        Outbox.Add("finish", new { op = "finish", run, k, result = victory ? "win" : "loss" });
     }
 }
 
@@ -216,18 +218,6 @@ internal static class FinishRankedRunPatch
 /// </summary>
 internal static class ServerSaves
 {
-    private static Task _uploads = Task.CompletedTask;
-    private static readonly object QueueGate = new();
-
-    /// <summary>Runs <paramref name="send"/> after everything queued before it: the server sees uploads in order.</summary>
-    public static void Enqueue(Func<Task> send)
-    {
-        lock (QueueGate)
-        {
-            _uploads = _uploads.ContinueWith(_ => send()).Unwrap();
-        }
-    }
-
     /// <summary>
     /// Sends a room's recording (the replay and its sidecars) so the server can verify the run itself once it ends.
     /// </summary>
@@ -245,18 +235,7 @@ internal static class ServerSaves
                 files[Path.GetFileName(path)] = Convert.ToBase64String(File.ReadAllBytes(path));
             }
         }
-        string name = Path.GetFileName(mcrPath);
-        Enqueue(async () =>
-        {
-            try
-            {
-                await RankedAccount.PostAsync("segment", new { op = "segment", run, name, files });
-            }
-            catch (Exception e)
-            {
-                Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not upload {name} ({e.Message})");
-            }
-        });
+        Outbox.Add("segment", new { op = "segment", run, name = Path.GetFileName(mcrPath), files });
     }
 
     public static bool Active => !string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active;
@@ -272,24 +251,20 @@ internal static class ServerSaves
         int k = RankedAccount.NextK;
         string json = JsonSerializer.Serialize(save,
             MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
-        Enqueue(async () =>
-        {
-            try
-            {
-                await RankedAccount.PostAsync("save", new { op = "save", run, k, save = json });
-            }
-            catch (Exception e)
-            {
-                Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not upload the save at seed {k} ({e.Message})");
-            }
-        });
+        // A newer save makes the run's queued ones stale: only the latest matters.
+        Outbox.Add("save", new { op = "save", run, k, save = json }, queued => queued.GetProperty("run").GetString() == run);
     }
 
     /// <summary>Continue: the account's active run as the server has it, or null if the server has none.</summary>
     public static MegaCrit.Sts2.Core.Saves.SerializableRun? Load(out string? why)
     {
-        // A save written just before (save and quit) must reach the server before it is read back.
-        _uploads.Wait(TimeSpan.FromSeconds(10));
+        // A save written just before (save and quit) must reach the server before it is read back: continuing from
+        // an older copy would replay differently from the recording.
+        if (!Outbox.Drain(TimeSpan.FromSeconds(15)))
+        {
+            why = "the run's latest uploads haven't reached the server yet";
+            return null;
+        }
         try
         {
             JsonElement answer = RankedAccount.Post("load", new { op = "load" });
