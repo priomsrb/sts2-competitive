@@ -32,6 +32,8 @@ namespace Sts2Competitive.ReplayRecorder;
 /// <item><c>fight@F</c>: during the fight, after the first turn ends.</item>
 /// <item><c>rewards@F</c>: on the rewards screen after winning, before taking anything.</item>
 /// <item><c>map@F</c>: after the room is done, before picking the next room.</item>
+/// <item><c>room@F</c> or <c>room@F:N</c>: in a room that isn't a fight (event, rest site, shop, treasure), right after
+/// its Nth input (default 1: the first option, purchase or tile), before the room is done.</item>
 /// </list>
 /// Each point quits once.
 /// </summary>
@@ -43,6 +45,37 @@ internal static class BotSaveQuit
         (CommandLineHelper.GetValue("bot-save-quit") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     public static bool Active => Spec.Any();
+
+    /// <summary>Cancels the bot's room step when a <c>room@</c> point is reached.</summary>
+    public static CancellationTokenSource? Interrupt;
+    public static bool Interrupted;
+    private static int _roomFloor = -1;
+    private static int _roomInputs;
+
+    /// <summary>An input was made (see <see cref="RunLog.AddInput"/>): a <c>room@</c> point may be due.</summary>
+    public static void OnInput(string kind)
+    {
+        var state = RunManager.Instance.DebugOnlyGetState();
+        if (!Active || RoomResume.Busy || Interrupt == null || state?.CurrentRoom == null
+            || state.CurrentRoom.RoomType is RoomType.Monster or RoomType.Elite or RoomType.Boss)
+        {
+            return;
+        }
+        if (state.TotalFloor != _roomFloor)
+        {
+            _roomFloor = state.TotalFloor;
+            _roomInputs = 0;
+        }
+        _roomInputs++;
+        string key = _roomInputs == 1 && Spec.Contains($"room@{state.TotalFloor}") ? $"room@{state.TotalFloor}" : $"room@{state.TotalFloor}:{_roomInputs}";
+        if (Spec.Contains(key) && Done.Add(key))
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] bot: quitting after input {_roomInputs} ({kind}) of the room on floor {state.TotalFloor}");
+            Interrupted = true;
+            CancellationTokenSource cts = Interrupt;
+            Callable.From(() => cts.Cancel()).CallDeferred();
+        }
+    }
 
     /// <summary>True (once) when the spec asks to quit at this kind of point on the current floor.</summary>
     public static bool Due(string kind)
@@ -57,7 +90,8 @@ internal static class BotSaveQuit
     }
 
     /// <summary>Save and quit to the main menu, then continue the run from its save file.</summary>
-    /// <returns>Whether the continued room is already finished (saved after a won fight or finished event).</returns>
+    /// <returns>Whether the continued room is where it was left (saved after a won fight or finished event, or played
+    /// back to the moment of quitting) rather than at its start.</returns>
     public static async Task<bool> QuitAndContinue(string why)
     {
         var tree = (SceneTree)Engine.GetMainLoop();
@@ -111,9 +145,14 @@ internal static class BotSaveQuit
             var random = t.Field("_random").GetValue<Rng>();
             t.Field("_cardSelectorScope").SetValue(CardSelectCmd.UseSelector(new AutoSlayCardSelector(random)));
         }
+        var resumeStart = DateTime.UtcNow;
+        while (RoomResume.Busy && (DateTime.UtcNow - resumeStart).TotalSeconds < 120)
+        {
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
         Log.Info($"[{ReplayRecorderMod.Id}] bot: continued at floor {state.TotalFloor}, room {state.CurrentRoom?.RoomType}, " +
-                 $"pre-finished {save.PreFinishedRoom != null}");
-        return save.PreFinishedRoom != null;
+                 $"pre-finished {save.PreFinishedRoom != null}, resumed {RoomResume.Resumed}");
+        return save.PreFinishedRoom != null || RoomResume.Resumed;
     }
 }
 
@@ -170,8 +209,25 @@ internal static class BotRunLoopPatch
             RoomType roomType = State.CurrentRoom!.RoomType;
             watchdog.Reset($"Entering {roomType} room (Act {State.CurrentActIndex + 1}, Floor {State.ActFloor})");
             AutoSlayLog.Info($"Entering {roomType} room (floor {State.TotalFloor})");
-            await Call(bot, "HandleRoomAsync", roomType, ct);
             bool fight = roomType is RoomType.Monster or RoomType.Elite or RoomType.Boss;
+            if (await Guarded(c => Call(bot, "HandleRoomAsync", roomType, c), ct))
+            {
+                // Quit partway through the room and continued: carry on from where it is now.
+                if (RoomResume.Resumed && State.CurrentRoom is TreasureRoom)
+                {
+                    await AfterChest(ct);
+                }
+                else if (RoomResume.Resumed && State.CurrentRoom is RestSiteRoom)
+                {
+                    // The option was taken before the quit; the bot's handler would click a hidden button.
+                    await WaitHelper.Until(() => MegaCrit.Sts2.Core.Nodes.Rooms.NRestSiteRoom.Instance?.ProceedButton.IsEnabled == true,
+                        ct, TimeSpan.FromSeconds(10L), "Rest site proceed button not enabled after resuming");
+                }
+                else
+                {
+                    await Call(bot, "HandleRoomAsync", State.CurrentRoom!.RoomType, ct);
+                }
+            }
             if (!fight)
             {
                 await Task.Delay(500, ct);
@@ -186,7 +242,14 @@ internal static class BotRunLoopPatch
                     await Call(bot, "WaitForRewardsScreenAsync", ct);
                 }
             }
-            await FinishRoom(bot, roomType, ct);
+            if (fight)
+            {
+                await FinishRoom(bot, roomType, ct);
+            }
+            else if (await Guarded(c => FinishRoom(bot, roomType, c), ct))
+            {
+                await FinishRoom(bot, State.CurrentRoom!.RoomType, ct);
+            }
             if (CommandLineHelper.GetValue("bot-abandon-at") is { } abandonAt && State.TotalFloor >= int.Parse(abandonAt))
             {
                 // Testing: abandon the run from the pause menu's button, as a player would.
@@ -199,7 +262,7 @@ internal static class BotRunLoopPatch
                 watchdog.Reset("Save and quit after room");
                 if (!await BotSaveQuit.QuitAndContinue("room done"))
                 {
-                    // Shops, treasure rooms and some events are only saved on entry: the room starts over.
+                    // Saved only on entry, with nothing to play back: the room starts over.
                     continue;
                 }
                 await FinishRoom(bot, State.CurrentRoom!.RoomType, ct);
@@ -238,6 +301,54 @@ internal static class BotRunLoopPatch
             await mapHandler.HandleAsync(random, ct);
         }
         await Call(bot, "AbandonRunAsync", ct);
+    }
+
+    /// <summary>Runs a room step; if a <c>room@</c> point cancels it, saves and quits, continues, and returns true.</summary>
+    private static async Task<bool> Guarded(Func<CancellationToken, Task> step, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        BotSaveQuit.Interrupt = cts;
+        BotSaveQuit.Interrupted = false;
+        try
+        {
+            await step(cts.Token);
+        }
+        catch (Exception e) when (BotSaveQuit.Interrupted && !ct.IsCancellationRequested
+                                  && (e is OperationCanceledException || e.InnerException is OperationCanceledException))
+        {
+        }
+        finally
+        {
+            BotSaveQuit.Interrupt = null;
+        }
+        if (!BotSaveQuit.Interrupted)
+        {
+            return false;
+        }
+        BotSaveQuit.Interrupted = false;
+        Traverse.Create(typeof(AutoSlayer)).Property("CurrentWatchdog").GetValue<Watchdog>()?.Reset("Save and quit mid-room");
+        await BotSaveQuit.QuitAndContinue("mid-room");
+        return true;
+    }
+
+    /// <summary>The bot's treasure room steps after the chest is open: take the relic, then proceed.</summary>
+    private static async Task AfterChest(CancellationToken ct)
+    {
+        Node root = ((SceneTree)Engine.GetMainLoop()).Root;
+        var room = await WaitHelper.ForNode<MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom>(root,
+            "/root/Game/RootSceneContainer/Run/RoomContainer/TreasureRoom", ct);
+        await Task.Delay(1000, ct);
+        foreach (var holder in UiHelper.FindAll<MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic.NTreasureRoomRelicHolder>(room))
+        {
+            if (holder.IsEnabled && holder.Visible)
+            {
+                await UiHelper.Click(holder);
+                await Task.Delay(500, ct);
+            }
+        }
+        var proceed = room.ProceedButton;
+        await WaitHelper.Until(() => proceed.IsEnabled, ct, TimeSpan.FromSeconds(5L), "Proceed button not enabled after picking relics");
+        await UiHelper.Click(proceed);
     }
 
     private static async Task FinishRoom(AutoSlayer bot, RoomType roomType, CancellationToken ct)

@@ -37,6 +37,12 @@ internal static class FairBot
     private static bool Survive => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("bot-survive");
 
     /// <summary>
+    /// --bot-rich: from act 2 on, a recorded "gold" at the start of each fight tops the bot up to 300 gold, so events
+    /// that need gold (the Crystal Sphere: act 2 on, 100 gold) can come up.
+    /// </summary>
+    private static bool Rich => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("bot-rich");
+
+    /// <summary>
     /// --bot-direct-console=CMD: tamper test. At the start of the second fight, run CMD the way the console does in
     /// single-player (directly, outside the action queue, so it isn't recorded).
     /// </summary>
@@ -76,6 +82,12 @@ internal static class FairBot
             Log.Info($"[{ReplayRecorderMod.Id}] bot: floor {rm.DebugOnlyGetState()?.TotalFloor} turn {turn} hand: " +
                      string.Join(", ", PileType.Hand.GetPile(player).Cards.Select(c => c.Id.Entry)));
             var tried = new HashSet<CardModel>();
+            if (Rich && turn == 1 && (rm.DebugOnlyGetState()?.CurrentActIndex ?? 0) > 0 && player.Gold < 300)
+            {
+                rm.ActionQueueSynchronizer.RequestEnqueue(
+                    new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, $"gold {300 - player.Gold}", true));
+                await Idle(ct);
+            }
             if (Survive)
             {
                 // Recorded like a multiplayer console command, so replays apply it too.
@@ -128,7 +140,7 @@ internal static class FairBot
                 // The continued run restarts the fight from the room's save, with a new player object.
                 await Until(() => CombatManager.Instance.IsInProgress, ct, 30, "continued combat to start");
                 // The fight is played back to where it was quit before the bot moves again.
-                await Until(() => !FightResume.Busy, ct, 120, "the fight to be resumed");
+                await Until(() => !RoomResume.Busy, ct, 120, "the fight to be resumed");
                 player = LocalContext.GetMe(rm.DebugOnlyGetState())!;
                 await Idle(ct);
                 Log.Info($"[{ReplayRecorderMod.Id}] bot: fight after continue: {Describe(player)}");

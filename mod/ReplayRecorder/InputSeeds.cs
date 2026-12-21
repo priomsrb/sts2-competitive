@@ -409,7 +409,7 @@ internal static class InputSeeds
         {
             string runSeed = state.Rng.StringSeed;
             int k;
-            if (!ReplayCheck.Active && FightResume.TakeSeed(input, out int resumedK, out ulong resumedSeed))
+            if (!ReplayCheck.Active && RoomResume.TakeSeed(input, out int resumedK, out ulong resumedSeed))
             {
                 // Continue after quitting mid-fight: the move is made again, with the seed it took the first time.
                 SegmentDraws.Add(resumedK);
@@ -605,7 +605,7 @@ internal static class InputSeeds
         Log.Info($"[{ReplayRecorderMod.Id}] continue: resuming from seed {CurrentK}, the one in effect at the save");
         SegmentDraws.Clear();
         _continueDrawPending = false;
-        FightResume.OnContinue(runSeed);
+        RoomResume.OnContinue(runSeed);
     }
 
     /// <summary>Check: before a segment's room is entered, restore the seed state the live game had there.</summary>
@@ -860,7 +860,7 @@ internal static class NoteReplayChoiceResultPatch
     private static async Task<PlayerChoiceResult> Note(Task<PlayerChoiceResult> waiting)
     {
         PlayerChoiceResult result = await waiting;
-        if (FightResume.TakeAnswered())
+        if (RoomResume.TakeAnswered())
         {
             return result; // A resumed fight's answer, already noted as it was synced.
         }

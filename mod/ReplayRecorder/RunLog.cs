@@ -86,6 +86,7 @@ internal static class RunLog
         }
         Inputs.Add(new RunInput(pos, kind, index, key));
         Log.Info($"[{ReplayRecorderMod.Id}] logged input: {kind} {index} {key} (after event {pos})");
+        BotSaveQuit.OnInput(kind);
     }
 
     /// <summary>Called as a room's recording starts (the run state snapshot is taken).</summary>

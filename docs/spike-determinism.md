@@ -778,8 +778,7 @@ The player's own clicks wait until it is done (it runs at four times speed). The
 from the room's start, as if it had never been quit.
 
 The verifier holds a continued fight to this: when a room quit mid-fight is continued from its start, the next room
-recording must use the quit room's seeds first, in the same order (`FightResume.Resumable` picks out such rooms: a
-fight quit before its end, with moves and no map, reward or event inputs). A client that starts the fight over
+recording must use the quit room's seeds first, in the same order (`RoomResume.Resumable` picks out such rooms). A client that starts the fight over
 instead fails that room. Runs recorded before this change that quit mid-fight fail the check too.
 
 Tested with bot runs against a local server (300 ms lag): Silent, Defect and Necrobinder runs with seven mid-fight
@@ -787,6 +786,29 @@ quits between them each came back with the same HP, enemies, hand, draw pile and
 the old seeds (2 or 3 each) and went on with new ones; quits on the rewards screen and the map were left as before.
 All three runs were verified. A client made to start the fight over instead (`--test-skip-resume`) failed
 verification on the quit room ("seeds before the quit [16,17], after continuing [18,...]").
+
+**Continue resumes any room where it was quit.** The game saves only on entering a room, after a won fight and after
+a finished Ancient, so quitting partway through an event, a rest site, a shop or a treasure room also put the player
+back at the room's start, where every input got a new seed: pick an event option, see a bad outcome, quit, and pick
+again (or another option); reveal Crystal Sphere tiles, quit, and reveal them again. The fight resume now covers every
+room (`RoomResume.cs`): the quit room's recorded inputs (event options, rest options, purchases, chest, relic picks,
+Crystal Sphere tools and tiles, rewards) and moves are made again in their recorded order, each with its old seed,
+behind a "Resuming where you left off…" cover that keeps clicks off the room. Rest options and the chest go through
+their buttons, so the screen updates as after a click (the button for a taken rest option would otherwise stay
+clickable, and the chest could be opened twice). The verifier's rule is the same as for fights, for any room quit
+before it was left: the continued room must use the quit room's seeds first.
+
+This also fixed the save point after Continue. Saves were tagged with the next seed number, but right after Continue
+the game saves again while the seeds drawn in the quit room are still ahead of the save's own; the server took that
+as a newer save point, and a second quit in the same room came back to a room rolled from a different seed (an event
+with other options). Saves now carry the seed in effect, as the offline mode's did already.
+
+Tested with bot runs against a local server (300 ms lag) and a new quit point, `room@F[:N]` (quit after the Nth input
+of a room that isn't a fight), plus `--bot-rich` (a recorded `gold` from act 2 on, so the Crystal Sphere can come
+up): a Silent run with 11 quits (events, shops, rest sites, treasure rooms; one Ancient, saved as finished, correctly
+left alone) and a Defect run with 12 (the same kinds, a fight, and the Crystal Sphere twice: after its option, and
+again three tiles into the grid) were both verified, every quit room resuming where it was. A client that starts
+quit rooms over (`--test-skip-resume`) failed on all four of its quit rooms.
 
 ## Next steps
 

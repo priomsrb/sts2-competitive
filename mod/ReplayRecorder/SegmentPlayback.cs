@@ -94,6 +94,14 @@ internal static class SegmentPlayback
                 {
                     throw new InvalidOperationException($"rest option {input.Index} is {options[input.Index].GetType().Name}, recorded {input.Key}");
                 }
+                if (!ReplayCheck.Active && MegaCrit.Sts2.Core.Nodes.Rooms.NRestSiteRoom.Instance is { } restRoom
+                    && restRoom.GetButtonForOption(options[input.Index]) is { } button)
+                {
+                    // Live (Continue playing a quit room back): through the button, which also updates the screen.
+                    TaskHelper.RunSafely((Task)AccessTools.Method(button.GetType(), "SelectOption")
+                        .Invoke(button, new object[] { options[input.Index] })!);
+                    break;
+                }
                 TaskHelper.RunSafely(rm.RestSiteSynchronizer.ChooseLocalOption(input.Index));
                 break;
             }
@@ -101,6 +109,12 @@ internal static class SegmentPlayback
             {
                 var room = await WaitFor(tree, () => FindNode<MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom>(tree.Root)!,
                     r => r != null, "treasure room");
+                if (!ReplayCheck.Active)
+                {
+                    // Live: as the chest's button does, which also disables it.
+                    AccessTools.Method(room.GetType(), "OnChestButtonReleased").Invoke(room, new object?[] { null });
+                    break;
+                }
                 TaskHelper.RunSafely((Task)AccessTools.Method(room.GetType(), "OpenChest").Invoke(room, null)!);
                 break;
             }
@@ -399,14 +413,15 @@ internal static class CaptureNextRoomStatePatch
 }
 
 /// <summary>
-/// A card reward shows its pick screen to the local player and waits for a click, even in a replay; during a check,
-/// treat the player as remote while the reward starts, so the pick comes from the recorded choice instead.
+/// A card reward shows its pick screen to the local player and waits for a click, even in a replay; during a check (or
+/// while Continue plays a quit room back), treat the player as remote while the reward starts, so the pick comes from
+/// the recorded choice instead.
 /// </summary>
 [HarmonyPatch(typeof(CardReward), "OnSelect")]
 internal static class CardRewardFromRecordingPatch
 {
     internal static bool Forcing;
-    private static void Prefix() => Forcing = ReplayCheck.Active;
+    private static void Prefix() => Forcing = ReplayCheck.Active || RoomResume.AnswersChoices;
     private static void Postfix() => Forcing = false;
 }
 

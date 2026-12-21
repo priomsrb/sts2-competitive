@@ -270,7 +270,11 @@ internal static class ServerSaves
         }
         // Resolve first, so the seed count the save is tagged with includes every input before it.
         InputSeeds.Resolve("save");
-        int k = RankedAccount.NextK;
+        // Tagged with the seed in effect (the server continues from seed k - 1). That is the last one drawn, except
+        // after Continue: the game saves again on loading, still at the seed the save was written under, while seeds
+        // drawn later in the quit room are ahead of it. Tagging those would move the save point past them, and a
+        // second quit in that room would come back to a room rolled from a different seed.
+        int k = InputSeeds.CurrentK + 1;
         string json = JsonSerializer.Serialize(save,
             MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
         // A newer save makes the run's queued ones stale: only the latest matters.
