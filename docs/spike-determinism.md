@@ -641,6 +641,23 @@ the server's log. Changing one logged card play makes its room fail, naming the 
 file was edited (+500 gold) before each Continue played on from the server's copy and passes all 53 rooms (and won);
 a run whose loaded save was edited in memory is flagged at all 4 Continues. `seedserver_test.py`: 10 tests pass.
 
+## Part 13: the server verifies runs itself
+
+The game uploads each room's recording to the server as it archives it (the replay and its sidecars, in order with
+the seed requests and saves), and the end state when the run ends; the run's finish is sent only after them. A room
+can't be replaced once sent, and nothing is accepted after the finish.
+
+With `--verify-game`, the server verifies each finished run in the background, one at a time, with `verify.py` and
+the pinned game: every room must replay, every input must match the server's log, every seed handed out must be
+used, and the claimed result must match the recorded end state (checked first, without the game). The outcome is at
+`GET /verdict?run=` and in `GET /runs`: active, pending, verifying, verified or failed (with the rooms that failed).
+Runs that finished before a restart and have no verdict are queued again.
+
+**Results.** An honest run with 4 save-and-quits: verified (37 rooms, 1,295 seeds, 109 s). A run whose loaded save
+got +500 gold at each Continue: failed, naming the 2 rooms and the gold difference. `seedserver_test.py`: 11 tests
+pass, covering segment uploads (no replacing, no foreign accounts, no odd names, nothing after the finish), a run
+with no end state, and a false win claim.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
@@ -653,5 +670,5 @@ a run whose loaded save was edited in memory is flagged at all 4 Continues. `see
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
    has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
    audits its log, and seed requests don't freeze the game (part 9). Accounts and run registration work (part 11). The server holds each input in full
-   and the latest save (part 12). Next: the server verifies runs itself in the background.
+   and the latest save (part 12). The server verifies finished runs itself (part 13).
 7. ~~Crystal Sphere hidden layout~~: done (part 10).

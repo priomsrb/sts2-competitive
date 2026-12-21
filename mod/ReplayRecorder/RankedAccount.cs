@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -151,7 +152,8 @@ internal static class RankedAccount
         string run = Run;
         int k = NextK;
         Run = null;
-        _ = Task.Run(async () =>
+        // After every upload queued before it (the run's last segments), so the server has the whole run.
+        ServerSaves.Enqueue(async () =>
         {
             try
             {
@@ -189,11 +191,20 @@ internal static class RegisterRankedRunPatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class FinishRankedRunPatch
 {
-    private static void Prefix(bool isVictory)
+    private static void Prefix()
     {
         if (!string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active)
         {
             InputSeeds.Resolve("run end");
+        }
+    }
+
+    // After the recorder archives (and queues the upload of) the last segment and the end state.
+    [HarmonyPriority(Priority.Last)]
+    private static void Postfix(bool isVictory)
+    {
+        if (!string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active)
+        {
             RankedAccount.Finish(isVictory);
         }
     }
@@ -206,6 +217,47 @@ internal static class FinishRankedRunPatch
 internal static class ServerSaves
 {
     private static Task _uploads = Task.CompletedTask;
+    private static readonly object QueueGate = new();
+
+    /// <summary>Runs <paramref name="send"/> after everything queued before it: the server sees uploads in order.</summary>
+    public static void Enqueue(Func<Task> send)
+    {
+        lock (QueueGate)
+        {
+            _uploads = _uploads.ContinueWith(_ => send()).Unwrap();
+        }
+    }
+
+    /// <summary>
+    /// Sends a room's recording (the replay and its sidecars) so the server can verify the run itself once it ends.
+    /// </summary>
+    public static void UploadSegment(string mcrPath)
+    {
+        if (!Active || RankedAccount.Run is not { } run)
+        {
+            return;
+        }
+        var files = new Dictionary<string, string>();
+        foreach (string path in new[] { mcrPath, mcrPath + ".inputs.json", mcrPath + ".events.json" })
+        {
+            if (File.Exists(path))
+            {
+                files[Path.GetFileName(path)] = Convert.ToBase64String(File.ReadAllBytes(path));
+            }
+        }
+        string name = Path.GetFileName(mcrPath);
+        Enqueue(async () =>
+        {
+            try
+            {
+                await RankedAccount.PostAsync("segment", new { op = "segment", run, name, files });
+            }
+            catch (Exception e)
+            {
+                Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not upload {name} ({e.Message})");
+            }
+        });
+    }
 
     public static bool Active => !string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active;
 
@@ -220,7 +272,7 @@ internal static class ServerSaves
         int k = RankedAccount.NextK;
         string json = JsonSerializer.Serialize(save,
             MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
-        _uploads = _uploads.ContinueWith(async _ =>
+        Enqueue(async () =>
         {
             try
             {
@@ -230,7 +282,7 @@ internal static class ServerSaves
             {
                 Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not upload the save at seed {k} ({e.Message})");
             }
-        }).Unwrap();
+        });
     }
 
     /// <summary>Continue: the account's active run as the server has it, or null if the server has none.</summary>

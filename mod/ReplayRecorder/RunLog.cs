@@ -129,6 +129,7 @@ internal static class RunLog
                 sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))).ToLowerInvariant(),
             }) + "\n");
             Log.Info($"[{ReplayRecorderMod.Id}] archived end state {Path.GetFileName(target)} (victory {victory})");
+            ServerSaves.UploadSegment(target);
         }
     }
 
@@ -178,6 +179,7 @@ internal static class RunLog
             };
             File.AppendAllText(Path.Combine(runDir, "segments.jsonl"), JsonSerializer.Serialize(entry) + "\n");
             Log.Info($"[{ReplayRecorderMod.Id}] archived segment {entry.file} ({endReason}, {entry.events} events, {entry.inputs} inputs)");
+            ServerSaves.UploadSegment(target);
         }
     }
 }

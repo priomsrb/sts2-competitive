@@ -31,16 +31,29 @@ Status lets a continued run pick up its count. Finishing reveals the run's secre
 The game uploads each save as it writes it, and Continue loads the server's copy: the local save file is only a
 cache, so editing it changes nothing.
 
-    GET /runs                   -> every run: account fingerprint, seeds handed out, active or result
+    POST /segment   {"op": "segment", "run": "<run seed>", "name": "NNN_actA_floorFF.mcr", "files": {name: base64}}
+
+The game uploads each room's recording (the replay and its sidecars) as it archives it, and the end state when the
+run ends; a room can't be replaced once sent. When a run finishes, the server verifies it in the background (with
+--verify-game): it replays every room with the pinned game, checks every input against its own log, and checks the
+claimed result against the recorded end state. One run is verified at a time.
+
+    GET /runs                   -> every run: account fingerprint, seeds handed out, active or result, verdict
+    GET /verdict?run=SEED       -> the verification's outcome: verified, failed (with the rooms), pending, verifying
     GET /log?run=SEED           -> one run's log (registration, seeds with their inputs, finish)
     GET /secret?run=SEED        -> {"secret": ...} once the run is finished, or at any time with X-Admin: <token>
 
 Everything is kept in the log file, so restarting the server keeps it.
 
     python tools/seedserver.py --secret MASTER [--port 8770] [--log seeds.jsonl] [--admin-token T] [--delay-ms N]
+                               [--verify-game game-ref/v0.111.1/SlayTheSpire2.exe [--verify-arg=ARG ...]]
 """
 import argparse
 import base64
+import queue
+import re
+import subprocess
+import sys
 import hashlib
 import hmac
 import json
@@ -84,6 +97,8 @@ class Store:
         self.active: dict[str, str] = {}  # account -> its active run
         self.nonces: set[str] = set()
         self.saves = log.parent / (log.stem + "-saves")
+        self.files = log.parent / (log.stem + "-runs")  # each run's uploaded recording and its verdict
+        self.on_finish = None  # called with a run's seed once it finishes
         if log.exists():
             for line in log.read_text(encoding="utf-8").splitlines():
                 if line.strip():
@@ -185,6 +200,29 @@ class Store:
                     raise RequestError(409, "an older save than the one kept")
                 path.write_text(json.dumps({"k": k, "save": str(body.get("save", ""))}), encoding="utf-8")
                 return {"kept": k}
+            if op == "segment":
+                name = str(body.get("name", ""))
+                if not SEGMENT_NAME.fullmatch(name):
+                    raise RequestError(400, "not a segment name")
+                files = body.get("files")
+                if not isinstance(files, dict) or name not in files:
+                    raise RequestError(400, "files must hold the segment's replay")
+                allowed = {name, name + ".inputs.json", name + ".events.json"}
+                if not set(files) <= allowed:
+                    raise RequestError(400, f"only {sorted(allowed)}")
+                try:
+                    data = {f: base64.b64decode(v, validate=True) for f, v in files.items()}
+                except (ValueError, TypeError):
+                    raise RequestError(400, "files must be base64")
+                if sum(map(len, data.values())) > MAX_SEGMENT_BYTES:
+                    raise RequestError(413, "segment too large")
+                folder = self.files / run / "segments"
+                if (folder / name).exists():
+                    raise RequestError(409, f"{name} was already sent")
+                folder.mkdir(parents=True, exist_ok=True)
+                for f, b in data.items():
+                    (folder / f).write_bytes(b)
+                return {"kept": name}
             if op == "finish":
                 k = body.get("k")
                 self._wait_for_turn(r, k)
@@ -193,13 +231,28 @@ class Store:
                     raise RequestError(400, "result must be win or loss")
                 self._record({"type": "finish", "run": run, "result": result, "seeds": r["next"]})
                 self.lock.notify_all()
+                if self.on_finish:
+                    self.on_finish(run)
                 return {"secret": self.run_secret(run)}
         raise RequestError(400, f"unknown op {op!r}")
+
+    def verdict(self, run: str) -> dict:
+        path = self.files / run / "verdict.json"
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8"))
+        r = self.runs.get(run)
+        if r is None:
+            return {"status": "no such run"}
+        if r["result"] is None:
+            return {"status": "active"}
+        return {"status": "verifying" if (self.files / run / "verifying").exists() else "pending"}
 
     def summary(self) -> dict:
         with self.lock:
             return {run: {"account": fingerprint(r["account"]) if r["account"] else None, "seeds": r["next"],
-                          "result": r["result"] or "active"} for run, r in self.runs.items()}
+                          "result": r["result"] or "active", "verdict": self.verdict(run)["status"]}
+                    for run, r in self.runs.items()}
+
 
     def entries(self, run: str) -> list:
         if not self.log.exists():
@@ -211,6 +264,77 @@ class Store:
                 if e.get("run") == run:
                     out.append(e)
         return out
+
+
+SEGMENT_NAME = re.compile(r"\d{3}_(act\d+_floor\d+|end)\.mcr")
+MAX_SEGMENT_BYTES = 16 * 1024 * 1024
+
+
+class Verifier(threading.Thread):
+    """Verifies finished runs one at a time, in the background, with tools/verify.py and the pinned game."""
+
+    def __init__(self, store: Store, server_url: str, game: Path, game_args: list[str]):
+        super().__init__(daemon=True)
+        self.store, self.server_url, self.game, self.game_args = store, server_url, game, game_args
+        self.jobs: queue.Queue[str] = queue.Queue()
+        store.on_finish = self.jobs.put
+        for run, r in list(store.runs.items()):  # finished before a restart and never verified
+            if r["result"] is not None and not (store.files / run / "verdict.json").exists():
+                self.jobs.put(run)
+
+    def run(self):
+        while True:
+            run = self.jobs.get()
+            try:
+                self.verify(run)
+            except Exception as e:  # noqa: BLE001 - one run's trouble must not stop the others
+                self.write(run, {"status": "error", "error": repr(e)})
+
+    def write(self, run: str, verdict: dict):
+        folder = self.store.files / run
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "verdict.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+        (folder / "verifying").unlink(missing_ok=True)
+        print(f"verdict {run}: {verdict['status']}" + (f" ({verdict.get('reason')})" if verdict.get("reason") else ""),
+              flush=True)
+
+    def verify(self, run: str):
+        folder = self.store.files / run
+        segments = folder / "segments"
+        claimed = self.store.runs[run]["result"]
+        ends = sorted(segments.glob("*_end.mcr.inputs.json")) if segments.exists() else []
+        if not ends:
+            return self.write(run, {"status": "failed", "reason": "the run's end state was never sent", "claimed": claimed})
+        recorded = "win" if json.loads(ends[-1].read_text(encoding="utf-8")).get("victory") else "loss"
+        if recorded != claimed:
+            return self.write(run, {"status": "failed", "claimed": claimed, "recorded": recorded,
+                                    "reason": f"claimed a {claimed} but the recording ends in a {recorded}"})
+        (folder / "verifying").write_text("", encoding="utf-8")
+        t0 = time.monotonic()
+        out = folder / "verify-results.json"
+        args = [sys.executable, str(Path(__file__).with_name("verify.py")), "--game", str(self.game), "--segments",
+                "--out", str(out), "--work", str(self.store.files.with_name(self.store.files.name + "-work") / run),
+                "--seed-server", self.server_url,
+                *[f"--game-arg={a}" for a in self.game_args], str(folder)]
+        proc = subprocess.run(args, capture_output=True, text=True)
+        if not out.exists():
+            return self.write(run, {"status": "error", "reason": "the verifier wrote no results",
+                                    "output": (proc.stdout + proc.stderr)[-2000:]})
+        results = json.loads(out.read_text(encoding="utf-8"))
+        rooms = [r for r in results["results"] if r.get("kind") != "fresh-start"]
+        bad = [{"room": Path(r.get("path", r.get("file", "?"))).name, "status": r.get("status"),
+                "stateDiffs": (r.get("stateDiffs") or [])[:3], "divergences": (r.get("divergences") or [])[:3]}
+               for r in results["results"] if r.get("status") != "ok"]
+        audit = results.get("seedAudit", {}).get(run, {"served": 0, "used": 0, "unused": [], "neverServed": []})
+        reasons = []
+        if bad:
+            reasons.append(f"{len(bad)} room(s) did not replay")
+        if audit["unused"] or audit["neverServed"]:
+            reasons.append(f"{len(audit['unused'])} seed(s) unused, {len(audit['neverServed'])} never served")
+        self.write(run, {"status": "failed" if reasons else "verified", "reason": "; ".join(reasons) or None,
+                         "claimed": claimed, "recorded": recorded, "rooms": len(rooms), "bad": bad[:20],
+                         "seeds": {k: audit[k] if isinstance(audit[k], int) else len(audit[k]) for k in audit},
+                         "seconds": round(time.monotonic() - t0, 1)})
 
 
 def check_signature(account: str, signature: str, body: bytes):
@@ -257,6 +381,8 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None):
             run = query.get("run", [""])[0]
             if url.path == "/runs":
                 return self._send(200, store.summary())
+            if url.path == "/verdict":
+                return self._send(200, store.verdict(run))
             if url.path == "/log":
                 return self._send(200, store.entries(run))
             if url.path == "/secret":
@@ -282,10 +408,15 @@ def main():
     p.add_argument("--log", type=Path, default=Path("seeds.jsonl"))
     p.add_argument("--admin-token", help="lets the verifier fetch the secrets of runs still in progress")
     p.add_argument("--delay-ms", type=int, default=0, help="testing: wait this long before each answer, like a slow network")
+    p.add_argument("--verify-game", type=Path, help="pinned game exe with ReplayRecorder: verify finished runs with it")
+    p.add_argument("--verify-arg", action="append", default=[], metavar="ARG", help="extra game argument for verifying")
     args = p.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port),
-                                 handler(Store(args.secret, args.log), args.delay_ms / 1000, args.admin_token))
-    print(f"seed server on http://127.0.0.1:{args.port}, log {args.log}", flush=True)
+    store = Store(args.secret, args.log)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token))
+    if args.verify_game:
+        Verifier(store, f"http://127.0.0.1:{args.port}", args.verify_game.resolve(), args.verify_arg).start()
+    print(f"seed server on http://127.0.0.1:{args.port}, log {args.log}"
+          + (f", verifying finished runs with {args.verify_game}" if args.verify_game else ""), flush=True)
     server.serve_forever()
 
 

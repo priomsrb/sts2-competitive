@@ -175,6 +175,38 @@ class SeedServerTest(unittest.TestCase):
         self.post(a, {"op": "finish", "run": reg["run"], "k": 1, "result": "loss"})
         self.assertEqual(self.post(a, {"op": "load"})[0], 404, "a finished run can't be continued")
 
+    def test_segments_and_verdicts(self):
+        a, b = Account(), Account()
+        _, reg = self.register(a)
+        run = reg["run"]
+        b64 = lambda data: base64.b64encode(data).decode()  # noqa: E731
+        seg = {"op": "segment", "run": run, "name": "001_act1_floor00.mcr",
+               "files": {"001_act1_floor00.mcr": b64(b"replay"), "001_act1_floor00.mcr.inputs.json": b64(b"{}")}}
+        self.assertEqual(self.post(a, seg)[0], 200)
+        self.assertEqual(self.post(a, seg)[0], 409, "a room can't be replaced")
+        self.assertEqual(self.post(b, {**seg, "name": "002_act1_floor01.mcr"})[0], 403)
+        self.assertEqual(self.post(a, {**seg, "name": "../../evil.mcr"})[0], 400)
+        self.assertEqual(self.post(a, {**seg, "name": "002_act1_floor01.mcr",
+                                       "files": {"002_act1_floor01.mcr": b64(b"x"), "other.txt": b64(b"x")}})[0], 400)
+        self.assertEqual((self.store.files / run / "segments" / "001_act1_floor00.mcr").read_bytes(), b"replay")
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "active")
+        finished = []
+        self.store.on_finish = finished.append
+        self.post(a, {"op": "finish", "run": run, "k": 0, "result": "win"})
+        self.assertEqual(finished, [run])
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "pending")
+        self.assertEqual(self.post(a, {**seg, "name": "003_end.mcr"})[0], 409, "nothing is added after the end")
+        # No end state was sent, so the verifier fails the run without starting the game.
+        v = seedserver.Verifier(self.store, self.url, Path("no-game.exe"), [])
+        v.verify(run)
+        verdict = self.get("/verdict?run=" + run)[1]
+        self.assertEqual((verdict["status"], verdict["reason"]), ("failed", "the run's end state was never sent"))
+        self.assertEqual(self.get("/runs")[1][run]["verdict"], "failed")
+        # A claimed win whose recording ends in a loss fails, again before the game is needed.
+        (self.store.files / run / "segments" / "036_end.mcr.inputs.json").write_text('{"victory": false}')
+        v.verify(run)
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["reason"], "claimed a win but the recording ends in a loss")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
