@@ -72,7 +72,7 @@ class Verifier:
         self.starts += 1
         self.log = self.work / f"game-{self.starts}.log"
         args = [
-            str(self.game), "--headless", "--force-steam=off", "--log-file", str(self.log),
+            str(self.game), "--headless", "--force-steam=off", "--mute", "--log-file", str(self.log),
             f"--replay-watch={self.inbox}", "--replay-fast=waits", f"--replay-timescale={self.timescale}",
             *self.extra_args,
         ]

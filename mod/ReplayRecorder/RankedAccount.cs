@@ -255,29 +255,45 @@ internal static class ServerSaves
         Outbox.Add("save", new { op = "save", run, k, save = json }, queued => queued.GetProperty("run").GetString() == run);
     }
 
-    /// <summary>Continue: the account's active run as the server has it, or null if the server has none.</summary>
-    public static MegaCrit.Sts2.Core.Saves.SerializableRun? Load(out string? why)
+    /// <summary>What the server says about continuing.</summary>
+    public enum Answer { Found, NoRun, Unreachable }
+
+    /// <summary>
+    /// Continue: the account's active run as the server has it. Blocks (up to about 25 s if the server is down), so
+    /// the main menu calls it off the main thread.
+    /// </summary>
+    public static Answer Check(out MegaCrit.Sts2.Core.Saves.SerializableRun? save, out string why)
     {
+        save = null;
         // A save written just before (save and quit) must reach the server before it is read back: continuing from
         // an older copy would replay differently from the recording.
         if (!Outbox.Drain(TimeSpan.FromSeconds(15)))
         {
             why = "the run's latest uploads haven't reached the server yet";
-            return null;
+            return Answer.Unreachable;
         }
         try
         {
             JsonElement answer = RankedAccount.Post("load", new { op = "load" });
-            why = null;
-            return JsonSerializer.Deserialize(answer.GetProperty("save").GetString()!,
+            save = JsonSerializer.Deserialize(answer.GetProperty("save").GetString()!,
                 MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
+            why = "";
+            return Answer.Found;
+        }
+        catch (InvalidOperationException e) when (e.Message.StartsWith("404", StringComparison.Ordinal))
+        {
+            why = e.Message;
+            return Answer.NoRun;
         }
         catch (Exception e)
         {
-            why = e.Message;
-            return null;
+            why = e is AggregateException { InnerException: { } inner } ? inner.Message : e.Message;
+            return Answer.Unreachable;
         }
     }
+
+    /// <summary>A check the main menu made in the background, waiting for the menu's next LoadRunSave.</summary>
+    public static (Answer answer, MegaCrit.Sts2.Core.Saves.SerializableRun? save, string why)? Checked;
 }
 
 [HarmonyPatch(typeof(MegaCrit.Sts2.Core.Saves.Managers.RunSaveManager), nameof(MegaCrit.Sts2.Core.Saves.Managers.RunSaveManager.SaveRun),
@@ -303,12 +319,32 @@ internal static class LoadServerSavePatch
             return;
         }
         var typeInfo = MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>();
-        if (ServerSaves.Load(out string? why) is not { } fromServer)
+        ServerSaves.Answer answer;
+        MegaCrit.Sts2.Core.Saves.SerializableRun? fromServer;
+        string why;
+        if (RankedMenu.Refreshing)
+        {
+            // The main menu: never wait on the server here. Use the background check's answer, or report nothing
+            // to continue until it arrives (the menu shows that it is checking).
+            if (ServerSaves.Checked is not { } done)
+            {
+                __result = new MegaCrit.Sts2.Core.Saves.ReadSaveResult<MegaCrit.Sts2.Core.Saves.SerializableRun>(
+                    MegaCrit.Sts2.Core.Saves.ReadSaveStatus.FileNotFound);
+                return;
+            }
+            (answer, fromServer, why) = done;
+        }
+        else
+        {
+            answer = ServerSaves.Check(out fromServer, out why);
+        }
+        if (answer != ServerSaves.Answer.Found || fromServer == null)
         {
             // No active run on the server: a local save is stale (a finished run) and can't be continued.
             if (__result.Success)
             {
-                Log.Info($"[{ReplayRecorderMod.Id}] ranked: ignoring the local save, the server has no run to continue ({why})");
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked: not continuing the local save: " + (answer == ServerSaves.Answer.NoRun
+                    ? $"the server has no run to continue ({why})" : $"the server can't be reached ({why})"));
             }
             __result = new MegaCrit.Sts2.Core.Saves.ReadSaveResult<MegaCrit.Sts2.Core.Saves.SerializableRun>(
                 MegaCrit.Sts2.Core.Saves.ReadSaveStatus.FileNotFound);

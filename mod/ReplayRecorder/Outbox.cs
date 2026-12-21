@@ -23,6 +23,17 @@ internal static class Outbox
 
     public static string Folder => Path.Combine(Path.GetDirectoryName(RankedAccount.KeyPath)!, "outbox");
 
+    public static int PendingCount
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return Pending().Length;
+            }
+        }
+    }
+
     private static string[] Pending() =>
         Directory.Exists(Folder) ? Directory.GetFiles(Folder, "*.json").OrderBy(f => f, StringComparer.Ordinal).ToArray() : Array.Empty<string>();
 

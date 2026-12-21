@@ -667,6 +667,16 @@ Continue both wait (up to 15 s) for the outbox to empty, and don't go ahead if i
 With every upload failing, a winning run closed with 52 uploads left on disk; the next launch sent them before
 registering its own run, and all three runs were verified.
 
+**Main menu.** The menu no longer waits on the server: it comes up at once and asks in the background whether the
+saved run can be continued, holding Continue and Abandon Run greyed out with "Checking the ranked server…". If the
+server can't be reached it says so (and how many uploads are waiting on disk), with a Retry button; once the server
+answers, Continue works as usual. If the server has no active run (the save is from a finished run), Continue is
+hidden and a new run can start. Tested windowed with the server down, then brought up and Retry pressed (test
+switches `--test-menu-screenshots`, `--test-press-retry`, `--test-quit-after`).
+
+**Muted.** `--mute` forces the game's volume to zero; `verify.py` and `botrun.py` always pass it, since the game plays
+sound even with `--headless`.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
