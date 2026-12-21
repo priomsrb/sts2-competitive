@@ -729,6 +729,14 @@ with its reason, a free one saved and showed on the server. `seedserver_test.py`
 account key. Start the server first with `--secret-file play/server/secret.txt --log play/server/seeds.jsonl
 --verify-game game-ref/v0.111.1/SlayTheSpire2.exe`, and the log viewer with `--appdata play/appdata`.
 
+**Watching the rolls.** With `--log-rolls` (the launcher passes it) the mod writes every gameplay random number to
+`logs/rolls.jsonl`: the stream (CombatTargets, Shuffle, Rewards…, or "own" for a monster's, event's or the mod's own
+generator), the call and its result, the game method that asked (past shuffle and grab-bag helpers), and the seed
+number and input it came from. It patches the nine `Rng` primitives with read-only postfixes; cosmetic `Rng.Chaotic`
+is left out and screen-only callers (map drawing, effects, backgrounds, music) are tagged. The log viewer has a
+"Random results" panel grouped by seed, with a filter and a toggle for screen effects, and links to the server's seed
+log and verdict for the run. The verifier never passes the flag.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

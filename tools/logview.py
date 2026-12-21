@@ -8,6 +8,10 @@ Only this PC can open it. Nothing is changed: the viewer only reads files.
     --log FILE        follow this log instead of the newest one in %APPDATA%/SlayTheSpire2/logs
     --archive DIR     show this run folder instead of the newest one under the game's replays/archive
     --appdata DIR     follow a game started with this APPDATA (tools/playranked.py uses play/appdata)
+    --server URL      the ranked server, for the link to the run's seed log (default http://127.0.0.1:8770)
+
+The random-results panel needs the game started with --log-rolls (tools/playranked.py does): every gameplay roll,
+with what asked for it and which seed and input it belongs to.
 """
 from __future__ import annotations
 
@@ -68,6 +72,30 @@ def read_lines(log: Path, offset: int) -> tuple[list[dict], int]:
     return out, offset + end
 
 
+def read_rolls(path: Path, offset: int) -> tuple[list[dict], int]:
+    """Rolls (one JSON object per line) after byte offset; returns the new offset. Starts from the last 3 MB."""
+    size = path.stat().st_size
+    if offset > size:
+        offset = 0  # the game started again and truncated the file
+    start = offset
+    if offset == 0 and size > 3_000_000:
+        start = size - 3_000_000
+    with path.open("rb") as f:
+        f.seek(start)
+        data = f.read(4_000_000)
+    end = data.rfind(b"\n") + 1
+    lines = data[:end].decode("utf-8", "replace").splitlines()
+    if start != offset and lines:
+        lines = lines[1:]  # began mid-line
+    out = []
+    for raw in lines:
+        try:
+            out.append(json.loads(raw))
+        except json.JSONDecodeError:
+            pass
+    return out, start + end
+
+
 def segments(folder: Path) -> list[dict]:
     rows = []
     index = folder / "segments.jsonl"
@@ -108,6 +136,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--log")
     ap.add_argument("--archive")
+    ap.add_argument("--server", default="http://127.0.0.1:8770")
     ap.add_argument("--appdata", help="follow a game run with this APPDATA (a private profile) instead of yours")
     args = ap.parse_args()
     if args.appdata:
@@ -145,7 +174,16 @@ def main() -> None:
                     "run": folder.parent.name if folder else None,
                     "archive": str(folder) if folder else None,
                     "segments": segments(folder) if folder and folder.exists() else [],
+                    "server": args.server.rstrip("/"),
                 }
+                return self.send(200, json.dumps(body).encode(), "application/json")
+            if url.path == "/api/rolls":
+                q = parse_qs(url.query)
+                path = GAME_DIR / "logs" / "rolls.jsonl"
+                rolls, new_offset = [], 0
+                if path.exists():
+                    rolls, new_offset = read_rolls(path, int(q.get("offset", ["0"])[0]))
+                body = {"found": path.exists(), "offset": new_offset, "rolls": rolls}
                 return self.send(200, json.dumps(body).encode(), "application/json")
             self.send(404, b"not found", "text/plain")
 

@@ -222,6 +222,9 @@ internal static class InputSeeds
     /// <summary>The seed number of the latest input, or -1 before the run's first.</summary>
     public static int CurrentK { get; private set; } = -1;
 
+    /// <summary>What the current seed was drawn for (for the roll log).</summary>
+    public static string CurrentWhy { get; private set; } = "";
+
     private static ulong _current;
 
     // ---- Recording (live play) ----
@@ -394,6 +397,7 @@ internal static class InputSeeds
 
     private static void Finish(RunState state, int k, string why)
     {
+        CurrentWhy = why;
         Reseed(state);
         if (CombatManager.Instance.IsInProgress)
         {

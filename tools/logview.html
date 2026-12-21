@@ -22,7 +22,20 @@
   .dot.live { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
   .meta { font-size: 13px; color: var(--muted); }
   .meta b { color: var(--ink); font-weight: 600; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px 20px; height: calc(100vh - 56px); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 16px; padding: 16px 20px; height: calc(100vh - 56px); }
+  main.rolls-on { grid-template-rows: minmax(0, 1fr) minmax(0, 1.2fr); }
+  #rollsSection { grid-column: 1 / -1; }
+  main:not(.rolls-on) #rollsBody { display: none; }
+  .tools { display: inline-flex; gap: 12px; align-items: center; }
+  .tools input[type=search] { font: inherit; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); width: 220px; }
+  #rolls td { padding: 2px 10px; font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; border-bottom: none; }
+  #rolls tr.seed td { padding-top: 8px; color: var(--accent); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 600; border-bottom: 1px solid var(--line); white-space: normal; }
+  #rolls td.res { font-weight: 600; text-align: right; }
+  #rolls td.stream { color: var(--game); }
+  #rolls td.by { color: var(--muted); }
+  #rolls tr.hide, #rolls:not(.show-vis) tr.vis { display: none; }
+  #rolls tr.vis td { opacity: .6; }
+  a { color: var(--accent); }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } section { max-height: 70vh; } }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-height: 0; }
   section h2 { font-size: 13px; font-weight: 600; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
@@ -58,6 +71,7 @@
   <h1>Recorder log</h1>
   <span class="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></span>
   <span class="meta" id="runMeta"></span>
+  <span class="meta" id="seedLink"></span>
 </header>
 <main>
   <section>
@@ -73,6 +87,17 @@
   <section>
     <h2>Live log <label><input type="checkbox" id="follow" checked> follow</label></h2>
     <div class="scroll" id="feedScroll"><div id="feed"></div><div class="empty" id="feedEmpty">Waiting for the game's log…</div></div>
+  </section>
+  <section id="rollsSection">
+    <h2><span class="tools"><label><input type="checkbox" id="rollsOn"> <b style="color:var(--ink)">Random results</b></label> <span id="rollCount"></span></span>
+      <span class="tools"><input type="search" id="rollFilter" placeholder="Filter: stream, method, input…"><label title="Rolls made by screen-only code: map drawing, effects, backgrounds, music"><input type="checkbox" id="rollVis"> screen effects</label><label><input type="checkbox" id="rollFollow" checked> follow</label></span></h2>
+    <div class="scroll" id="rollsBody">
+      <table>
+        <thead><tr><th>Stream</th><th>Call</th><th class="num">Result</th><th>Asked by</th></tr></thead>
+        <tbody id="rolls"></tbody>
+      </table>
+      <div class="empty" id="rollsEmpty">No rolls logged yet. They appear when the game is started with --log-rolls (tools/playranked.py does this).</div>
+    </div>
   </section>
 </main>
 <script>
@@ -138,6 +163,10 @@ async function tick() {
     const s = d.segments[0];
     $("runMeta").innerHTML = d.run ? `Run <b>${esc(d.run)}</b>` + (s && s.character ? ` · ${esc(s.character.toLowerCase())}` : "") +
       (s && s.ascension != null ? ` · ascension ${s.ascension}` : "") : "";
+    $("seedLink").innerHTML = d.run && d.server
+      ? `<a href="${esc(d.server)}/log?run=${encodeURIComponent(d.run)}" target="_blank" rel="noopener">Server's seed log</a>` +
+        ` · <a href="${esc(d.server)}/verdict?run=${encodeURIComponent(d.run)}" target="_blank" rel="noopener">verdict</a>`
+      : "";
     renderSegments(d.segments);
     first = false;
   } catch (e) {
@@ -147,6 +176,74 @@ async function tick() {
   setTimeout(tick, 1000);
 }
 tick();
+
+// ---- Random results: every gameplay roll, grouped under the seed (and input) it came from ----
+let rollOffset = 0, rollTotal = 0, lastSeed = null;
+const MAX_ROLL_ROWS = 6000;
+$("rollsOn").checked = localStorage.getItem("rollsOn") === "1";
+const applyOn = () => { document.querySelector("main").classList.toggle("rolls-on", $("rollsOn").checked);
+  localStorage.setItem("rollsOn", $("rollsOn").checked ? "1" : "0"); };
+$("rollsOn").onchange = applyOn; applyOn();
+
+function matches(tr, f) { return !f || tr.dataset.text.includes(f); }
+// A seed heading shows when its own text matches or any roll under it does.
+function applyFilter() {
+  const f = $("rollFilter").value.trim().toLowerCase();
+  let header = null, any = false;
+  const close = () => { if (header) header.classList.toggle("hide", !any && !matches(header, f)); };
+  for (const tr of $("rolls").children) {
+    if (tr.classList.contains("seed")) { close(); header = tr; any = false; continue; }
+    const vis = matches(tr, f) || (header && f && matches(header, f));
+    tr.classList.toggle("hide", !vis);
+    any = any || vis;
+  }
+  close();
+}
+$("rollFilter").oninput = applyFilter;
+$("rollVis").onchange = () => $("rolls").classList.toggle("show-vis", $("rollVis").checked);
+
+function addRolls(rolls) {
+  if (!rolls.length) return;
+  $("rollsEmpty").style.display = "none";
+  const f = $("rollFilter").value.trim().toLowerCase();
+  const body = $("rolls"), frag = document.createDocumentFragment();
+  for (const r of rolls) {
+    const seedKey = `${r.k}|${r.why}`;
+    if (seedKey !== lastSeed) {
+      lastSeed = seedKey;
+      const h = document.createElement("tr");
+      h.className = "seed";
+      const label = r.k >= 0 ? `Seed ${r.k} · ${r.why || "input"}` : "Before the first seed (run start)";
+      h.innerHTML = `<td colspan="4">${esc(label)}${r.floor != null ? ` <span style="color:var(--muted);font-weight:400">· floor ${r.floor}</span>` : ""}</td>`;
+      h.dataset.text = label.toLowerCase();
+      frag.appendChild(h);
+    }
+    const tr = document.createElement("tr");
+    if (r.visual) tr.className = "vis";
+    tr.innerHTML = `<td class="stream">${esc(r.stream)}</td><td>${esc(r.call)}</td><td class="res">${esc(r.result)}</td><td class="by">${esc(r.by)}</td>`;
+    tr.dataset.text = `${r.stream} ${r.call} ${r.by} ${r.why} seed ${r.k}`.toLowerCase();
+    frag.appendChild(tr);
+  }
+  body.appendChild(frag);
+  while (body.children.length > MAX_ROLL_ROWS) body.removeChild(body.firstChild);
+  if (f) applyFilter();
+  rollTotal += rolls.length;
+  $("rollCount").textContent = `${rollTotal.toLocaleString()} roll${rollTotal === 1 ? "" : "s"}` +
+    (rollTotal > MAX_ROLL_ROWS ? ` (showing the latest)` : "");
+  if ($("rollFollow").checked && $("rollsOn").checked) $("rollsBody").scrollTop = $("rollsBody").scrollHeight;
+}
+
+async function rollTick() {
+  try {
+    const r = await fetch(`/api/rolls?offset=${rollOffset}`, { cache: "no-store" });
+    const d = await r.json();
+    if (d.offset < rollOffset) { $("rolls").innerHTML = ""; rollTotal = 0; lastSeed = null; }  // the game restarted
+    rollOffset = d.offset;
+    addRolls(d.rolls);
+  } catch (e) {}
+  setTimeout(rollTick, 1000);
+}
+rollTick();
 </script>
 </body>
 </html>

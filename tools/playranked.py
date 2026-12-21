@@ -69,7 +69,7 @@ def main() -> int:
     except Exception as e:
         print(f"Note: the ranked server at {args.server} isn't answering ({e}). The game will say so on the main "
               "menu; start the server and press Retry there.")
-    cmd = [str(args.game), "--force-steam=off", f"--ranked-server={args.server}", *args.game_arg]
+    cmd = [str(args.game), "--force-steam=off", f"--ranked-server={args.server}", "--log-rolls", *args.game_arg]
     subprocess.Popen(cmd, cwd=args.game.parent, env={**os.environ, "APPDATA": str(appdata)})
     print(f"Started the game with the ranked profile in {appdata}")
     return 0
