@@ -165,12 +165,14 @@ class SeedServerTest(unittest.TestCase):
         a, b = Account(), Account()
         self.assertEqual(self.post(a, {"op": "load"})[0], 404, "no active run")
         _, reg = self.register(a)
-        self.post(a, {"op": "seed", "run": reg["run"], "k": 0, "input": "x"})
+        _, given = self.post(a, {"op": "seed", "run": reg["run"], "k": 0, "input": "x"})
         self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 1, "save": "{\"gold\": 99}"})[0], 200)
         self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 5, "save": "{}"})[0], 409, "ahead of the run")
         self.assertEqual(self.post(b, {"op": "save", "run": reg["run"], "k": 1, "save": "{}"})[0], 403)
         self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 0, "save": "{}"})[0], 409, "older")
-        self.assertEqual(self.post(a, {"op": "load"}), (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}"}))
+        # With the save comes the seed it was written under (number 0 here), the one the client was given.
+        self.assertEqual(self.post(a, {"op": "load"}),
+                         (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}", "seedAtSave": given["seed"]}))
         self.assertEqual(self.post(b, {"op": "load"})[0], 404, "only the run's own account loads it")
         self.post(a, {"op": "finish", "run": reg["run"], "k": 1, "result": "loss"})
         self.assertEqual(self.post(a, {"op": "load"})[0], 404, "a finished run can't be continued")
