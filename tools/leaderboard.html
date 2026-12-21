@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ranked leaderboard</title>
+<style>
+  :root {
+    --bg: #14161b; --panel: #1c1f26; --line: #2c313b; --text: #e6e2d8; --muted: #9a968c;
+    --accent: #e8b04a; --win: #7cc48a; --loss: #d97a6c;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.45; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: .01em; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 24px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  select, input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+                  padding: 7px 9px; font: inherit; font-size: 14px; min-width: 110px; }
+  input[type=number] { width: 90px; min-width: 0; }
+  .boards { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 820px) { .boards { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: -6px 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px;
+       border-bottom: 1px solid var(--line); }
+  td { padding: 8px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.rank { color: var(--muted); width: 32px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .fp { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 12px; margin-left: 6px; }
+  .empty { color: var(--muted); padding: 12px 0; font-size: 14px; }
+  .win { color: var(--win); } .loss { color: var(--loss); }
+  .back { display: inline-block; margin-bottom: 18px; font-size: 14px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; min-width: 130px; }
+  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .profile section + section { margin-top: 20px; }
+  .tag { font-size: 12px; color: var(--muted); }
+  .error { color: var(--loss); }
+</style>
+</head>
+<body>
+<main>
+  <div id="boards-view">
+    <h1>Ranked leaderboard</h1>
+    <p class="sub">Every run here was replayed by the server before it counted. Abandoned runs and failed checks count as losses.</p>
+    <div class="filters">
+      <label>Ascension
+        <select id="ascension"><option value="">Any</option></select></label>
+      <label>Character
+        <select id="character">
+          <option value="">Any</option><option>IRONCLAD</option><option>SILENT</option><option>DEFECT</option>
+          <option>NECROBINDER</option><option>REGENT</option>
+        </select></label>
+      <label>Mode
+        <select id="mode"><option value="standard">Standard</option><option value="daily">Daily</option><option value="">Any</option></select></label>
+      <label>Game version
+        <input id="version" placeholder="Any"></label>
+      <label>Min. runs for win rate
+        <input id="min_runs" type="number" min="1" value="10"></label>
+    </div>
+    <div class="boards">
+      <section>
+        <h2>Win rate</h2>
+        <p class="hint">Ranked by the low end of a 95% range, so a short lucky run doesn't top the board.</p>
+        <div id="winRate"></div>
+      </section>
+      <section>
+        <h2>Best streak</h2>
+        <p class="hint">Most wins in a row. The current streak shows whether it's still going.</p>
+        <div id="bestStreak"></div>
+      </section>
+    </div>
+  </div>
+  <div id="profile-view" class="profile" hidden></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const pct = (x) => x == null ? "–" : (x * 100).toFixed(1) + "%";
+
+// Text from players (names) only ever goes in through textContent.
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else e.setAttribute(k, v);
+  }
+  for (const c of children) if (c != null) e.append(c);
+  return e;
+}
+
+function who(row) {
+  const link = el("a", { href: "#profile=" + encodeURIComponent(row.account), text: row.name || "Unnamed" });
+  return el("span", {}, link, el("span", { class: "fp", text: row.account }));
+}
+
+function table(headers, rows) {
+  const t = el("table");
+  t.append(el("tr", {}, ...headers.map(([h, num]) => el("th", { class: num ? "num" : "", text: h }))));
+  for (const r of rows) t.append(el("tr", {}, ...r));
+  return t;
+}
+
+function td(content, cls = "") {
+  const c = el("td", { class: cls });
+  c.append(content);
+  return c;
+}
+
+async function getJson(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(r.status + " " + r.statusText);
+  return r.json();
+}
+
+for (let a = 0; a <= 10; a++) $("ascension").append(el("option", { value: a, text: "A" + a }));
+$("ascension").value = "10";
+
+async function loadBoards() {
+  const q = new URLSearchParams();
+  for (const k of ["ascension", "character", "mode", "version", "min_runs"]) if ($(k).value) q.set(k, $(k).value.trim());
+  let data;
+  try {
+    data = await getJson("/leaderboard?" + q);
+  } catch (e) {
+    $("winRate").replaceChildren(el("p", { class: "empty error", text: "Couldn't load the board: " + e.message }));
+    $("bestStreak").replaceChildren();
+    return;
+  }
+  $("winRate").replaceChildren(data.winRate.length ? table(
+    [["#"], ["Player"], ["Wins", 1], ["Runs", 1], ["Win rate", 1], ["Ranked by", 1]],
+    data.winRate.map((r, i) => [td(String(i + 1), "rank"), td(who(r)), td(String(r.wins), "num"), td(String(r.runs), "num"),
+                                td(pct(r.winRate), "num"), td(pct(r.adjustedWinRate), "num")]))
+    : el("p", { class: "empty", text: `No one has ${data.minRuns} finished runs on this board yet.` }));
+  $("bestStreak").replaceChildren(data.bestStreak.length ? table(
+    [["#"], ["Player"], ["Best", 1], ["Current", 1], ["Record", 1]],
+    data.bestStreak.map((r, i) => [td(String(i + 1), "rank"), td(who(r)), td(String(r.bestStreak), "num"),
+                                   td(String(r.currentStreak), "num"), td(`${r.wins}–${r.losses}`, "num")]))
+    : el("p", { class: "empty", text: "No wins on this board yet." }));
+}
+
+async function loadProfile(account) {
+  const view = $("profile-view");
+  view.replaceChildren(el("p", { class: "empty", text: "Loading…" }));
+  let p;
+  try {
+    p = await getJson("/profile?account=" + encodeURIComponent(account));
+  } catch (e) {
+    view.replaceChildren(el("p", { class: "error", text: "Couldn't load the profile: " + e.message }));
+    return;
+  }
+  const o = p.overall;
+  const stat = (value, label) => el("div", { class: "stat" }, el("b", { text: value }), el("span", { text: label }));
+  const boards = Object.entries(p.boards);
+  view.replaceChildren(
+    el("a", { class: "back", href: "#", text: "← Leaderboard" }),
+    el("h1", {}, p.name || "Unnamed", el("span", { class: "fp", text: p.account })),
+    el("p", { class: "sub", text: [
+      p.inProgress.length ? "A run in progress (it counts once it's finished and checked)." : "",
+      p.beingVerified.length ? `${p.beingVerified.length} run(s) being checked.` : ""].join(" ") || "All runs, every board." }),
+    el("div", { class: "stats" }, stat(`${o.wins}–${o.losses}`, "Wins–losses"), stat(pct(o.winRate), "Win rate"),
+       stat(String(o.bestStreak), "Best streak"), stat(String(o.currentStreak), "Current streak")),
+    el("section", {}, el("h2", { text: "By board" }), boards.length ? table(
+      [["Board"], ["Record", 1], ["Win rate", 1], ["Best streak", 1], ["Current", 1]],
+      boards.map(([name, t]) => [td(name), td(`${t.wins}–${t.losses}`, "num"), td(pct(t.winRate), "num"),
+                                 td(String(t.bestStreak), "num"), td(String(t.currentStreak), "num")]))
+      : el("p", { class: "empty", text: "No finished runs yet." })),
+    el("section", {}, el("h2", { text: "Run history" }), p.history.length ? table(
+      [["Finished"], ["Run"], ["Board"], ["Result"], ["Check"], ["Proof"]],
+      p.history.map(h => {
+        const c = h.category;
+        return [td(h.at ? new Date(h.at * 1000).toLocaleString() : "–"), td(h.run),
+                td(c ? `${c.character} A${c.ascension} ${c.mode}` : el("span", { class: "tag", text: "unproven: counts everywhere" })),
+                td(h.outcome, h.outcome), td(h.verdict),
+                td(el("span", {}, el("a", { href: h.verdictUrl, text: "verdict" }), " · ",
+                      el("a", { href: h.log, text: "log" }), " · ", el("a", { href: h.secret, text: "secret" })))];
+      })) : el("p", { class: "empty", text: "No finished runs yet." })));
+}
+
+function route() {
+  const m = location.hash.match(/^#profile=(.+)$/);
+  $("boards-view").hidden = !!m;
+  $("profile-view").hidden = !m;
+  if (m) loadProfile(decodeURIComponent(m[1])); else loadBoards();
+}
+
+for (const k of ["ascension", "character", "mode", "version", "min_runs"]) $(k).addEventListener("change", loadBoards);
+addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>

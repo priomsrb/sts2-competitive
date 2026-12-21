@@ -104,6 +104,134 @@ internal static class RankedMenu
         }
     }
 
+    // ---- The account panel: your ranked name, and the leaderboard ----
+
+    private static VBoxContainer? _account;
+    private static LineEdit? _nameEdit;
+    private static Label? _nameStatus;
+
+    /// <summary>Bottom left of the main menu, in ranked mode: set your name, see your fingerprint, open the boards.</summary>
+    public static void ShowAccountPanel(NMainMenu menu)
+    {
+        if (!ServerSaves.Active)
+        {
+            return;
+        }
+        if (_account != null && GodotObject.IsInstanceValid(_account) && _account.GetParent() == menu)
+        {
+            return;
+        }
+        Font? font = Continue(menu).FindChildren("*", "Label", true, false).OfType<Label>().FirstOrDefault()?.GetThemeFont("font");
+        Label Text(string text, int size, Color color)
+        {
+            var label = new Label { Text = text };
+            if (font != null)
+            {
+                label.AddThemeFontOverride("font", font);
+            }
+            label.AddThemeFontSizeOverride("font_size", size);
+            label.AddThemeColorOverride("font_color", color);
+            label.AddThemeColorOverride("font_outline_color", Colors.Black);
+            label.AddThemeConstantOverride("outline_size", 6);
+            return label;
+        }
+        _account = new VBoxContainer { Name = "RankedAccount" };
+        _account.AnchorLeft = _account.AnchorRight = 0f;
+        _account.AnchorTop = _account.AnchorBottom = 1f;
+        _account.OffsetLeft = 40;
+        _account.OffsetTop = -64;
+        _account.GrowVertical = Control.GrowDirection.Begin;
+        _account.AddThemeConstantOverride("separation", 8);
+        _account.AddChild(Text("Ranked name", 22, new Color(1f, 0.85f, 0.6f)));
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        _nameEdit = new LineEdit { PlaceholderText = "Pick a name", MaxLength = 20, CustomMinimumSize = new Vector2(320, 0) };
+        _nameEdit.AddThemeFontSizeOverride("font_size", 22);
+        var save = new Button { Text = "  Save  " };
+        save.AddThemeFontSizeOverride("font_size", 22);
+        var boards = new Button { Text = "  Leaderboard  " };
+        boards.AddThemeFontSizeOverride("font_size", 22);
+        row.AddChild(_nameEdit);
+        row.AddChild(save);
+        row.AddChild(boards);
+        _account.AddChild(row);
+        _nameStatus = Text($"Account {RankedAccount.Fingerprint}", 18, new Color(0.8f, 0.8f, 0.8f));
+        _account.AddChild(_nameStatus);
+        save.Pressed += () => SaveName(_nameEdit.Text);
+        _nameEdit.TextSubmitted += SaveName;
+        boards.Pressed += () => OS.ShellOpen(InputSeeds.Server!.TrimEnd('/') + "/#profile=" + RankedAccount.Fingerprint);
+        menu.AddChild(_account);
+        LoadName();
+    }
+
+    private static void SetStatus(string text) => Callable.From(() =>
+    {
+        if (_nameStatus != null && GodotObject.IsInstanceValid(_nameStatus))
+        {
+            _nameStatus.Text = text;
+        }
+    }).CallDeferred();
+
+    /// <summary>The name the server has for this account (anyone can read it; only this key can set it).</summary>
+    private static void LoadName()
+    {
+        string fp = RankedAccount.Fingerprint;
+        Task.Run(async () =>
+        {
+            try
+            {
+                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                string text = await http.GetStringAsync(InputSeeds.Server!.TrimEnd('/') + "/profile?account=" + fp);
+                using var doc = System.Text.Json.JsonDocument.Parse(text);
+                string? name = doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? n.GetString() : null;
+                Callable.From(() =>
+                {
+                    if (_nameEdit != null && GodotObject.IsInstanceValid(_nameEdit) && name != null && _nameEdit.Text.Length == 0)
+                    {
+                        _nameEdit.Text = name;
+                    }
+                }).CallDeferred();
+                SetStatus($"Account {fp}" + (name == null ? " · no name yet" : ""));
+            }
+            catch (Exception e)
+            {
+                SetStatus($"Account {fp} · can't reach the ranked server ({e.Message})");
+            }
+        });
+    }
+
+    private static void SaveName(string name)
+    {
+        SetStatus("Saving…");
+        Task.Run(async () =>
+        {
+            try
+            {
+                var answer = await RankedAccount.PostAsync("name", new { op = "name", name });
+                string saved = answer.GetProperty("name").GetString()!;
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked: name set to {saved}");
+                SetStatus($"Account {RankedAccount.Fingerprint} · saved as {saved}");
+            }
+            catch (Exception e)
+            {
+                // The server's reason ("that name is taken", "3 to 20 letters, ...") without its status code.
+                string why = System.Text.RegularExpressions.Regex.Replace(e.Message, @"^\d+: ", "");
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked: name not saved ({why})");
+                SetStatus($"Not saved: {why}");
+            }
+        });
+    }
+
+    public static void SetNameForTest(string name)
+    {
+        if (_nameEdit != null && GodotObject.IsInstanceValid(_nameEdit))
+        {
+            _nameEdit.Text = name;
+            SaveName(name);
+        }
+    }
+
     public static void PressRetryForTest()
     {
         if (_retry != null && GodotObject.IsInstanceValid(_retry) && _retry.Visible && !_retry.Disabled)
@@ -185,6 +313,7 @@ internal static class RankedMenuPatch
     {
         RankedMenu.Refreshing = false;
         RankedMenu.Apply(__instance);
+        RankedMenu.ShowAccountPanel(__instance);
         TestHooks(__instance);
         if (ServerSaves.Checked is { answer: not ServerSaves.Answer.Unreachable })
         {
@@ -199,7 +328,8 @@ internal static class RankedMenuPatch
         string? retryAt = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-press-retry");
         string? quitAt = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-quit-after");
         string? abandonAt = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-abandon-after");
-        if ((shots ?? retryAt ?? quitAt ?? abandonAt) == null || menu.HasNode("RankedMenuTest"))
+        string? setName = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-set-name");
+        if ((shots ?? retryAt ?? quitAt ?? abandonAt ?? setName) == null || menu.HasNode("RankedMenuTest"))
         {
             return;
         }
@@ -217,6 +347,16 @@ internal static class RankedMenuPatch
             if (retryAt != null && ticks == int.Parse(retryAt))
             {
                 RankedMenu.PressRetryForTest();
+            }
+            if (setName != null && ticks == 6)
+            {
+                // name|name: try each in turn, 4 s apart (e.g. a taken one, then a free one).
+                string[] names = setName.Split('|');
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string n = names[i];
+                    menu.GetTree().CreateTimer(4 * i).Timeout += () => RankedMenu.SetNameForTest(n);
+                }
             }
             if (abandonAt != null && ticks == int.Parse(abandonAt))
             {

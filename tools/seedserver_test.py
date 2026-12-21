@@ -289,6 +289,23 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(profile["boards"]["IRONCLAD A10 standard v0.111.1"]["bestStreak"], 3)
         self.assertEqual(profile["history"][0]["outcome"], "win", "newest first")
 
+    def test_names(self):
+        a, b = Account(), Account()
+        fa = seedserver.fingerprint(a.id)
+        self.assertEqual(self.post(a, {"op": "name", "name": "  Watcher   Main "}), (200, {"name": "Watcher Main", "account": fa}))
+        self.assertEqual(self.post(b, {"op": "name", "name": "watcher main"})[0], 409, "taken, ignoring case")
+        for bad in ("ab", "x" * 21, "<script>", " ", "-a b-c!"):
+            self.assertEqual(self.post(b, {"op": "name", "name": bad})[0], 400, bad)
+        self.assertEqual(self.post(a, {"op": "name", "name": "WATCHER MAIN"})[0], 200, "own name, new case")
+        self.assertEqual(self.post(a, {"op": "name", "name": "Defect Enjoyer"})[0], 200, "renamed")
+        self.assertEqual(self.post(b, {"op": "name", "name": "Watcher Main"})[0], 200, "the old name is free again")
+        self.play(a, "win", "verified")
+        self.assertEqual(self.get("/leaderboard?min_runs=1")[1]["winRate"][0]["name"], "Defect Enjoyer")
+        self.server.shutdown()
+        self.server.server_close()
+        self.start()  # the log keeps names
+        self.assertEqual(self.get("/profile?account=" + fa)[1]["name"], "Defect Enjoyer")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

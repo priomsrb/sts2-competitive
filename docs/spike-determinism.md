@@ -708,6 +708,22 @@ breaks streaks on every board; runs being verified don't count; win-rate order f
 end: a verified Defect win and a Necrobinder run abandoned on floor 4 (settings proven from its first room) show as
 1 win and 1 loss, on their own boards.
 
+## Part 15: names and the leaderboard page
+
+**Names.** `POST /name` (signed) sets an account's display name: 3 to 20 letters, digits, spaces, _ or -, unique
+ignoring case, changeable. Boards and profiles show it next to the fingerprint, the part nobody can fake. In ranked
+mode the main menu has a small panel at the bottom left: the name (filled in from the server), Save, the account's
+fingerprint, and a Leaderboard button that opens the player's profile page in the browser. A refused name says why
+("that name is taken").
+
+**Page.** The server serves `tools/leaderboard.html` at `/`: filters for ascension (A10 by default), character, mode,
+version and the minimum runs; the win-rate board (with the confidence-adjusted rate it ranks by) and the streak board
+side by side; and each player's profile (record, current and best streak, per-board breakdown, full run history with
+links to each run's verdict, log and revealed secret). Player text only goes into the page as text.
+
+**Tested** with made-up demo data (7 players, 180 runs) in the browser, and in the game: a taken name was refused
+with its reason, a free one saved and showed on the server. `seedserver_test.py`: 14 tests.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
@@ -721,5 +737,5 @@ end: a verified Defect win and a Necrobinder run abandoned on floor 4 (settings 
    has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
    audits its log, and seed requests don't freeze the game (part 9). Accounts and run registration work (part 11). The server holds each input in full
    and the latest save (part 12). The server verifies finished runs itself (part 13)
-   and keeps records and leaderboards (part 14).
+   and keeps records and leaderboards (part 14), with names and a page (part 15).
 7. ~~Crystal Sphere hidden layout~~: done (part 10).

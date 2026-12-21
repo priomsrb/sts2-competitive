@@ -41,6 +41,12 @@ run ends; a room can't be replaced once sent. When a run finishes, the server ve
 --verify-game): it replays every room with the pinned game, checks every input against its own log, and checks the
 claimed result against the recorded end state. One run is verified at a time.
 
+    POST /name      {"op": "name", "name": "<display name>"}          -> {"name": ..., "account": "<fingerprint>"}
+
+A display name is 3 to 20 letters, digits, spaces, _ or -, unique ignoring case, and can be changed. Boards show it
+next to the account's fingerprint, the part nobody can fake.
+
+    GET /                       -> the leaderboard page (tools/leaderboard.html)
     GET /runs                   -> every run: account fingerprint, seeds handed out, active or result, verdict
     GET /leaderboard?ascension=10&mode=standard[&character=..&version=..&min_runs=10]
                                 -> win-rate board (confidence-adjusted) and best-streak board for those runs
@@ -109,6 +115,7 @@ class Store:
         self.runs: dict[str, dict] = {}
         self.active: dict[str, str] = {}  # account -> its active run
         self.nonces: set[str] = set()
+        self.names: dict[str, str] = {}  # account fingerprint -> display name
         self.saves = log.parent / (log.stem + "-saves")
         self.files = log.parent / (log.stem + "-runs")  # each run's uploaded recording and its verdict
         self.on_finish = None  # called with a run's seed once it finishes
@@ -126,6 +133,8 @@ class Store:
             self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None}
             self.active[e["account"]] = e["run"]
             self.nonces.add(e["nonce"])
+        elif kind == "name":
+            self.names[fingerprint(e["account"])] = e["name"]
         elif kind == "seed":
             r = self.runs.setdefault(e["run"], {"account": None, "next": 0, "result": None})
             r["next"] = max(r["next"], e["k"] + 1)
@@ -181,6 +190,16 @@ class Store:
                               "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()})
                 self.lock.notify_all()
                 return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()}
+            if op == "name":
+                name = " ".join(str(body.get("name", "")).split())
+                if not NAME.fullmatch(name):
+                    raise RequestError(400, "a name is 3 to 20 letters, digits, spaces, _ or -")
+                fp = fingerprint(account)
+                taken = {n.lower(): a for a, n in self.names.items()}
+                if taken.get(name.lower(), fp) != fp:
+                    raise RequestError(409, "that name is taken")
+                self._record({"type": "name", "account": account, "name": name})
+                return {"name": name, "account": fp}
             run = str(body.get("run", ""))
             if op == "load":
                 run = self.active.get(account)
@@ -353,7 +372,8 @@ class Records:
         for o in self.outcomes():
             if matches(o["category"], board):
                 by_account.setdefault(o["account"], []).append(o)
-        rows = [{"account": a, **self.tally(runs)} for a, runs in by_account.items()]
+        names = dict(self.store.names)
+        rows = [{"account": a, "name": names.get(a), **self.tally(runs)} for a, runs in by_account.items()]
         win_rate = sorted((r for r in rows if r["runs"] >= min_runs), key=lambda r: (-r["adjustedWinRate"], -r["runs"]))
         streaks = sorted((r for r in rows if r["bestStreak"] > 0), key=lambda r: (-r["bestStreak"], -r["wins"]))
         return {"board": {k: v for k, v in board.items() if v not in (None, "")}, "minRuns": min_runs,
@@ -369,7 +389,7 @@ class Records:
         # (unproven runs count as losses on all of them).
         boards = {f"{c['character']} A{c['ascension']} {c['mode']} {c['version']}": c
                   for c in (o["category"] for o in runs) if c}
-        return {"account": account, "overall": self.tally(runs),
+        return {"account": account, "name": self.store.names.get(account), "overall": self.tally(runs),
                 "boards": {name: self.tally([o for o in runs if matches(o["category"], c)])
                            for name, c in sorted(boards.items())},
                 "inProgress": active, "beingVerified": pending,
@@ -377,6 +397,7 @@ class Records:
                              "verdictUrl": f"/verdict?run={o['run']}"} for o in reversed(runs)]}
 
 
+NAME = re.compile(r"[A-Za-z0-9_\-]([A-Za-z0-9 _\-]{1,18})[A-Za-z0-9_\-]")
 SEGMENT_NAME = re.compile(r"\d{3}_(act\d+_floor\d+|end)\.mcr")
 MAX_SEGMENT_BYTES = 16 * 1024 * 1024
 
@@ -537,6 +558,13 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
             run = query.get("run", [""])[0]
             if url.path == "/runs":
                 return self._send(200, store.summary())
+            if url.path in ("/", "/index.html"):
+                page = Path(__file__).with_name("leaderboard.html").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                return self.wfile.write(page)
             if url.path == "/leaderboard":
                 q = {k: v[0] for k, v in query.items()}
                 board = {k: q.get(k) for k in ("character", "ascension", "mode", "version")}
