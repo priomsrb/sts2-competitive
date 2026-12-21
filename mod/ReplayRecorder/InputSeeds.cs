@@ -554,7 +554,21 @@ internal static class InputSeeds
         _continueDrawPending = false;
     }
 
-    /// <summary>Live: Continue loads a save. That is an input too, so a restarted fight gets new randomness.</summary>
+    /// <summary>The seed number in effect when the game last saved (this process).</summary>
+    public static int SavedK = -1;
+
+    public static void NoteSaved()
+    {
+        Resolve("save");
+        SavedK = CurrentK;
+    }
+
+    /// <summary>
+    /// Live: Continue loads a save. It resumes from the seed in effect when the save was written, so the room is
+    /// entered exactly as the first time: the same fight, event or treasure, the same opening. (Continue used to draw
+    /// a seed of its own, and the room's content was rolled again: quitting rerolled a fight.) Nothing is learned by
+    /// restarting, since every input after Continue gets a new seed, never one used before.
+    /// </summary>
     public static void OnContinue(RunState state)
     {
         if (!Enabled || ReplayCheck.Active)
@@ -562,14 +576,27 @@ internal static class InputSeeds
             return;
         }
         ChoiceResults.Clear();
+        DropBatch();
+        Waiting.Clear();
+        HasPending = false;
+        DrawOrder.Clear();
+        string runSeed = state.Rng.StringSeed;
+        _mainThread = System.Environment.CurrentManagedThreadId;
+        NoteSeeded(state);
         if (!string.IsNullOrEmpty(Server))
         {
-            RankedAccount.Resume(state.Rng.StringSeed);
+            RankedAccount.Resume(runSeed);
+            var (k, seed) = ServerSaves.LoadedSeed;
+            SetCurrent(k, k >= 0 ? seed : 0);
         }
-        Advance("continue", state);
-        Resolve("continue");
+        else
+        {
+            SetCurrent(runSeed, SavedK);
+        }
+        CurrentWhy = "continue";
+        Log.Info($"[{ReplayRecorderMod.Id}] continue: resuming from seed {CurrentK}, the one in effect at the save");
         SegmentDraws.Clear();
-        _continueDrawPending = true;
+        _continueDrawPending = false;
     }
 
     /// <summary>Check: before a segment's room is entered, restore the seed state the live game had there.</summary>

@@ -758,6 +758,15 @@ per-turn console command). Card plays no longer wait, except when one needs rand
 a draw): 207 such freezes of about 0.3 s, roughly one card play in four. Three bot runs (Necrobinder, Defect, Silent)
 were verified by the server, and swapping two card plays inside one logged batch failed that room.
 
+**Continue keeps the room.** The game saves when a map node is picked, before the next room's content is chosen,
+and Continue used to draw a seed of its own, so re-entering the room chose again: a player could quit until an easy
+fight came up (found in a human run: Ruby Raiders, then Overgrowth Crawlers, then Nibbits on one floor). Now the
+server returns, with the save, the seed in effect when it was written (one the client was already given), and
+Continue resumes from it without a new draw: the same fight, event or treasure and the same opening hand. Every input
+after Continue still gets a new seed, so a restarted fight goes differently from the first try from the first action
+that uses randomness. A bot run with five save-and-quits (three mid-fight, one on rewards, one on the map) kept every
+room and was verified.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

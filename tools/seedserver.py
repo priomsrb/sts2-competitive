@@ -208,7 +208,12 @@ class Store:
                 path = self.saves / f"{run}.json"
                 if not path.exists():
                     raise RequestError(404, "no save for the active run yet")
-                return {"run": run, **json.loads(path.read_text(encoding="utf-8"))}
+                kept = json.loads(path.read_text(encoding="utf-8"))
+                # The seed in effect when the save was written (the client was given it then): Continue resumes from
+                # it, so the room is entered exactly as before; every later input still gets a new seed.
+                at = kept["k"] - 1
+                seed = f"{derive(self.run_secret(run), run, at):016x}" if at >= 0 else None
+                return {"run": run, **kept, "seedAtSave": seed}
             if op == "status":
                 r = self.runs.get(run)
                 if r is None or r["account"] != account:

@@ -298,6 +298,10 @@ internal static class ServerSaves
             JsonElement answer = RankedAccount.Post("load", new { op = "load" });
             save = JsonSerializer.Deserialize(answer.GetProperty("save").GetString()!,
                 MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
+            // The seed the save was written under (number k - 1), for Continue to resume from.
+            int k = answer.GetProperty("k").GetInt32();
+            LoadedSeed = answer.TryGetProperty("seedAtSave", out var s) && s.ValueKind == JsonValueKind.String
+                ? (k - 1, Convert.ToUInt64(s.GetString(), 16)) : (-1, 0UL);
             why = "";
             return Answer.Found;
         }
@@ -313,6 +317,9 @@ internal static class ServerSaves
         }
     }
 
+    /// <summary>The seed number and seed in effect when the server's save was written.</summary>
+    public static (int k, ulong seed) LoadedSeed = (-1, 0UL);
+
     /// <summary>A check the main menu made in the background, waiting for the menu's next LoadRunSave.</summary>
     public static (Answer answer, MegaCrit.Sts2.Core.Saves.SerializableRun? save, string why)? Checked;
 }
@@ -327,6 +334,7 @@ internal static class UploadSavePatch
         {
             ServerSaves.Upload(save);
         }
+        InputSeeds.NoteSaved();
     }
 }
 
