@@ -737,6 +737,11 @@ is left out and screen-only callers (map drawing, effects, backgrounds, music) a
 "Random results" panel grouped by seed, with a filter and a toggle for screen effects, and links to the server's seed
 log and verdict for the run. The verifier never passes the flag.
 
+**First human ranked run** (Silent A0, a win, server answering 100 ms late): verified, 48 rooms, 1,009 seeds all
+used. Only 8 seeds made the game wait (event and chest choices, about 0.1 s each, 0.7 s in all); the player didn't
+notice them. It also found a bug: a server started with a relative --log path sent room paths the verifier's game
+(running from its own folder) couldn't open, failing every room. Paths are now absolute.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
