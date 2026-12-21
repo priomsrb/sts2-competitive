@@ -724,6 +724,11 @@ links to each run's verdict, log and revealed secret). Player text only goes int
 **Tested** with made-up demo data (7 players, 180 runs) in the browser, and in the game: a taken name was refused
 with its reason, a free one saved and showed on the server. `seedserver_test.py`: 14 tests.
 
+**Playing a ranked run yourself.** `tools/playranked.py` starts the pinned game copy with a private profile in
+`play/` (gitignored): Steam off, seeded once with copies of your settings and modded progress, and its own ranked
+account key. Start the server first with `--secret-file play/server/secret.txt --log play/server/seeds.jsonl
+--verify-game game-ref/v0.111.1/SlayTheSpire2.exe`, and the log viewer with `--appdata play/appdata`.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

@@ -7,6 +7,7 @@ Only this PC can open it. Nothing is changed: the viewer only reads files.
 
     --log FILE        follow this log instead of the newest one in %APPDATA%/SlayTheSpire2/logs
     --archive DIR     show this run folder instead of the newest one under the game's replays/archive
+    --appdata DIR     follow a game started with this APPDATA (tools/playranked.py uses play/appdata)
 """
 from __future__ import annotations
 
@@ -107,7 +108,11 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--log")
     ap.add_argument("--archive")
+    ap.add_argument("--appdata", help="follow a game run with this APPDATA (a private profile) instead of yours")
     args = ap.parse_args()
+    if args.appdata:
+        global GAME_DIR
+        GAME_DIR = Path(args.appdata).resolve() / "SlayTheSpire2"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):  # keep the console quiet

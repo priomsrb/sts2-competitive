@@ -62,7 +62,7 @@ proven counts as a loss on every board.
 
 Everything is kept in the log file, so restarting the server keeps it.
 
-    python tools/seedserver.py --secret MASTER [--port 8770] [--log seeds.jsonl] [--admin-token T] [--delay-ms N]
+    python tools/seedserver.py (--secret MASTER | --secret-file FILE) [--port 8770] [--log seeds.jsonl] [--admin-token T] [--delay-ms N]
                                [--verify-game game-ref/v0.111.1/SlayTheSpire2.exe [--verify-arg=ARG ...]]
 """
 import argparse
@@ -593,7 +593,9 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--secret", required=True, help="master secret; each run's secret is derived from it")
+    key = p.add_mutually_exclusive_group(required=True)
+    key.add_argument("--secret", help="master secret; each run's secret is derived from it")
+    key.add_argument("--secret-file", type=Path, help="read the master secret from this file")
     p.add_argument("--port", type=int, default=8770)
     p.add_argument("--log", type=Path, default=Path("seeds.jsonl"))
     p.add_argument("--admin-token", help="lets the verifier fetch the secrets of runs still in progress")
@@ -603,6 +605,8 @@ def main():
     p.add_argument("--verify-game", type=Path, help="pinned game exe with ReplayRecorder: verify finished runs with it")
     p.add_argument("--verify-arg", action="append", default=[], metavar="ARG", help="extra game argument for verifying")
     args = p.parse_args()
+    if args.secret_file:
+        args.secret = args.secret_file.read_text(encoding="utf-8").strip()
     store = Store(args.secret, args.log)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,
                                                                    args.fail_uploads))

@@ -9,3 +9,6 @@ bin/
 obj/
 *.user
 .vs/
+
+# Ranked play test: private profile, account key, server log
+play/
