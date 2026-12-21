@@ -742,6 +742,16 @@ used. Only 8 seeds made the game wait (event and chest choices, about 0.1 s each
 notice them. It also found a bug: a server started with a relative --log path sent room paths the verifier's game
 (running from its own folder) couldn't open, failing every room. Paths are now absolute.
 
+**Seeds on demand.** In combat the game takes a consistency check after every action, and that check reads the
+random state, so holding each card play until its seed arrives was what made a Strike wait. Now card plays, potions
+and choices inside them don't ask for a seed: their input joins a batch, and the batch is committed (sent as one seed
+request, the inputs joined with " | ") the first time anything needs fresh randomness: a random number from a seeded
+stream, a draw, a pick, a new monster or event generator. Checks and saves read the state as it is. End turn, map
+moves, rewards, events, shops, chests and Continue nearly always use randomness, so they commit at once and hold
+until the seed is back, as before. The verifier commits at the same points, so it checks each batch against the
+server's log. Inputs left in a batch when a room's recording ends (a quit right after a Strike) had no random outcome;
+both sides drop them. Recordings made before this change need the build they were made with.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

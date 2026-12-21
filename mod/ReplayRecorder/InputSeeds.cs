@@ -343,7 +343,25 @@ internal static class InputSeeds
         return choices.Length == 0 ? detail ?? "" : $"{detail} choices {choices}".TrimStart();
     }
 
-    /// <summary>A player input is about to take effect: draw the next seed and reseed every stream.</summary>
+    // ---- Inputs waiting for a seed (on demand) ----
+    // A card play, a potion or a choice inside one often uses no randomness at all (a Strike). Its input joins a
+    // batch instead of asking for a seed; the batch is committed (sent with a seed request) the first time anything
+    // needs fresh randomness: a random number from a seeded stream, a draw, a pick, a new monster or event generator.
+    // Live play and the verifier commit at the same points, so they agree on which inputs each seed covers. Other
+    // inputs (end turn, map moves, rewards, events, shops, continue) nearly always use randomness: they commit at once,
+    // and the action holds until its seed arrives, rather than freezing the game midway.
+    private static readonly List<string> Batch = new();
+    private static readonly List<string> BatchWhy = new();
+
+    /// <summary>Inputs were made since the last seed: the next randomness must come from a new one.</summary>
+    public static bool NeedsSeed;
+
+    private static bool _committing;
+
+    public static bool OnDemand(string why) =>
+        why is "PlayCardAction" or "UsePotionAction" || why.StartsWith("choice:");
+
+    /// <summary>A player input is about to take effect: note it, and commit it now unless it waits for a need.</summary>
     public static void Advance(string why, RunState? state = null, string? detail = null)
     {
         state ??= State;
@@ -353,46 +371,86 @@ internal static class InputSeeds
         }
         detail = WithChoices(detail);
         _mainThread = System.Environment.CurrentManagedThreadId;
-        string runSeed = state.Rng.StringSeed;
-        int k;
-        if (ReplayCheck.Active)
+        NoteSeeded(state);
+        Batch.Add(Full(why, detail));
+        BatchWhy.Add(why);
+        NeedsSeed = true;
+        if (!OnDemand(why))
         {
-            if (_replayDraws == null || _replayDraws.Count == 0)
+            Commit(state);
+        }
+    }
+
+    /// <summary>Something is about to use randomness: commit the inputs waiting for a seed (the caller resolves).</summary>
+    public static void Need()
+    {
+        if (!NeedsSeed || _committing || System.Environment.CurrentManagedThreadId != _mainThread || State is not { } state)
+        {
+            return;
+        }
+        Commit(state);
+    }
+
+    private static void DropBatch()
+    {
+        Batch.Clear();
+        BatchWhy.Clear();
+        NeedsSeed = false;
+    }
+
+    /// <summary>Draw the next seed for the inputs in the batch, and reseed every stream from it.</summary>
+    private static void Commit(RunState state)
+    {
+        string input = string.Join(" | ", Batch);
+        string why = string.Join("+", BatchWhy);
+        DropBatch();
+        _committing = true;
+        try
+        {
+            string runSeed = state.Rng.StringSeed;
+            int k;
+            if (ReplayCheck.Active)
             {
-                ReplayError ??= $"input with no recorded seed ({why})";
-                k = -1;
+                if (_replayDraws == null || _replayDraws.Count == 0)
+                {
+                    ReplayError ??= $"input with no recorded seed ({why})";
+                    k = -1;
+                }
+                else
+                {
+                    k = _replayDraws.Dequeue();
+                    ReplayDrawsUsed++;
+                    // The inputs the replay makes must be the ones the server logged with this seed. Otherwise the
+                    // recording was changed after the seeds were handed out (moves picked to suit seeds already seen).
+                    if (ExpectedInput(runSeed, k) is { } expected && expected != input)
+                    {
+                        ReplayError ??= $"seed {k}: the server logged \"{expected}\" but the replay made \"{input}\"";
+                        Log.Warn($"[{ReplayRecorderMod.Id}] {ReplayError}");
+                    }
+                }
+            }
+            else if (!string.IsNullOrEmpty(Server))
+            {
+                // Ask now, apply later (Resolve): the game doesn't stop while the answer is on its way.
+                // Seeds are numbered by the client too, so a request can't be replayed; the server checks the number.
+                Waiting.Enqueue(new Asked(AskServerAsync(runSeed, RankedAccount.NextK++, input), why, state,
+                    Stopwatch.StartNew()));
+                HasPending = true;
+                return;
             }
             else
             {
-                k = _replayDraws.Dequeue();
-                ReplayDrawsUsed++;
-                // The input the replay makes must be the one the server logged with this seed. Otherwise the
-                // recording was changed after the seeds were handed out (moves picked to suit seeds already seen).
-                if (ExpectedInput(runSeed, k) is { } expected && expected != Full(why, detail))
-                {
-                    ReplayError ??= $"seed {k}: the server logged \"{expected}\" but the replay made \"{Full(why, detail)}\"";
-                    Log.Warn($"[{ReplayRecorderMod.Id}] {ReplayError}");
-                }
+                k = ServerCounters.TryGetValue(runSeed, out int next) ? next : 0;
+                ServerCounters[runSeed] = k + 1;
+                SegmentDraws.Add(k);
             }
+            SetCurrent(runSeed, k);
+            Finish(state, k, why);
         }
-        else if (!string.IsNullOrEmpty(Server))
+        finally
         {
-            // Ask now, apply later (Resolve): the game doesn't stop while the answer is on its way.
-            NoteSeeded(state);
-            // Seeds are numbered by the client too, so a request can't be replayed; the server checks the number.
-            Waiting.Enqueue(new Asked(AskServerAsync(runSeed, RankedAccount.NextK++, Full(why, detail)), why, state,
-                Stopwatch.StartNew()));
-            HasPending = true;
-            return;
+            _committing = false;
         }
-        else
-        {
-            k = ServerCounters.TryGetValue(runSeed, out int next) ? next : 0;
-            ServerCounters[runSeed] = k + 1;
-            SegmentDraws.Add(k);
-        }
-        SetCurrent(runSeed, k);
-        Finish(state, k, why);
     }
 
     private static void Finish(RunState state, int k, string why)
@@ -422,6 +480,7 @@ internal static class InputSeeds
     {
         get
         {
+            Need();
             Resolve("pick");
             return Enabled && CurrentK >= 0;
         }
@@ -429,6 +488,7 @@ internal static class InputSeeds
 
     public static Rng? Pick(string what)
     {
+        Need();
         Resolve("pick");
         return Enabled && CurrentK >= 0 ? new Rng(Mix(_current, $"{what}:{_subDraws++}")) : null;
     }
@@ -436,6 +496,7 @@ internal static class InputSeeds
     /// <summary>A seed for one pick made while the current input runs, like <see cref="Pick"/>.</summary>
     public static ulong? PickSeed(string what)
     {
+        Need();
         Resolve("pick");
         return Enabled && CurrentK >= 0 ? Mix(_current, $"{what}:{_subDraws++}") : null;
     }
@@ -467,6 +528,7 @@ internal static class InputSeeds
     /// <summary>An RNG the game builds from the run seed (monster AI, events, encounters): mix the current seed in.</summary>
     public static Rng Remix(Rng original, string what)
     {
+        Need();
         Resolve("remix " + what);
         if (!Enabled || CurrentK < 0)
         {
@@ -483,6 +545,9 @@ internal static class InputSeeds
     {
         Resolve("segment start");
         ChoiceResults.Clear();
+        // Inputs after a room's last randomness that no map move or continue committed (a quit right after a Strike)
+        // had no random outcome; the verifier's replay of the room drops them too.
+        DropBatch();
         SegmentDraws.Clear();
         SegmentStartK = CurrentK;
         SegmentStartDraw = _continueDrawPending;
@@ -511,6 +576,9 @@ internal static class InputSeeds
     public static void BeginReplay(RunState state, int startK, bool startDraw, IEnumerable<int> draws)
     {
         ChoiceResults.Clear();
+        DropBatch();
+        _mainThread = System.Environment.CurrentManagedThreadId;
+        NoteSeeded(state);
         ReplayError = null;
         ReplayDrawsUsed = 0;
         _replayDraws = new Queue<int>(draws);
@@ -540,6 +608,7 @@ internal static class InputSeeds
     public static void ResetForNewRun()
     {
         ChoiceResults.Clear();
+        DropBatch();
         Waiting.Clear();
         HasPending = false;
         DrawOrder.Clear();
@@ -685,8 +754,9 @@ internal static class ResolveBeforeRandomPatch
 
     private static void Prefix(MegaRandom __instance)
     {
-        if (InputSeeds.HasPending && InputSeeds.IsSeeded(__instance))
+        if ((InputSeeds.NeedsSeed || InputSeeds.HasPending) && InputSeeds.IsSeeded(__instance))
         {
+            InputSeeds.Need();
             InputSeeds.Resolve("random number");
         }
     }
@@ -707,8 +777,16 @@ internal static class ResolveBeforeStatePatch
             new[] { typeof(string), typeof(GameAction) }),
     };
 
+    /// <summary>
+    /// Only a draw needs a seed for inputs still in the batch. Saves and checksums take the state as it is: a seed
+    /// already asked for is applied first, but inputs that used no randomness don't make them wait.
+    /// </summary>
     private static void Prefix(System.Reflection.MethodBase __originalMethod)
     {
+        if (__originalMethod.Name == nameof(MegaCrit.Sts2.Core.Commands.CardPileCmd.Draw))
+        {
+            InputSeeds.Need();
+        }
         if (InputSeeds.HasPending)
         {
             InputSeeds.Resolve(__originalMethod.Name);

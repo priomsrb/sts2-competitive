@@ -11,7 +11,7 @@ or losses to someone else's record.
 The server picks the run's seed (so nobody can choose a seed whose map they already know) and the run's own secret,
 and publishes a hash of the secret. An account has at most one active run.
 
-    POST /seed      {"op": "seed", "run": "<run seed>", "k": <number>, "input": "<what the input was>"}
+    POST /seed      {"op": "seed", "run": "<run seed>", "k": <number>, "input": "<the inputs since the last seed>"}
     ->              {"k": <number>, "seed": "<16 hex digits>"}
 
 Seed k of a run is HMAC-SHA256(run secret, "<run seed>|<k>"), first 8 bytes read little-endian, the same value the

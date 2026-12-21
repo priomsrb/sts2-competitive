@@ -71,6 +71,8 @@ internal static class FairBot
                 continue;
             }
             int turn = pcs.TurnNumber;
+            // The game's bot watchdog counts from the room's start; a long fight is still progress.
+            AutoSlayer.CurrentWatchdog?.Reset($"fight turn {turn}");
             Log.Info($"[{ReplayRecorderMod.Id}] bot: floor {rm.DebugOnlyGetState()?.TotalFloor} turn {turn} hand: " +
                      string.Join(", ", PileType.Hand.GetPile(player).Cards.Select(c => c.Id.Entry)));
             var tried = new HashSet<CardModel>();
