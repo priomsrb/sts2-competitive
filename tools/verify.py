@@ -108,7 +108,7 @@ class Verifier:
         if self.proc is None or self.proc.poll() is not None:
             self.start()
         job = self.inbox / f"{name}.job"
-        job.write_text(str(replay), encoding="ascii")
+        job.write_text(str(replay.resolve()), encoding="ascii")  # the game runs from its own folder
         done = job.with_suffix(".done")
         results = job.with_suffix(".results.json")
         started = time.monotonic()

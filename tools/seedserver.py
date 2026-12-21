@@ -607,6 +607,7 @@ def main():
     args = p.parse_args()
     if args.secret_file:
         args.secret = args.secret_file.read_text(encoding="utf-8").strip()
+    args.log = args.log.resolve()  # the verifier's game runs from its own folder, so every path it gets is absolute
     store = Store(args.secret, args.log)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,
                                                                    args.fail_uploads))
