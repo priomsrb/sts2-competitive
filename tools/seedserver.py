@@ -42,6 +42,14 @@ run ends; a room can't be replaced once sent. When a run finishes, the server ve
 claimed result against the recorded end state. One run is verified at a time.
 
     GET /runs                   -> every run: account fingerprint, seeds handed out, active or result, verdict
+    GET /leaderboard?ascension=10&mode=standard[&character=..&version=..&min_runs=10]
+                                -> win-rate board (confidence-adjusted) and best-streak board for those runs
+    GET /profile?account=FP     -> one account's record, streaks per board, runs in progress, full history
+
+A win counts once verified; every other finished run is a loss (abandoned, failed verification included). A run's
+board comes from the settings verification proved, never from what the game says; a run whose settings can't be
+proven counts as a loss on every board.
+
     GET /verdict?run=SEED       -> the verification's outcome: verified, failed (with the rooms), pending, verifying
     GET /log?run=SEED           -> one run's log (registration, seeds with their inputs, finish)
     GET /secret?run=SEED        -> {"secret": ...} once the run is finished, or at any time with X-Admin: <token>
@@ -60,7 +68,9 @@ import sys
 import hashlib
 import hmac
 import json
+import math
 import secrets
+import shutil
 import struct
 import threading
 import time
@@ -123,6 +133,7 @@ class Store:
             r = self.runs[e["run"]]
             r["result"] = e["result"]
             r["abandoned"] = e.get("abandoned", False)
+            r["finished_at"] = e.get("at", 0)
             if self.active.get(r["account"]) == e["run"]:
                 del self.active[r["account"]]
 
@@ -255,8 +266,6 @@ class Store:
             return {"status": "no such run"}
         if r["result"] is None:
             return {"status": "active"}
-        if r.get("abandoned"):
-            return {"status": "abandoned", "reason": "abandoned: counts as a loss, not verified"}
         return {"status": "verifying" if (self.files / run / "verifying").exists() else "pending"}
 
     def summary(self) -> dict:
@@ -278,6 +287,96 @@ class Store:
         return out
 
 
+def category(settings: dict) -> dict:
+    """The board a run counts on: character, ascension, mode and game version. Standard runs with no modifiers are
+    "standard"; daily runs "daily"; anything else "custom" plus its modifiers."""
+    mods = settings.get("modifiers") or []
+    mode = str(settings.get("gameMode", "")).lower()
+    if mode == "custom" or (mods and mode != "daily"):
+        mode = "custom" + (":" + "+".join(mods) if mods else "")
+    return {"character": settings.get("character"), "ascension": settings.get("ascension"), "mode": mode,
+            "version": settings.get("version")}
+
+
+def matches(cat: dict | None, board: dict) -> bool:
+    """A run whose settings were never proven counts on every board (as a loss): hiding them can't help."""
+    if cat is None:
+        return True
+    return all(v in (None, "") or str(cat.get(k)) == str(v) for k, v in board.items())
+
+
+def wilson_lower(wins: int, runs: int, z: float = 1.96) -> float:
+    """The lower end of the 95% confidence interval for the win rate: 3 wins in 3 runs doesn't top 60 in 100."""
+    if runs == 0:
+        return 0.0
+    p = wins / runs
+    return (p + z * z / (2 * runs) - z * math.sqrt(p * (1 - p) / runs + z * z / (4 * runs * runs))) / (1 + z * z / runs)
+
+
+class Records:
+    """Records, streaks and boards from finished runs. A win counts only once verified; every other finished run
+    (a loss, abandoned, failed verification) is a loss; a run still being verified counts for nothing yet."""
+
+    def __init__(self, store: Store):
+        self.store = store
+
+    def outcomes(self) -> list[dict]:
+        out = []
+        with self.store.lock:
+            runs = [(run, dict(r)) for run, r in self.store.runs.items() if r["result"] is not None]
+        for run, r in runs:
+            verdict = self.store.verdict(run)
+            status = verdict["status"]
+            if status in ("pending", "verifying", "error"):
+                continue
+            win = status == "verified" and r["result"] == "win"
+            settings = verdict.get("settings")
+            out.append({"run": run, "account": fingerprint(r["account"]), "at": r.get("finished_at", 0),
+                        "outcome": "win" if win else "loss", "verdict": status,
+                        "category": category(settings) if settings else None})
+        out.sort(key=lambda o: o["at"])
+        return out
+
+    @staticmethod
+    def tally(runs: list[dict]) -> dict:
+        wins = sum(o["outcome"] == "win" for o in runs)
+        best = current = 0
+        for o in runs:
+            current = current + 1 if o["outcome"] == "win" else 0
+            best = max(best, current)
+        return {"wins": wins, "losses": len(runs) - wins, "runs": len(runs),
+                "winRate": round(wins / len(runs), 4) if runs else None,
+                "adjustedWinRate": round(wilson_lower(wins, len(runs)), 4), "bestStreak": best, "currentStreak": current}
+
+    def board(self, board: dict, min_runs: int = 10, limit: int = 100) -> dict:
+        by_account: dict[str, list] = {}
+        for o in self.outcomes():
+            if matches(o["category"], board):
+                by_account.setdefault(o["account"], []).append(o)
+        rows = [{"account": a, **self.tally(runs)} for a, runs in by_account.items()]
+        win_rate = sorted((r for r in rows if r["runs"] >= min_runs), key=lambda r: (-r["adjustedWinRate"], -r["runs"]))
+        streaks = sorted((r for r in rows if r["bestStreak"] > 0), key=lambda r: (-r["bestStreak"], -r["wins"]))
+        return {"board": {k: v for k, v in board.items() if v not in (None, "")}, "minRuns": min_runs,
+                "winRate": win_rate[:limit], "bestStreak": streaks[:limit]}
+
+    def profile(self, account: str) -> dict:
+        runs = [o for o in self.outcomes() if o["account"] == account]
+        with self.store.lock:
+            mine = [(run, r) for run, r in self.store.runs.items() if r["account"] and fingerprint(r["account"]) == account]
+        active = [run for run, r in mine if r["result"] is None]
+        pending = [run for run, r in mine if r["result"] is not None and run not in {o["run"] for o in runs}]
+        # Each board the account has played on, counting its runs there the same way the leaderboard does
+        # (unproven runs count as losses on all of them).
+        boards = {f"{c['character']} A{c['ascension']} {c['mode']} {c['version']}": c
+                  for c in (o["category"] for o in runs) if c}
+        return {"account": account, "overall": self.tally(runs),
+                "boards": {name: self.tally([o for o in runs if matches(o["category"], c)])
+                           for name, c in sorted(boards.items())},
+                "inProgress": active, "beingVerified": pending,
+                "history": [{**o, "log": f"/log?run={o['run']}", "secret": f"/secret?run={o['run']}",
+                             "verdictUrl": f"/verdict?run={o['run']}"} for o in reversed(runs)]}
+
+
 SEGMENT_NAME = re.compile(r"\d{3}_(act\d+_floor\d+|end)\.mcr")
 MAX_SEGMENT_BYTES = 16 * 1024 * 1024
 
@@ -291,7 +390,7 @@ class Verifier(threading.Thread):
         self.jobs: queue.Queue[str] = queue.Queue()
         store.on_finish = self.jobs.put
         for run, r in list(store.runs.items()):  # finished before a restart and never verified
-            if r["result"] is not None and not r.get("abandoned") and not (store.files / run / "verdict.json").exists():
+            if r["result"] is not None and not (store.files / run / "verdict.json").exists():
                 self.jobs.put(run)
 
     def run(self):
@@ -310,10 +409,55 @@ class Verifier(threading.Thread):
         print(f"verdict {run}: {verdict['status']}" + (f" ({verdict.get('reason')})" if verdict.get("reason") else ""),
               flush=True)
 
+    def run_verifier(self, run: str, replay_dir: Path, out: Path, work: Path) -> tuple[dict | None, str]:
+        args = [sys.executable, str(Path(__file__).with_name("verify.py")), "--game", str(self.game), "--segments",
+                "--out", str(out), "--work", str(work), "--seed-server", self.server_url,
+                *[f"--game-arg={a}" for a in self.game_args], str(replay_dir)]
+        proc = subprocess.run(args, capture_output=True, text=True)
+        if not out.exists():
+            return None, (proc.stdout + proc.stderr)[-2000:]
+        return json.loads(out.read_text(encoding="utf-8")), ""
+
+    @staticmethod
+    def proven_settings(results: dict, run: str) -> tuple[dict | None, str | None]:
+        """The settings the fresh-start check proved for the run's first room, or why there are none."""
+        fresh = next((r for r in results["results"] if r.get("kind") == "fresh-start"), None)
+        if fresh is None:
+            return None, "the run's first room was never sent, so its start isn't proven"
+        if fresh.get("status") != "ok" or not fresh.get("settings"):
+            return None, "the run's first room doesn't match a new run with its settings"
+        if fresh["settings"].get("seed") != run:
+            return None, f"the recording is of seed {fresh['settings'].get('seed')}, not {run}"
+        return fresh["settings"], None
+
+    def abandoned_settings(self, run: str) -> tuple[dict | None, str | None]:
+        """An abandoned run counts as a loss without replaying it all, but its settings (and so the boards it counts
+        on) must still be proven: else a run registered as one thing and played as another could be abandoned
+        whenever it went badly, keeping the real category's streak. Only its first room is checked."""
+        segments = self.store.files / run / "segments"
+        first = sorted(segments.glob("001_*.mcr")) if segments.exists() else []
+        if not first:
+            return None, "the run's first room was never sent, so its start isn't proven"
+        work = self.store.files.with_name(self.store.files.name + "-work") / (run + "-start")
+        shutil.rmtree(work, ignore_errors=True)
+        copy = work / "replay" / run / "segments"
+        copy.mkdir(parents=True)
+        for f in segments.glob(first[0].name + "*"):
+            shutil.copy(f, copy / f.name)
+        results, output = self.run_verifier(run, work / "replay", work / "results.json", work / "verify")
+        if results is None:
+            return None, "the verifier wrote no results"
+        return self.proven_settings(results, run)
+
     def verify(self, run: str):
-        if self.store.runs[run].get("abandoned"):
-            return  # a loss either way: nothing to check
         folder = self.store.files / run
+        if self.store.runs[run].get("abandoned"):
+            (folder).mkdir(parents=True, exist_ok=True)
+            (folder / "verifying").write_text("", encoding="utf-8")
+            settings, why = self.abandoned_settings(run)
+            return self.write(run, {"status": "abandoned", "claimed": "loss", "settings": settings,
+                                    "reason": "abandoned: counts as a loss" + (
+                                        f"; {why}: it counts as a loss on every board" if why else "")})
         segments = folder / "segments"
         claimed = self.store.runs[run]["result"]
         ends = sorted(segments.glob("*_end.mcr.inputs.json")) if segments.exists() else []
@@ -325,28 +469,24 @@ class Verifier(threading.Thread):
                                     "reason": f"claimed a {claimed} but the recording ends in a {recorded}"})
         (folder / "verifying").write_text("", encoding="utf-8")
         t0 = time.monotonic()
-        out = folder / "verify-results.json"
-        args = [sys.executable, str(Path(__file__).with_name("verify.py")), "--game", str(self.game), "--segments",
-                "--out", str(out), "--work", str(self.store.files.with_name(self.store.files.name + "-work") / run),
-                "--seed-server", self.server_url,
-                *[f"--game-arg={a}" for a in self.game_args], str(folder)]
-        proc = subprocess.run(args, capture_output=True, text=True)
-        if not out.exists():
-            return self.write(run, {"status": "error", "reason": "the verifier wrote no results",
-                                    "output": (proc.stdout + proc.stderr)[-2000:]})
-        results = json.loads(out.read_text(encoding="utf-8"))
+        results, output = self.run_verifier(run, folder, folder / "verify-results.json",
+                                            self.store.files.with_name(self.store.files.name + "-work") / run)
+        if results is None:
+            return self.write(run, {"status": "error", "reason": "the verifier wrote no results", "output": output})
+        settings, unproven = self.proven_settings(results, run)
         rooms = [r for r in results["results"] if r.get("kind") != "fresh-start"]
         bad = [{"room": Path(r.get("path", r.get("file", "?"))).name, "status": r.get("status"),
                 "stateDiffs": (r.get("stateDiffs") or [])[:3], "divergences": (r.get("divergences") or [])[:3]}
                for r in results["results"] if r.get("status") != "ok"]
         audit = results.get("seedAudit", {}).get(run, {"served": 0, "used": 0, "unused": [], "neverServed": []})
-        reasons = []
+        reasons = [unproven] if unproven else []
         if bad:
             reasons.append(f"{len(bad)} room(s) did not replay")
         if audit["unused"] or audit["neverServed"]:
             reasons.append(f"{len(audit['unused'])} seed(s) unused, {len(audit['neverServed'])} never served")
         self.write(run, {"status": "failed" if reasons else "verified", "reason": "; ".join(reasons) or None,
-                         "claimed": claimed, "recorded": recorded, "rooms": len(rooms), "bad": bad[:20],
+                         "claimed": claimed, "recorded": recorded, "settings": settings, "rooms": len(rooms),
+                         "bad": bad[:20],
                          "seeds": {k: audit[k] if isinstance(audit[k], int) else len(audit[k]) for k in audit},
                          "seconds": round(time.monotonic() - t0, 1)})
 
@@ -397,6 +537,12 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
             run = query.get("run", [""])[0]
             if url.path == "/runs":
                 return self._send(200, store.summary())
+            if url.path == "/leaderboard":
+                q = {k: v[0] for k, v in query.items()}
+                board = {k: q.get(k) for k in ("character", "ascension", "mode", "version")}
+                return self._send(200, Records(store).board(board, int(q.get("min_runs", 10))))
+            if url.path == "/profile":
+                return self._send(200, Records(store).profile(query.get("account", [""])[0]))
             if url.path == "/verdict":
                 return self._send(200, store.verdict(run))
             if url.path == "/log":

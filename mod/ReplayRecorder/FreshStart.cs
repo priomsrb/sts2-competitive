@@ -35,12 +35,26 @@ internal static class FreshStart
         string status;
         string? error = null;
         var diffs = new System.Collections.Generic.List<string>();
+        object? settings = null;
         try
         {
             var reader = new PacketReader();
             reader.Reset(File.ReadAllBytes(file));
-            SerializableRun recorded = reader.Read<CombatReplay>().serializableRun;
+            CombatReplay replay = reader.Read<CombatReplay>();
+            SerializableRun recorded = replay.serializableRun;
             SerializablePlayer sp = recorded.Players.Single();
+            // The settings the run was started with. A fresh-start match proves them: the run's whole start (deck,
+            // relics, map, odds) came from exactly these. Leaderboards take a run's category from here.
+            settings = new
+            {
+                seed = recorded.SerializableRng.Seed,
+                character = sp.CharacterId?.Entry,
+                ascension = recorded.Ascension,
+                gameMode = recorded.GameMode.ToString(),
+                modifiers = recorded.Modifiers.Select(m => m.Id?.Entry).OrderBy(m => m, StringComparer.Ordinal).ToList(),
+                daily = recorded.DailyTime?.ToString("O"),
+                version = replay.version,
+            };
             var character = ModelDb.GetById<CharacterModel>(sp.CharacterId!);
             Player player = Player.CreateForNewRun(character, UnlockState.FromSerializable(sp.UnlockState), 1uL);
             var acts = recorded.Acts.Select(a => ModelDb.GetById<ActModel>(a.Id!).ToMutable()).ToList();
@@ -111,6 +125,7 @@ internal static class FreshStart
             file = relative,
             kind = "fresh-start",
             status,
+            settings = status == "ok" ? settings : null,
             stateDiffs = diffs,
             seconds = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),
             error,

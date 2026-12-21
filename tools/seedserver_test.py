@@ -218,13 +218,76 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.post(a, {"op": "abandon", "run": run})[0], 200)
         self.assertEqual(finished, [run])
         self.assertEqual(self.get("/runs")[1][run]["result"], "loss")
-        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "abandoned")
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "pending", "its settings are checked first")
+        # Nothing was uploaded: its settings can't be proven, so it counts as a loss on every board.
+        seedserver.Verifier(self.store, self.url, Path("no-game.exe"), []).verify(run)
+        verdict = self.get("/verdict?run=" + run)[1]
+        self.assertEqual((verdict["status"], verdict["settings"]), ("abandoned", None))
+        self.assertIn("every board", verdict["reason"])
         self.assertEqual(self.post(a, {"op": "abandon", "run": run})[0], 409, "already over")
         self.assertEqual(self.post(a, {"op": "register", "nonce": "f" * 32})[0], 200, "a new run can start")
         self.server.shutdown()
         self.server.server_close()
-        self.start()  # the log keeps it
+        self.start()  # the log (and the verdict file) keep it
         self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "abandoned")
+
+    def play(self, account: Account, result: str, verdict: str | None, ascension: int | None = 10,
+             character: str = "IRONCLAD", abandon: bool = False) -> str:
+        """A finished run with the given verdict (as the verifier would write it), or none yet."""
+        _, reg = self.register(account)
+        run = reg["run"]
+        self.store.on_finish = None
+        if abandon:
+            self.post(account, {"op": "abandon", "run": run})
+        else:
+            self.post(account, {"op": "finish", "run": run, "k": 0, "result": result})
+        if verdict:
+            settings = None if ascension is None else {"seed": run, "character": character, "ascension": ascension,
+                                                       "gameMode": "Standard", "modifiers": [], "version": "v0.111.1"}
+            folder = self.store.files / run
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "verdict.json").write_text(json.dumps({"status": verdict, "settings": settings}))
+        return run
+
+    def test_records(self):
+        a, b, c = Account(), Account(), Account()
+        fa = seedserver.fingerprint(a.id)
+        # a: win, win, (failed win), win, win, win, (abandoned A10 with unproven settings), win
+        self.play(a, "win", "verified")
+        self.play(a, "win", "verified")
+        self.play(a, "win", "failed")                     # a failed verification is a loss
+        for _ in range(3):
+            self.play(a, "win", "verified")
+        self.play(a, "loss", "abandoned", ascension=None, abandon=True)  # unproven: a loss on every board
+        self.play(a, "win", "verified")
+        self.play(a, "win", "verified", ascension=5)     # another board
+        self.play(a, "win", None)                         # still being verified: not counted
+        # b: 3 wins in 3 runs at A10; c: 9 wins, 1 loss at A10
+        for _ in range(3):
+            self.play(b, "win", "verified")
+        for i in range(10):
+            self.play(c, "win" if i < 9 else "loss", "verified", character="SILENT")
+
+        a10 = self.get("/leaderboard?ascension=10&mode=standard&min_runs=3")[1]
+        rows = {r["account"]: r for r in a10["bestStreak"]}
+        self.assertEqual((rows[fa]["wins"], rows[fa]["losses"]), (6, 2))
+        self.assertEqual((rows[fa]["bestStreak"], rows[fa]["currentStreak"]), (3, 1))
+        self.assertEqual([r["bestStreak"] for r in a10["bestStreak"]], [9, 3, 3], "longest streak first (c, then a and b)")
+        # Win rate is confidence-adjusted (95% lower bound): c's 9 of 10 (0.60) beats b's 3 of 3 (0.44); with min_runs 10 only c qualifies.
+        order = [r["account"] for r in a10["winRate"]]
+        self.assertLess(order.index(seedserver.fingerprint(c.id)), order.index(seedserver.fingerprint(b.id)))
+        self.assertEqual([r["runs"] for r in self.get("/leaderboard?ascension=10&min_runs=10")[1]["winRate"]], [10])
+        # A5: a's one A5 win plus the unproven abandon, which counts everywhere.
+        a5 = {r["account"]: r for r in self.get("/leaderboard?ascension=5&min_runs=1")[1]["winRate"]}
+        self.assertEqual((a5[fa]["wins"], a5[fa]["losses"]), (1, 1))
+        silent = self.get("/leaderboard?character=SILENT&min_runs=1")[1]["winRate"]
+        self.assertEqual(sorted(r["account"] for r in silent), sorted([seedserver.fingerprint(c.id), fa]))
+
+        profile = self.get("/profile?account=" + fa)[1]
+        self.assertEqual((profile["overall"]["wins"], profile["overall"]["losses"]), (7, 2))
+        self.assertEqual(len(profile["beingVerified"]), 1)
+        self.assertEqual(profile["boards"]["IRONCLAD A10 standard v0.111.1"]["bestStreak"], 3)
+        self.assertEqual(profile["history"][0]["outcome"], "win", "newest first")
 
 
 if __name__ == "__main__":

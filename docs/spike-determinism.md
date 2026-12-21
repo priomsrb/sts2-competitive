@@ -683,6 +683,31 @@ player's record; and a run abandoned mid-run has a death no input caused, which 
 with the bot abandoning through the pause menu on floor 4, and with the main menu's Abandon Run on a run cut off
 mid-way: both show on the server as a loss, verdict "abandoned", and the local save is gone.
 
+## Part 14: records and leaderboards
+
+**A run's board is proven, not claimed.** The fresh-start check rebuilds the run from the recorded character,
+ascension, acts and modifiers and requires the same start, so it now reports those settings (and the game version),
+and the server takes each run's board from there. Verification also fails a run whose first room is missing or whose
+recording is of another seed than the one registered. An abandoned run isn't replayed in full, but its first room is
+still checked for its settings: otherwise a run registered as A5 and played as A10 could be abandoned whenever it went
+badly, keeping the A10 streak. An abandoned run whose start was never sent counts as a loss on every board.
+
+**Rules.** A win counts once verified. Every other finished run is a loss: a loss, an abandoned run, a failed
+verification. A run being verified counts for nothing yet. Boards are split by character, ascension, mode (standard;
+daily; custom with its modifiers) and version; any of them can be left open (all characters at A10, say).
+
+- `GET /leaderboard?ascension=10&mode=standard[&character=&version=&min_runs=10]`: the win-rate board, ranked by the
+  95% lower bound of the win rate (Wilson) among accounts with at least `min_runs` runs, and the best-streak board.
+- `GET /profile?account=FP`: overall record, record and streaks per board, runs in progress or being verified, and
+  the full history with links to each run's log, secret and verdict.
+
+"Dread mode" isn't in this game version (v0.111.1); when it arrives it becomes another mode on the same boards.
+
+**Results.** `seedserver_test.py`: 13 tests, including the record rules (a failed win is a loss; an unproven abandon
+breaks streaks on every board; runs being verified don't count; win-rate order follows the confidence bound). End to
+end: a verified Defect win and a Necrobinder run abandoned on floor 4 (settings proven from its first room) show as
+1 win and 1 loss, on their own boards.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
@@ -695,5 +720,6 @@ mid-way: both show on the server as a loss, verdict "abandoned", and the local s
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
    has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
    audits its log, and seed requests don't freeze the game (part 9). Accounts and run registration work (part 11). The server holds each input in full
-   and the latest save (part 12). The server verifies finished runs itself (part 13).
+   and the latest save (part 12). The server verifies finished runs itself (part 13)
+   and keeps records and leaderboards (part 14).
 7. ~~Crystal Sphere hidden layout~~: done (part 10).
