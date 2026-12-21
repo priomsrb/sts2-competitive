@@ -23,7 +23,10 @@ without waiting) waits for it.
     POST /finish    {"op": "finish", "run": "<run seed>", "k": <next k>, "result": "win"|"loss"}
     ->              {"secret": "<the run's secret>"}
 
-Status lets a continued run pick up its count. Finishing reveals the run's secret, so anyone can check the run.
+    POST /abandon   {"op": "abandon", "run": "<run seed>"}            -> {"secret": "<the run's secret>"}
+
+Status lets a continued run pick up its count. An abandoned run counts as a loss; it isn't verified, since a loss
+can only hurt the player's record. Finishing reveals the run's secret, so anyone can check the run.
 
     POST /save      {"op": "save", "run": "<run seed>", "k": <seeds drawn so far>, "save": "<the save file>"}
     POST /load      {"op": "load"}  -> {"run", "k", "save"}: the account's active run and its latest save
@@ -119,6 +122,7 @@ class Store:
         elif kind == "finish":
             r = self.runs[e["run"]]
             r["result"] = e["result"]
+            r["abandoned"] = e.get("abandoned", False)
             if self.active.get(r["account"]) == e["run"]:
                 del self.active[r["account"]]
 
@@ -223,6 +227,12 @@ class Store:
                 for f, b in data.items():
                     (folder / f).write_bytes(b)
                 return {"kept": name}
+            if op == "abandon":
+                self._record({"type": "finish", "run": run, "result": "loss", "abandoned": True, "seeds": r["next"]})
+                self.lock.notify_all()
+                if self.on_finish:
+                    self.on_finish(run)
+                return {"secret": self.run_secret(run)}
             if op == "finish":
                 k = body.get("k")
                 self._wait_for_turn(r, k)
@@ -245,6 +255,8 @@ class Store:
             return {"status": "no such run"}
         if r["result"] is None:
             return {"status": "active"}
+        if r.get("abandoned"):
+            return {"status": "abandoned", "reason": "abandoned: counts as a loss, not verified"}
         return {"status": "verifying" if (self.files / run / "verifying").exists() else "pending"}
 
     def summary(self) -> dict:
@@ -279,7 +291,7 @@ class Verifier(threading.Thread):
         self.jobs: queue.Queue[str] = queue.Queue()
         store.on_finish = self.jobs.put
         for run, r in list(store.runs.items()):  # finished before a restart and never verified
-            if r["result"] is not None and not (store.files / run / "verdict.json").exists():
+            if r["result"] is not None and not r.get("abandoned") and not (store.files / run / "verdict.json").exists():
                 self.jobs.put(run)
 
     def run(self):
@@ -299,6 +311,8 @@ class Verifier(threading.Thread):
               flush=True)
 
     def verify(self, run: str):
+        if self.store.runs[run].get("abandoned"):
+            return  # a loss either way: nothing to check
         folder = self.store.files / run
         segments = folder / "segments"
         claimed = self.store.runs[run]["result"]

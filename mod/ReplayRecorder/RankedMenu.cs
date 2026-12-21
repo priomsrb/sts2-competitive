@@ -198,7 +198,8 @@ internal static class RankedMenuPatch
         string? shots = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-menu-screenshots");
         string? retryAt = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-press-retry");
         string? quitAt = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-quit-after");
-        if ((shots ?? retryAt ?? quitAt) == null || menu.HasNode("RankedMenuTest"))
+        string? abandonAt = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-abandon-after");
+        if ((shots ?? retryAt ?? quitAt ?? abandonAt) == null || menu.HasNode("RankedMenuTest"))
         {
             return;
         }
@@ -217,6 +218,12 @@ internal static class RankedMenuPatch
             {
                 RankedMenu.PressRetryForTest();
             }
+            if (abandonAt != null && ticks == int.Parse(abandonAt))
+            {
+                // As the confirmation popup's Yes does.
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked menu: test abandon");
+                menu.AbandonRun();
+            }
             if (quitAt != null && ticks >= int.Parse(quitAt))
             {
                 menu.GetTree().Quit();
@@ -229,5 +236,21 @@ internal static class RankedMenuPatch
     {
         RankedMenu.Refreshing = false;
         return __exception;
+    }
+}
+
+/// <summary>Abandon Run on the main menu: the server records the saved ranked run as a loss.</summary>
+[HarmonyPatch(typeof(NMainMenu), nameof(NMainMenu.AbandonRun))]
+internal static class AbandonFromMenuPatch
+{
+    private static readonly AccessTools.FieldRef<NMainMenu, ReadSaveResult<SerializableRun>?> SaveResult =
+        AccessTools.FieldRefAccess<NMainMenu, ReadSaveResult<SerializableRun>?>("_readRunSaveResult");
+
+    private static void Prefix(NMainMenu __instance)
+    {
+        if (ServerSaves.Active && SaveResult(__instance)?.SaveData?.SerializableRng?.Seed is { Length: > 0 } run)
+        {
+            RankedAccount.Abandon(run);
+        }
     }
 }

@@ -677,6 +677,12 @@ switches `--test-menu-screenshots`, `--test-press-retry`, `--test-quit-after`).
 **Muted.** `--mute` forces the game's volume to zero; `verify.py` and `botrun.py` always pass it, since the game plays
 sound even with `--headless`.
 
+**Abandoned runs.** Abandoning a ranked run, from the pause menu or from Abandon Run on the main menu, sends
+`POST /abandon`: the server records a loss marked as abandoned, and doesn't verify it (a loss can only hurt the
+player's record; and a run abandoned mid-run has a death no input caused, which a replay can't reproduce). Tested
+with the bot abandoning through the pause menu on floor 4, and with the main menu's Abandon Run on a run cut off
+mid-way: both show on the server as a loss, verdict "abandoned", and the local save is gone.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

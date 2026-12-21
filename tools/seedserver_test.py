@@ -207,6 +207,25 @@ class SeedServerTest(unittest.TestCase):
         v.verify(run)
         self.assertEqual(self.get("/verdict?run=" + run)[1]["reason"], "claimed a win but the recording ends in a loss")
 
+    def test_abandon(self):
+        a, b = Account(), Account()
+        _, reg = self.register(a)
+        run = reg["run"]
+        self.post(a, {"op": "seed", "run": run, "k": 0, "input": "x"})
+        self.assertEqual(self.post(b, {"op": "abandon", "run": run})[0], 403, "only the run's own account")
+        finished = []
+        self.store.on_finish = finished.append
+        self.assertEqual(self.post(a, {"op": "abandon", "run": run})[0], 200)
+        self.assertEqual(finished, [run])
+        self.assertEqual(self.get("/runs")[1][run]["result"], "loss")
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "abandoned")
+        self.assertEqual(self.post(a, {"op": "abandon", "run": run})[0], 409, "already over")
+        self.assertEqual(self.post(a, {"op": "register", "nonce": "f" * 32})[0], 200, "a new run can start")
+        self.server.shutdown()
+        self.server.server_close()
+        self.start()  # the log keeps it
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "abandoned")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

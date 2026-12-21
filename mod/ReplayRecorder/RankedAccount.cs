@@ -156,6 +156,20 @@ internal static class RankedAccount
         }
     }
 
+    /// <summary>
+    /// The player abandoned the run (in the run, or from the main menu): it counts as a loss. The server doesn't
+    /// verify it, since a loss can only hurt the player's record.
+    /// </summary>
+    public static void Abandon(string run)
+    {
+        if (Run == run)
+        {
+            Run = null;
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] ranked: run {run} abandoned, reporting it as a loss");
+        Outbox.Add("abandon", new { op = "abandon", run });
+    }
+
     /// <summary>The run ended: report the result. The server answers with the run's secret.</summary>
     public static void Finish(bool victory)
     {
@@ -203,11 +217,18 @@ internal static class FinishRankedRunPatch
 
     // After the recorder archives (and queues the upload of) the last segment and the end state.
     [HarmonyPriority(Priority.Last)]
-    private static void Postfix(bool isVictory)
+    private static void Postfix(RunManager __instance, bool isVictory)
     {
         if (!string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active)
         {
-            RankedAccount.Finish(isVictory);
+            if (__instance.IsAbandoned && RankedAccount.Run is { } run)
+            {
+                RankedAccount.Abandon(run);
+            }
+            else
+            {
+                RankedAccount.Finish(isVictory);
+            }
         }
     }
 }

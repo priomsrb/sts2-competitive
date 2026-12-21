@@ -187,6 +187,13 @@ internal static class BotRunLoopPatch
                 }
             }
             await FinishRoom(bot, roomType, ct);
+            if (CommandLineHelper.GetValue("bot-abandon-at") is { } abandonAt && State.TotalFloor >= int.Parse(abandonAt))
+            {
+                // Testing: abandon the run from the pause menu's button, as a player would.
+                watchdog.Reset("Abandoning the run");
+                await Call(bot, "AbandonRunAsync", ct);
+                return;
+            }
             if (BotSaveQuit.Due("map"))
             {
                 watchdog.Reset("Save and quit after room");

@@ -167,6 +167,10 @@ internal static class Outbox
         {
             Log.Error($"[{ReplayRecorderMod.Id}] ranked: the server refused the {op} upload for run {run} ({status}: {text})");
         }
+        else if (op == "abandon")
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] ranked: run {run} recorded as an abandoned loss");
+        }
         else if (op == "finish")
         {
             using JsonDocument answer = JsonDocument.Parse(text);
