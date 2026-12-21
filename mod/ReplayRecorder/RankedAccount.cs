@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
@@ -302,6 +303,15 @@ internal static class ServerSaves
             int k = answer.GetProperty("k").GetInt32();
             LoadedSeed = answer.TryGetProperty("seedAtSave", out var s) && s.ValueKind == JsonValueKind.String
                 ? (k - 1, Convert.ToUInt64(s.GetString(), 16)) : (-1, 0UL);
+            // The seeds given out since, for resuming a fight quit midway, and the room as last sent.
+            LoadedSince = answer.TryGetProperty("since", out var since)
+                ? since.EnumerateArray().Select(e => (e.GetProperty("k").GetInt32(), Convert.ToUInt64(e.GetProperty("seed").GetString(), 16),
+                    e.GetProperty("input").GetString())).ToList()
+                : new();
+            LastSegment = answer.TryGetProperty("lastSegment", out var seg)
+                ? (seg.GetProperty("name").GetString()!, seg.GetProperty("files").EnumerateObject()
+                    .ToDictionary(f => f.Name, f => Convert.FromBase64String(f.Value.GetString()!)))
+                : null;
             why = "";
             return Answer.Found;
         }
@@ -319,6 +329,12 @@ internal static class ServerSaves
 
     /// <summary>The seed number and seed in effect when the server's save was written.</summary>
     public static (int k, ulong seed) LoadedSeed = (-1, 0UL);
+
+    /// <summary>Every seed the server handed out after that save, with the inputs it logged for each.</summary>
+    public static List<(int k, ulong seed, string? input)> LoadedSince = new();
+
+    /// <summary>The run's latest room recording as the server has it (name, files).</summary>
+    public static (string name, Dictionary<string, byte[]> files)? LastSegment;
 
     /// <summary>A check the main menu made in the background, waiting for the menu's next LoadRunSave.</summary>
     public static (Answer answer, MegaCrit.Sts2.Core.Saves.SerializableRun? save, string why)? Checked;

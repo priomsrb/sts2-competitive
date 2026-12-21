@@ -307,6 +307,30 @@ internal static class ReplayCheck
         return reader.Read<CombatReplay>().serializableRun;
     }
 
+    /// <summary>
+    /// For a fight quit midway and continued from the room's start: null if the continued room used the quit room's
+    /// seeds first, in order (each seed's inputs are checked against the server's log separately), else what differs.
+    /// </summary>
+    private static string? QuitMidFight(string file)
+    {
+        var reader = new PacketReader();
+        reader.Reset(File.ReadAllBytes(file));
+        CombatReplay replay = reader.Read<CombatReplay>();
+        if (!FightResume.Resumable(replay, RunInputs.ReadEndReason(file), RunInputs.ReadSidecar(file)?.Count,
+                EventChoices.ReadSidecar(file).Count))
+        {
+            return null;
+        }
+        string? next = Directory.GetFiles(Path.GetDirectoryName(file)!, "*.mcr")
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .FirstOrDefault(f => string.CompareOrdinal(Path.GetFileName(f), Path.GetFileName(file)) > 0);
+        var quit = RunInputs.ReadSeeds(file).draws;
+        var continued = next == null ? new List<int>() : RunInputs.ReadSeeds(next).draws;
+        return continued.Take(quit.Count).SequenceEqual(quit)
+            ? null
+            : $"seeds before the quit [{string.Join(",", quit)}], after continuing [{string.Join(",", continued.Take(quit.Count + 3))}]";
+    }
+
     private static async Task<(string, List<string>)> CheckNextRoomState(SceneTree tree, string file, string? endReason, DateTime started)
     {
         string? next = Directory.GetFiles(Path.GetDirectoryName(file)!, "*.mcr")
@@ -322,6 +346,12 @@ internal static class ReplayCheck
             // the room-entry save, which is this segment's own start). Anything after that save is thrown away.
             SerializableRun saved = SegmentPlayback.LastSave ?? ReadSnapshot(file);
             var quitDiffs = SegmentPlayback.Diff(ReadSnapshot(next), saved);
+            if (quitDiffs.Count == 0 && SegmentPlayback.LastSave == null && QuitMidFight(file) is { } skipped)
+            {
+                // A fight quit midway resumes where it was: the continued room makes the same moves first, with the
+                // same seeds. Starting it over instead would replay the fight with new draws.
+                return ("continued fight didn't resume where it was quit", new List<string> { skipped });
+            }
             return (quitDiffs.Count == 0
                 ? $"continued run matches its save ({(SegmentPlayback.LastSave == null ? "room entry" : "saved in room")})"
                 : "continued run diverged", quitDiffs);
@@ -435,7 +465,7 @@ internal static class ReplayCheck
                 Divergences.Add($"seed draws: {InputSeeds.ReplayError ?? $"{InputSeeds.ReplayDrawsLeft} recorded draw(s) never used"}");
                 Mismatched++;
             }
-            status = Mismatched > 0 || Unknown > 0 || stateCheck is "diverged" or "continued run diverged" ? "diverged"
+            status = Mismatched > 0 || Unknown > 0 || stateCheck is "diverged" or "continued run diverged" or "continued fight didn't resume where it was quit" ? "diverged"
                 : Matched < expected || stateCheck == "next room not reached" ? "incomplete"
                 : "ok";
         }

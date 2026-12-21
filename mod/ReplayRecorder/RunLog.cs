@@ -52,6 +52,16 @@ internal static class RunLog
         !ReplayCheck.Active && CommandLineHelper.GetValue("runlog") != "off" &&
         RunManager.Instance?.NetService?.Type == NetGameType.Singleplayer;
 
+    /// <summary>On for a continued single-player run (the net service isn't set up yet when Continue starts).</summary>
+    public static bool EnabledForContinue => !ReplayCheck.Active && CommandLineHelper.GetValue("runlog") != "off";
+
+    /// <summary>Where a run's archived room recordings are.</summary>
+    public static string SegmentDir(string runSeed)
+    {
+        string latest = WriteReplayPatch.Globalize(SaveManager.Instance.GetProfileScopedPath("replays/latest.mcr"));
+        return Path.Combine(Path.GetDirectoryName(latest)!, "archive", WriteReplayPatch.SafeFileName(runSeed), "segments");
+    }
+
     internal static CombatReplay? CurrentReplay(CombatReplayWriter writer) =>
         Traverse.Create(writer).Field("_replay").GetValue<CombatReplay>();
 

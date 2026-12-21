@@ -213,7 +213,22 @@ class Store:
                 # it, so the room is entered exactly as before; every later input still gets a new seed.
                 at = kept["k"] - 1
                 seed = f"{derive(self.run_secret(run), run, at):016x}" if at >= 0 else None
-                return {"run": run, **kept, "seedAtSave": seed}
+                # And every seed handed out since the save, with the inputs it was logged for: Continue during a fight
+                # plays the fight's recorded inputs again with these, so it resumes exactly where the player quit.
+                # All of them were given to this client already; the verifier checks the replayed inputs match.
+                secret = self.run_secret(run)
+                since = [{"k": e["k"], "seed": f"{derive(secret, run, e['k']):016x}", "input": e.get("input", "")}
+                         for e in self.entries(run) if e.get("type") == "seed" and e["k"] > at]
+                # The room the player quit in, as last sent, for a Continue on a machine without its own copy.
+                last = {}
+                folder = self.files / run / "segments"
+                if folder.exists():
+                    names = sorted(f.name for f in folder.glob("*.mcr") if not f.name.endswith("_end.mcr"))
+                    if names:
+                        last = {"lastSegment": {"name": names[-1], "files": {
+                            f.name: base64.b64encode(f.read_bytes()).decode()
+                            for f in (folder / names[-1], folder / (names[-1] + ".inputs.json")) if f.exists()}}}
+                return {"run": run, **kept, "seedAtSave": seed, "since": since, **last}
             if op == "status":
                 r = self.runs.get(run)
                 if r is None or r["account"] != account:

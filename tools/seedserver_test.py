@@ -172,9 +172,12 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 0, "save": "{}"})[0], 409, "older")
         # With the save comes the seed it was written under (number 0 here), the one the client was given.
         self.assertEqual(self.post(a, {"op": "load"}),
-                         (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}", "seedAtSave": given["seed"]}))
+                         (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}", "seedAtSave": given["seed"], "since": []}))
+        _, more = self.post(a, {"op": "seed", "run": reg["run"], "k": 1, "input": "card"})
+        self.assertEqual(self.post(a, {"op": "load"})[1]["since"], [{"k": 1, "seed": more["seed"], "input": "card"}],
+                         "seeds handed out after the save come back with their inputs, for resuming a fight")
         self.assertEqual(self.post(b, {"op": "load"})[0], 404, "only the run's own account loads it")
-        self.post(a, {"op": "finish", "run": reg["run"], "k": 1, "result": "loss"})
+        self.post(a, {"op": "finish", "run": reg["run"], "k": 2, "result": "loss"})
         self.assertEqual(self.post(a, {"op": "load"})[0], 404, "a finished run can't be continued")
 
     def test_segments_and_verdicts(self):
@@ -191,6 +194,9 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.post(a, {**seg, "name": "002_act1_floor01.mcr",
                                        "files": {"002_act1_floor01.mcr": b64(b"x"), "other.txt": b64(b"x")}})[0], 400)
         self.assertEqual((self.store.files / run / "segments" / "001_act1_floor00.mcr").read_bytes(), b"replay")
+        self.post(a, {"op": "save", "run": run, "k": 0, "save": "{}"})
+        self.assertEqual(self.post(a, {"op": "load"})[1]["lastSegment"], {"name": "001_act1_floor00.mcr", "files": seg["files"]},
+                         "Continue gets the room it quit in, to resume a fight on another machine")
         self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "active")
         finished = []
         self.store.on_finish = finished.append

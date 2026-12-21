@@ -767,6 +767,27 @@ after Continue still gets a new seed, so a restarted fight goes differently from
 that uses randomness. A bot run with five save-and-quits (three mid-fight, one on rewards, one on the map) kept every
 room and was verified.
 
+**Continue resumes a fight where it was quit.** Keeping the room still let a player restart a fight: quit after a bad
+draw, continue, and every move from then on got a new seed. Now Continue plays the fight back to where it stood.
+The server's answer to Continue also carries every seed it handed out since the save (with the inputs it logged for
+each; the client had all of them already) and the room as last uploaded (for a machine without its own copy). If the
+continued room starts from exactly the quit room's starting state (the save is that room's entry, nothing was saved
+inside it), the game makes the recorded moves again in order, answers the recorded choices instead of showing them,
+and gives each batch of inputs the seed it took the first time, as long as its inputs match what the server logged.
+The player's own clicks wait until it is done (it runs at four times speed). The new recording holds the whole fight
+from the room's start, as if it had never been quit.
+
+The verifier holds a continued fight to this: when a room quit mid-fight is continued from its start, the next room
+recording must use the quit room's seeds first, in the same order (`FightResume.Resumable` picks out such rooms: a
+fight quit before its end, with moves and no map, reward or event inputs). A client that starts the fight over
+instead fails that room. Runs recorded before this change that quit mid-fight fail the check too.
+
+Tested with bot runs against a local server (300 ms lag): Silent, Defect and Necrobinder runs with seven mid-fight
+quits between them each came back with the same HP, enemies, hand, draw pile and discard pile as at the quit, reused
+the old seeds (2 or 3 each) and went on with new ones; quits on the rewards screen and the map were left as before.
+All three runs were verified. A client made to start the fight over instead (`--test-skip-resume`) failed
+verification on the quit room ("seeds before the quit [16,17], after continuing [18,...]").
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

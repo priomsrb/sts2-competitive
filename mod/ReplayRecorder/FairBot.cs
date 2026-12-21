@@ -123,14 +123,30 @@ internal static class FairBot
             if (CombatManager.Instance.IsInProgress && BotSaveQuit.Due("fight"))
             {
                 await Idle(ct);
+                Log.Info($"[{ReplayRecorderMod.Id}] bot: fight at quit: {Describe(player)}");
                 await BotSaveQuit.QuitAndContinue("mid-fight");
                 // The continued run restarts the fight from the room's save, with a new player object.
                 await Until(() => CombatManager.Instance.IsInProgress, ct, 30, "continued combat to start");
+                // The fight is played back to where it was quit before the bot moves again.
+                await Until(() => !FightResume.Busy, ct, 120, "the fight to be resumed");
                 player = LocalContext.GetMe(rm.DebugOnlyGetState())!;
+                await Idle(ct);
+                Log.Info($"[{ReplayRecorderMod.Id}] bot: fight after continue: {Describe(player)}");
                 lastTurn = 0;
                 started = DateTime.UtcNow;
             }
         }
+    }
+
+    /// <summary>Where a fight stands, to compare before quitting and after continuing.</summary>
+    private static string Describe(Player player)
+    {
+        var cs = CombatManager.Instance.DebugOnlyGetState();
+        string Pile(PileType type) => string.Join(",", type.GetPile(player).Cards.Select(c => c.Id.Entry + (c.IsUpgraded ? "+" : "")));
+        return $"round {cs?.RoundNumber} hp {player.Creature.CurrentHp} block {player.Creature.Block} " +
+               $"energy {player.PlayerCombatState?.Energy} hand [{Pile(PileType.Hand)}] draw [{Pile(PileType.Draw)}] " +
+               $"discard [{Pile(PileType.Discard)}] enemies [" +
+               string.Join(",", cs?.Enemies.Select(e => $"{e.Name}:{e.CurrentHp}/{e.Block}") ?? Array.Empty<string>()) + "]";
     }
 
     /// <summary>Waits until queued actions have run, answering any selection screen that comes up meanwhile.</summary>
