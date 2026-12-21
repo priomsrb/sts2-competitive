@@ -599,3 +599,15 @@ internal static class ContinuedRunSnapshotPatch
         }
     }
 }
+
+/// <summary>
+/// The game's anonymized copy of a room's history entry leaves out the Fur Coat flag (set when a marked fight starts),
+/// so a recorded snapshot lost it while the replay kept it. Copy it across.
+/// </summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Runs.PlayerMapPointHistoryEntry), nameof(MegaCrit.Sts2.Core.Runs.PlayerMapPointHistoryEntry.Anonymized))]
+internal static class KeepFurCoatFlagPatch
+{
+    private static void Postfix(MegaCrit.Sts2.Core.Runs.PlayerMapPointHistoryEntry __instance,
+        MegaCrit.Sts2.Core.Runs.PlayerMapPointHistoryEntry __result) =>
+        __result.IsAffectedByFurCoat = __instance.IsAffectedByFurCoat;
+}

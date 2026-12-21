@@ -579,3 +579,8 @@ for anyone's seeds; the design doc's per-player keys and run registration cover 
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
    has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
    audits its log, and seed requests don't freeze the game (part 9). Next: run registration with per-player keys.
+7. **To do: Crystal Sphere has a hidden layout.** The minigame places every prize (relic, potions, card rewards, gold,
+   the curse) when it starts, and clicks only uncover cells, so a memory reader sees where everything is. Its own
+   generator, which rolls the rewards, isn't reseeded per click either. Fix like the draw pile: before each click,
+   move every prize with no uncovered cell to a random spot among the still-hidden cells using that click's seed,
+   keep partly seen prizes in place, and reseed the minigame's generator on every click.
