@@ -752,6 +752,12 @@ until the seed is back, as before. The verifier commits at the same points, so i
 server's log. Inputs left in a batch when a room's recording ends (a quit right after a Strike) had no random outcome;
 both sides drop them. Recordings made before this change need the build they were made with.
 
+Measured on bot runs with 300 ms of lag (2 runs each, 66 floors): seed requests per floor fell from 26.5 to 13.8.
+Actions held before running fell from 1,743 to 702 (the rest are end turn, map moves, rewards and the bot's own
+per-turn console command). Card plays no longer wait, except when one needs randomness partway (a Lightning target,
+a draw): 207 such freezes of about 0.3 s, roughly one card play in four. Three bot runs (Necrobinder, Defect, Silent)
+were verified by the server, and swapping two card plays inside one logged batch failed that room.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
