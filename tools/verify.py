@@ -139,7 +139,7 @@ def audit_seeds(seed_log: Path, replay_dirs: list[Path]) -> dict:
         if line.strip():
             e = json.loads(line)
             served.setdefault(e["run"], set()).add(e["k"])
-    report = {}
+    used_by_run: dict[str, set[int]] = {}
     for d in replay_dirs:
         for seg_dir in sorted(d.rglob("segments")):
             run = seg_dir.parent.name
@@ -149,15 +149,17 @@ def audit_seeds(seed_log: Path, replay_dirs: list[Path]) -> dict:
                     if line.strip() and json.loads(line).get("seed"):
                         run = json.loads(line)["seed"]
                         break
-            used: set[int] = set()
+            used = used_by_run.setdefault(run, set())
             for sidecar in seg_dir.glob("*.inputs.json"):
                 data = json.loads(sidecar.read_text(encoding="utf-8"))
                 used.update(k for k in data.get("seeds", []) if k >= 0)
                 if data.get("seedStart", -1) >= 0:
                     used.add(data["seedStart"])
-            got = served.get(run, set())
-            report[run] = {"served": len(got), "used": len(used),
-                           "unused": sorted(got - used), "neverServed": sorted(used - got)}
+    report = {}
+    for run, used in used_by_run.items():
+        got = served.get(run, set())
+        report[run] = {"served": len(got), "used": len(used),
+                       "unused": sorted(got - used), "neverServed": sorted(used - got)}
     return report
 
 

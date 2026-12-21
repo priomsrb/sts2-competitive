@@ -545,10 +545,27 @@ seeds match the .NET derivation bit for bit. The audit accounts for every seed: 
 map moves and the Continues. One extra seed requested by hand for RUN6-B, and never used, is flagged and fails
 the check.
 
-**Still a prototype.** Each seed is a blocking HTTP call on the game's main thread: instant on localhost, a stall at
-real-world latency. A real client would prefetch or run the request off-thread and hold the input until the seed
-arrives. The server trusts the run name the client sends and has no accounts, so anyone could ask for anyone's
-seeds; the design doc's per-player keys and run registration cover that.
+**Seed requests don't freeze the game.** The request goes out as the input is committed, off the main thread, and
+the seed is applied once it is needed:
+- A player action (about 90% of inputs) holds until its seed arrives. The game keeps running frames and the action
+  queue waits for it as it would for any slow action. Any other action that starts meanwhile waits too.
+- A choice inside an action: the game awaits the choice's end signal, which now also awaits the seed.
+- Other inputs (rewards, shop, rest, events, chests): the seed is applied the first time anything needs it: a number
+  drawn from one of the seeded streams, a lazy pick, a card draw, a checksum, a save, or the room's segment
+  boundary. Only then, if the answer hasn't arrived, does the main thread wait. Cosmetic randomness (screen shake,
+  VFX, sound pitch, shop chatter) uses other generators and doesn't wait.
+
+`seedserver.py --delay-ms 150` stands in for a slow network. Three ranked bot runs (Silent with 3 quit-and-continues,
+Necrobinder, Defect) used 2,605 seeds. 2,587 were applied while an action or choice held, with the game still
+running. The main thread waited 15 times, 2.2 s in all:
+- 3 Continues, which happen during loading anyway.
+- 7 chest openings, which roll their rewards at the click.
+- 5 events whose next roll or save came right after the click.
+
+All 105 checks pass, and the audit accounts for every seed across both rounds of test runs (4,315).
+
+**Still a prototype.** The server trusts the run name the client sends and has no accounts, so anyone could ask
+for anyone's seeds; the design doc's per-player keys and run registration cover that.
 
 ## Next steps
 
@@ -560,5 +577,5 @@ seeds; the design doc's per-player keys and run registration cover that.
    Next: real (non-bot) runs with the new recorder; `tools/logview.py` shows what it logs while you play.
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
-   has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, and the verifier
-   audits its log (part 9). Next: an off-thread seed client, and run registration with per-player keys.
+   has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
+   audits its log, and seed requests don't freeze the game (part 9). Next: run registration with per-player keys.

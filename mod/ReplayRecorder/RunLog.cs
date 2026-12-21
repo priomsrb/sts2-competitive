@@ -139,6 +139,7 @@ internal static class RunLog
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(rm) as RunState;
         string latest = WriteReplayPatch.Globalize(SaveManager.Instance.GetProfileScopedPath("replays/latest.mcr"));
         string archiveRoot = Path.Combine(Path.GetDirectoryName(latest)!, "archive");
+        InputSeeds.Resolve("segment end");
         string seed = state?.Rng.StringSeed ?? "unknown-seed";
         string runDir = Path.Combine(archiveRoot, WriteReplayPatch.SafeFileName(seed), "segments");
         lock (Gate)

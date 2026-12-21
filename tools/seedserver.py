@@ -67,7 +67,7 @@ class Store:
         return out
 
 
-def handler(store: Store):
+def handler(store: Store, delay: float = 0.0):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body):
             data = json.dumps(body).encode()
@@ -85,7 +85,10 @@ def handler(store: Store):
                 run = str(body["run"])
             except (ValueError, KeyError):
                 return self._send(400, {"error": "need a JSON body with run"})
-            self._send(200, store.next_seed(run, str(body.get("input", ""))))
+            answer = store.next_seed(run, str(body.get("input", "")))
+            if delay:
+                time.sleep(delay)  # testing: stand in for network latency (the seed is already logged)
+            self._send(200, answer)
 
         def do_GET(self):
             url = urlparse(self.path)
@@ -107,8 +110,9 @@ def main():
     p.add_argument("--secret", required=True)
     p.add_argument("--port", type=int, default=8770)
     p.add_argument("--log", type=Path, default=Path("seeds.jsonl"))
+    p.add_argument("--delay-ms", type=int, default=0, help="testing: wait this long before each answer, like a slow network")
     args = p.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(Store(args.secret, args.log)))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(Store(args.secret, args.log), args.delay_ms / 1000))
     print(f"seed server on http://127.0.0.1:{args.port}, log {args.log}", flush=True)
     server.serve_forever()
 

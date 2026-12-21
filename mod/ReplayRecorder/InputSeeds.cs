@@ -2,10 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Threading.Tasks;
+using Engine = Godot.Engine;
+using SceneTree = Godot.SceneTree;
 using System.Text;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Rngs;
 using MegaCrit.Sts2.Core.GameActions;
@@ -47,8 +52,11 @@ internal static class InputSeeds
 
     private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
 
-    /// <summary>Ask the seed server for the next seed of a run. Null if it can't be reached.</summary>
-    private static (int k, ulong seed)? AskServer(string runSeed, string why)
+    /// <summary>
+    /// Ask the seed server for the next seed of a run, off the main thread. k is -1 with an error if it can't be
+    /// reached. Nothing here touches the game: the answer is applied on the main thread by <see cref="Resolve"/>.
+    /// </summary>
+    private static async Task<(int k, ulong seed, string? error)> AskServerAsync(string runSeed, string why)
     {
         try
         {
@@ -57,20 +65,145 @@ internal static class InputSeeds
             {
                 Content = new System.Net.Http.StringContent(body, Encoding.UTF8, "application/json"),
             };
-            using var response = Http.Send(request);
+            using var response = await Http.SendAsync(request).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            using var stream = response.Content.ReadAsStream();
-            using var doc = System.Text.Json.JsonDocument.Parse(stream);
+            await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var doc = await System.Text.Json.JsonDocument.ParseAsync(stream).ConfigureAwait(false);
             int k = doc.RootElement.GetProperty("k").GetInt32();
             ulong seed = Convert.ToUInt64(doc.RootElement.GetProperty("seed").GetString(), 16);
-            return (k, seed);
+            return (k, seed, null);
         }
         catch (Exception e)
         {
-            Log.Error($"[{ReplayRecorderMod.Id}] seed server unreachable ({e.Message}); this input gets no fresh seed " +
-                      "and the run will not verify");
-            return null;
+            return (-1, 0, e.Message);
         }
+    }
+
+    // ---- Seeds asked for and not yet applied (server mode only), oldest first ----
+    private sealed record Asked(Task<(int k, ulong seed, string? error)> Answer, string Why, RunState State, Stopwatch Since);
+
+    private static readonly Queue<Asked> Waiting = new();
+    private static bool _resolving;
+    private static int _mainThread = -1;
+
+    /// <summary>A seed was asked for and hasn't been applied yet. Cheap: checked before every random number.</summary>
+    public static bool HasPending;
+
+    /// <summary>
+    /// The generators a seed reseeds (every run and player stream). Only a number drawn from one of these needs the
+    /// pending seed; the game's cosmetic randomness (screen shake, VFX, sound pitch, shop chatter) doesn't wait.
+    /// </summary>
+    private static readonly HashSet<MegaRandom> Seeded = new(ReferenceEqualityComparer.Instance);
+
+    public static bool IsSeeded(MegaRandom random) => Seeded.Contains(random);
+
+    private static MegaRandom Inner(Rng rng) => Traverse.Create(rng).Field("_random").GetValue<MegaRandom>();
+
+    private static void NoteSeeded(RunState state)
+    {
+        Seeded.Clear();
+        foreach (RunRngType type in Enum.GetValues<RunRngType>())
+        {
+            Seeded.Add(Inner(state.Rng.GetRng(type)));
+        }
+        foreach (Player player in state.Players)
+        {
+            foreach (PlayerRngType type in Enum.GetValues<PlayerRngType>())
+            {
+                Seeded.Add(Inner(player.PlayerRng.GetRng(type)));
+            }
+        }
+    }
+
+    /// <summary>Every seed asked for has arrived, so <see cref="Resolve"/> won't wait.</summary>
+    public static bool PendingArrived => Waiting.All(a => a.Answer.IsCompleted);
+
+    // Totals for the log: how often and how long the main thread had to wait for a seed, and how long actions and
+    // choices were held (the game kept running meanwhile).
+    public static int BlockedCount, HeldCount;
+    public static long BlockedMs, HeldMs;
+
+    /// <summary>
+    /// Apply the seeds that were asked for, in input order, before anything can see the randomness they set: a
+    /// random number, a pick, a checksum, a save, a segment boundary, or the next action. If an answer hasn't arrived
+    /// yet this waits for it, on the main thread; actions and choices avoid that by holding until it has arrived.
+    /// </summary>
+    public static void Resolve(string trigger)
+    {
+        if (!HasPending || _resolving || System.Environment.CurrentManagedThreadId != _mainThread)
+        {
+            return;
+        }
+        _resolving = true;
+        try
+        {
+            while (Waiting.Count > 0)
+            {
+                Asked asked = Waiting.Dequeue();
+                HasPending = Waiting.Count > 0;
+                if (!asked.Answer.IsCompleted)
+                {
+                    var wait = Stopwatch.StartNew();
+                    asked.Answer.Wait();
+                    BlockedCount++;
+                    BlockedMs += wait.ElapsedMilliseconds;
+                    string caller = string.Join(" < ", new StackTrace(1, false).GetFrames().Select(f => f.GetMethod())
+                        .Where(m => m?.DeclaringType != null && m.DeclaringType.Namespace?.StartsWith("Sts2Competitive") != true
+                                    && m.DeclaringType != typeof(MegaRandom) && m.DeclaringType != typeof(Rng))
+                        .Take(3).Select(m => m!.DeclaringType!.Name + "." + m.Name));
+                    Log.Info($"[{ReplayRecorderMod.Id}] blocked {wait.ElapsedMilliseconds} ms for the seed of {asked.Why} " +
+                             $"at {trigger} from {caller} (total {BlockedCount} waits, {BlockedMs} ms)");
+                }
+                var (k, seed, error) = asked.Answer.Result;
+                if (error != null)
+                {
+                    Log.Error($"[{ReplayRecorderMod.Id}] seed server unreachable ({error}); this input gets no fresh " +
+                              "seed and the run will not verify");
+                }
+                SegmentDraws.Add(k);
+                SetCurrent(k, seed);
+                Finish(asked.State, k, $"{asked.Why} (answer after {asked.Since.ElapsedMilliseconds} ms, applied at {trigger})");
+            }
+        }
+        finally
+        {
+            HasPending = Waiting.Count > 0;
+            _resolving = false;
+        }
+    }
+
+    /// <summary>Let the game run frames until every seed asked for has arrived; then apply them.</summary>
+    public static async Task WaitForSeeds(string trigger)
+    {
+        if (!PendingArrived)
+        {
+            var held = Stopwatch.StartNew();
+            SceneTree loop = (SceneTree)Engine.GetMainLoop();
+            while (!PendingArrived)
+            {
+                await loop.ToSignal(loop, SceneTree.SignalName.ProcessFrame);
+            }
+            HeldCount++;
+            HeldMs += held.ElapsedMilliseconds;
+        }
+        Resolve(trigger);
+    }
+
+    /// <summary>A player action whose seed is on its way: run it once the seed is here.</summary>
+    public static async Task HoldThenExecute(GameAction action)
+    {
+        await WaitForSeeds("held " + action.GetType().Name);
+        if (action.State is GameActionState.WaitingForExecution or GameActionState.ReadyToResumeExecuting)
+        {
+            await action.Execute();
+        }
+    }
+
+    /// <summary>A choice whose seed is on its way: what the choice leads to waits for the seed.</summary>
+    public static async Task HoldAfterChoice(Task signalled)
+    {
+        await signalled;
+        await WaitForSeeds("held choice");
     }
 
     /// <summary>The seed number of the latest input, or -1 before the run's first.</summary>
@@ -117,6 +250,7 @@ internal static class InputSeeds
         {
             return;
         }
+        _mainThread = System.Environment.CurrentManagedThreadId;
         string runSeed = state.Rng.StringSeed;
         int k;
         if (ReplayCheck.Active)
@@ -134,11 +268,10 @@ internal static class InputSeeds
         }
         else if (!string.IsNullOrEmpty(Server))
         {
-            var answer = AskServer(runSeed, why);
-            k = answer?.k ?? -1;
-            SegmentDraws.Add(k);
-            SetCurrent(k, answer?.seed ?? 0);
-            Finish(state, k, why);
+            // Ask now, apply later (Resolve): the game doesn't stop while the answer is on its way.
+            NoteSeeded(state);
+            Waiting.Enqueue(new Asked(AskServerAsync(runSeed, why), why, state, Stopwatch.StartNew()));
+            HasPending = true;
             return;
         }
         else
@@ -173,10 +306,20 @@ internal static class InputSeeds
     /// the bag gives). Picks within one input are numbered, so each gets its own stream. Null outside ranked mode or
     /// before the run's first input.
     /// </summary>
-    public static bool CanPick => Enabled && CurrentK >= 0;
+    public static bool CanPick
+    {
+        get
+        {
+            Resolve("pick");
+            return Enabled && CurrentK >= 0;
+        }
+    }
 
-    public static Rng? Pick(string what) =>
-        Enabled && CurrentK >= 0 ? new Rng(Mix(_current, $"{what}:{_subDraws++}")) : null;
+    public static Rng? Pick(string what)
+    {
+        Resolve("pick");
+        return Enabled && CurrentK >= 0 ? new Rng(Mix(_current, $"{what}:{_subDraws++}")) : null;
+    }
 
     private static void SetCurrent(string runSeed, int k) => SetCurrent(k, k >= 0 ? Derive(runSeed, k) : 0);
 
@@ -205,6 +348,7 @@ internal static class InputSeeds
     /// <summary>An RNG the game builds from the run seed (monster AI, events, encounters): mix the current seed in.</summary>
     public static Rng Remix(Rng original, string what)
     {
+        Resolve("remix " + what);
         if (!Enabled || CurrentK < 0)
         {
             return original;
@@ -218,6 +362,7 @@ internal static class InputSeeds
     /// <summary>Live: a segment starts (room entry or continue).</summary>
     public static void OnSegmentStarted()
     {
+        Resolve("segment start");
         SegmentDraws.Clear();
         SegmentStartK = CurrentK;
         SegmentStartDraw = _continueDrawPending;
@@ -232,6 +377,7 @@ internal static class InputSeeds
             return;
         }
         Advance("continue", state);
+        Resolve("continue");
         SegmentDraws.Clear();
         _continueDrawPending = true;
     }
@@ -267,6 +413,8 @@ internal static class InputSeeds
 
     public static void ResetForNewRun()
     {
+        Waiting.Clear();
+        HasPending = false;
         DrawOrder.Clear();
         CurrentK = -1;
         _current = 0;
@@ -302,12 +450,28 @@ internal static class MarkPlayerActionsPatch
 [HarmonyPatch(typeof(GameAction), nameof(GameAction.Execute))]
 internal static class SeedOnPlayerActionPatch
 {
-    private static void Prefix(GameAction __instance)
+    /// <summary>
+    /// A player action draws its seed as it starts. With a seed server, the action holds until the seed arrives (the
+    /// game keeps running frames; the action queue waits for this action as it does for any other). Any action that
+    /// starts while a seed is on its way waits for it too, so nothing runs on randomness that is about to be replaced.
+    /// </summary>
+    private static bool Prefix(GameAction __instance, ref Task __result)
     {
         if (InputSeeds.TakePlayerAction(__instance))
         {
             InputSeeds.Advance(__instance.GetType().Name);
         }
+        if (!InputSeeds.HasPending)
+        {
+            return true;
+        }
+        if (InputSeeds.PendingArrived)
+        {
+            InputSeeds.Resolve("action " + __instance.GetType().Name);
+            return true;
+        }
+        __result = InputSeeds.HoldThenExecute(__instance);
+        return false;
     }
 }
 
@@ -368,4 +532,58 @@ internal static class SeedOnChoicePatch
     };
 
     private static void Prefix(PlayerChoiceContext __instance) => InputSeeds.Advance("choice:" + __instance.GetType().Name);
+
+    /// <summary>The game awaits the signal before using the answer, so with a seed server it awaits the seed too.</summary>
+    private static void Postfix(ref Task __result)
+    {
+        if (InputSeeds.HasPending)
+        {
+            __result = InputSeeds.HoldAfterChoice(__result);
+        }
+    }
+}
+
+/// <summary>
+/// Seed server: a seed asked for but not yet applied must be applied before anything uses or records randomness.
+/// Every random number goes through one of these; one drawn from a seeded stream applies the pending seeds first,
+/// waiting on the main thread if the answer hasn't arrived.
+/// </summary>
+[HarmonyPatch]
+internal static class ResolveBeforeRandomPatch
+{
+    private static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
+        typeof(MegaRandom).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(m => m.DeclaringType == typeof(MegaRandom) && m.Name.StartsWith("Next"));
+
+    private static void Prefix(MegaRandom __instance)
+    {
+        if (InputSeeds.HasPending && InputSeeds.IsSeeded(__instance))
+        {
+            InputSeeds.Resolve("random number");
+        }
+    }
+}
+
+/// <summary>Saves and room snapshots hold the RNG state; checksums hash it; a draw reads the reshuffled pile.</summary>
+[HarmonyPatch]
+internal static class ResolveBeforeStatePatch
+{
+    private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new[]
+    {
+        // Drawing reads the draw pile's order, which each seed reshuffles.
+        AccessTools.Method(typeof(MegaCrit.Sts2.Core.Commands.CardPileCmd), nameof(MegaCrit.Sts2.Core.Commands.CardPileCmd.Draw),
+            new[] { typeof(PlayerChoiceContext), typeof(decimal), typeof(Player), typeof(bool) }),
+        AccessTools.Method(typeof(RunManager), nameof(RunManager.ToSave)),
+        AccessTools.Method(typeof(MegaCrit.Sts2.Core.Multiplayer.Game.ChecksumTracker),
+            nameof(MegaCrit.Sts2.Core.Multiplayer.Game.ChecksumTracker.GenerateChecksum),
+            new[] { typeof(string), typeof(GameAction) }),
+    };
+
+    private static void Prefix(System.Reflection.MethodBase __originalMethod)
+    {
+        if (InputSeeds.HasPending)
+        {
+            InputSeeds.Resolve(__originalMethod.Name);
+        }
+    }
 }
