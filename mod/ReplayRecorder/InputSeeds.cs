@@ -321,7 +321,14 @@ internal static class InputSeeds
         return Enabled && CurrentK >= 0 ? new Rng(Mix(_current, $"{what}:{_subDraws++}")) : null;
     }
 
-    private static void SetCurrent(string runSeed, int k) => SetCurrent(k, k >= 0 ? Derive(runSeed, k) : 0);
+    /// <summary>A seed for one pick made while the current input runs, like <see cref="Pick"/>.</summary>
+    public static ulong? PickSeed(string what)
+    {
+        Resolve("pick");
+        return Enabled && CurrentK >= 0 ? Mix(_current, $"{what}:{_subDraws++}") : null;
+    }
+
+        private static void SetCurrent(string runSeed, int k) => SetCurrent(k, k >= 0 ? Derive(runSeed, k) : 0);
 
     private static void SetCurrent(int k, ulong seed)
     {

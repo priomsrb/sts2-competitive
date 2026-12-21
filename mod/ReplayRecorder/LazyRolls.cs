@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
@@ -88,7 +89,15 @@ internal static class LazyRolls
                 allowed.Add(j);
             }
         }
-        Swap(list, at, allowed, "event");
+        // Testing: --test-prefer-event=ID takes that event next whenever the game would allow it.
+        if (MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-prefer-event") is { } prefer
+            && allowed.FirstOrDefault(j => list[j].Id.Entry == prefer, -1) is var forced and >= 0)
+        {
+            (list[at], list[forced]) = (list[forced], list[at]);
+            Log.Info($"[{ReplayRecorderMod.Id}] lazy event: test option chose {prefer}");
+            return;
+        }
+                Swap(list, at, allowed, "event");
     }
 
     private static void Swap<T>(List<T> list, int at, List<int> allowed, string what)

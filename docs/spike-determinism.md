@@ -567,6 +567,25 @@ All 105 checks pass, and the audit accounts for every seed across both rounds of
 **Still a prototype.** The server trusts the run name the client sends and has no accounts, so anyone could ask
 for anyone's seeds; the design doc's per-player keys and run registration cover that.
 
+## Part 10: the Crystal Sphere has no hidden layout
+
+The Crystal Sphere minigame places every prize (relic, potions, card rewards, gold, the curse) when it starts, and
+clicks only uncover cells, so a memory reader would know where everything is. Its own generator, which rolls what
+the prizes give, was never reseeded either. In ranked mode now (`SphereLayout.cs`), before each click takes effect,
+with that click's seed:
+- Every prize with no uncovered cell moves to a random spot among the still-hidden cells, biggest first. A prize the
+  player has seen part of stays put. If they can't all fit, they stay where they were.
+- A card prize shows its rarity only on its top row (the banner; the frame is the same for every rarity). The
+  rarities of card prizes whose top row is still hidden are shuffled among them, so a card prize's rarity is decided
+  when its top is first uncovered, even partly.
+- The minigame's generator is reseeded, so what the prizes give is rolled from the last click's seed.
+- The prize pictures under the fog move with their prizes, and card banners are repainted.
+
+**Results.** A test option, `--test-prefer-event=CRYSTAL_SPHERE`, makes ranked lazy event picks take the event
+whenever the game allows it (the verifier needs it too, to pick the same event). Two ranked bot runs, one with the
+local secret and one with the seed server at 150 ms of latency, re-laid the grid at all 6 clicks. All 68 rooms pass,
+and the replays rebuild the same layouts. Every picture ended up at its prize's cell.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
@@ -579,8 +598,4 @@ for anyone's seeds; the design doc's per-player keys and run registration cover 
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
    has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
    audits its log, and seed requests don't freeze the game (part 9). Next: run registration with per-player keys.
-7. **To do: Crystal Sphere has a hidden layout.** The minigame places every prize (relic, potions, card rewards, gold,
-   the curse) when it starts, and clicks only uncover cells, so a memory reader sees where everything is. Its own
-   generator, which rolls the rewards, isn't reseeded per click either. Fix like the draw pile: before each click,
-   move every prize with no uncovered cell to a random spot among the still-hidden cells using that click's seed,
-   keep partly seen prizes in place, and reseed the minigame's generator on every click.
+7. ~~Crystal Sphere hidden layout~~: done (part 10).

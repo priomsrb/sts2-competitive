@@ -561,7 +561,10 @@ internal static class LogSphereCellPatch
 {
     private static void Prefix(MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereCell clickedCell)
     {
-        RunLog.AddInput("sphereCell", clickedCell.X * 1000 + clickedCell.Y, $"{clickedCell.X},{clickedCell.Y}");
+        if (!SphereLayout.Clicking)
+        {
+            RunLog.AddInput("sphereCell", clickedCell.X * 1000 + clickedCell.Y, $"{clickedCell.X},{clickedCell.Y}");
+        }
     }
 }
 
