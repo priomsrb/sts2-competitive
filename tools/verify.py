@@ -126,20 +126,9 @@ class Verifier:
         return data["results"]
 
 
-def audit_seeds(seed_log: Path, replay_dirs: list[Path]) -> dict:
-    """Compare the seed server's log with the recordings.
-
-    Every seed the server handed out must be used by the recording: either drawn by an input in some room, or the
-    seed a room starts from (the run's first map move, each Continue). A seed handed out and never used means the
-    client asked for randomness it then threw away, which is how someone would fish for good outcomes. A seed the
-    recording uses that the server never handed out can't come from honest play either.
-    """
-    served: dict[str, set[int]] = {}
-    for line in seed_log.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            e = json.loads(line)
-            served.setdefault(e["run"], set()).add(e["k"])
-    used_by_run: dict[str, set[int]] = {}
+def run_segment_dirs(replay_dirs: list[Path]) -> list[tuple[str, Path]]:
+    """Each recorded run's segments folder, with the run's seed (from segments.jsonl, else the folder name)."""
+    out = []
     for d in replay_dirs:
         for seg_dir in sorted(d.rglob("segments")):
             run = seg_dir.parent.name
@@ -149,12 +138,67 @@ def audit_seeds(seed_log: Path, replay_dirs: list[Path]) -> dict:
                     if line.strip() and json.loads(line).get("seed"):
                         run = json.loads(line)["seed"]
                         break
-            used = used_by_run.setdefault(run, set())
-            for sidecar in seg_dir.glob("*.inputs.json"):
-                data = json.loads(sidecar.read_text(encoding="utf-8"))
-                used.update(k for k in data.get("seeds", []) if k >= 0)
-                if data.get("seedStart", -1) >= 0:
-                    used.add(data["seedStart"])
+            out.append((run, seg_dir))
+    return out
+
+
+def server_get(server: str, path: str, admin_token: str | None = None):
+    import urllib.request
+    req = urllib.request.Request(server.rstrip("/") + path, headers={"X-Admin": admin_token} if admin_token else {})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read())
+
+
+def fetch_secrets(server: str, admin_token: str | None, replay_dirs: list[Path], out: Path) -> dict:
+    """Each run's secret from the server, checked against the commitment it published when the run was registered."""
+    import hashlib
+    import urllib.parse
+    secrets, report = {}, {}
+    for run, _ in run_segment_dirs(replay_dirs):
+        if run in secrets:
+            continue
+        try:
+            secret = server_get(server, "/secret?run=" + urllib.parse.quote(run), admin_token)["secret"]
+            log = server_get(server, "/log?run=" + urllib.parse.quote(run))
+        except Exception as e:  # noqa: BLE001 - reported per run
+            report[run] = f"no secret ({e})"
+            continue
+        commitment = next((e.get("commitment") for e in log if e.get("type") == "register"), None)
+        ok = commitment == hashlib.sha256(secret.encode()).hexdigest()
+        report[run] = "secret matches its commitment" if ok else "SECRET DOES NOT MATCH ITS COMMITMENT"
+        secrets[run] = secret
+    out.write_text(json.dumps(secrets), encoding="utf-8")
+    return report
+
+
+def audit_seeds(seed_log: Path | None, replay_dirs: list[Path], server: str | None = None) -> dict:
+    """Compare the seed server's log with the recordings.
+
+    Every seed the server handed out must be used by the recording: either drawn by an input in some room, or the
+    seed a room starts from (the run's first map move, each Continue). A seed handed out and never used means the
+    client asked for randomness it then threw away, which is how someone would fish for good outcomes. A seed the
+    recording uses that the server never handed out can't come from honest play either.
+    """
+    runs = run_segment_dirs(replay_dirs)
+    entries = []
+    if seed_log is not None:
+        entries = [json.loads(line) for line in seed_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    elif server:
+        import urllib.parse
+        for run in {r for r, _ in runs}:
+            entries += server_get(server, "/log?run=" + urllib.parse.quote(run))
+    served: dict[str, set[int]] = {}
+    for e in entries:
+        if e.get("type", "seed") == "seed":
+            served.setdefault(e["run"], set()).add(e["k"])
+    used_by_run: dict[str, set[int]] = {}
+    for run, seg_dir in runs:
+        used = used_by_run.setdefault(run, set())
+        for sidecar in seg_dir.glob("*.inputs.json"):
+            data = json.loads(sidecar.read_text(encoding="utf-8"))
+            used.update(k for k in data.get("seeds", []) if k >= 0)
+            if data.get("seedStart", -1) >= 0:
+                used.add(data["seedStart"])
     report = {}
     for run, used in used_by_run.items():
         got = served.get(run, set())
@@ -183,6 +227,9 @@ def main() -> int:
                         help="testing: kill the game 1 s into the first attempt of fight N (1-based)")
     parser.add_argument("--seed-log", type=Path, metavar="JSONL",
                         help="ranked runs: the seed server's log, to check every seed it handed out was used")
+    parser.add_argument("--seed-server", metavar="URL",
+                        help="ranked runs: fetch each run's secret (and, without --seed-log, its seed log) from the server")
+    parser.add_argument("--admin-token", help="with --seed-server: lets it reveal secrets of runs still in progress")
     args = parser.parse_args()
 
     replays = sorted(p for d in args.replay_dirs for p in d.rglob("*.mcr")
@@ -194,9 +241,9 @@ def main() -> int:
         replays = [p for p in replays if str(p.resolve()) in failed]
         print(f"re-checking {len(replays)} replay(s) that weren't ok in {args.only_failed}", flush=True)
     if not replays:
-        if args.seed_log and args.only_failed:
+        if (args.seed_log or args.seed_server) and args.only_failed:
             # Nothing to re-check, but the seed audit still applies.
-            report = audit_seeds(args.seed_log, args.replay_dirs)
+            report = audit_seeds(args.seed_log, args.replay_dirs, args.seed_server)
             for run, a in report.items():
                 print(f"seed audit {run}: {a['served']} served, {a['used']} used"
                       + (f", UNUSED {a['unused'][:10]}" if a["unused"] else "")
@@ -205,6 +252,12 @@ def main() -> int:
         print("no replays found", file=sys.stderr)
         return 2
     work = args.work or Path(tempfile.mkdtemp(prefix="sts2-verify-"))
+    if args.seed_server:
+        work.mkdir(parents=True, exist_ok=True)
+        secrets_file = (work / "ranked-secrets.json").resolve()
+        for run, status in fetch_secrets(args.seed_server, args.admin_token, args.replay_dirs, secrets_file).items():
+            print(f"run {run}: {status}", flush=True)
+        args.game_arg.append(f"--ranked-secrets={secrets_file}")
     verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate, args.game_arg)
 
     results = []
@@ -250,8 +303,8 @@ def main() -> int:
     summary = {"replays": len(results), "statuses": counts, "seconds": total, "gameStarts": verifier.starts,
                "retried": sum(1 for r in results if len(r.get("attempts", [])) > 1), "results": results}
     seeds_ok = True
-    if args.seed_log:
-        summary["seedAudit"] = audit_seeds(args.seed_log, args.replay_dirs)
+    if args.seed_log or args.seed_server:
+        summary["seedAudit"] = audit_seeds(args.seed_log, args.replay_dirs, args.seed_server)
         for run, a in summary["seedAudit"].items():
             bad = a["unused"] or a["neverServed"]
             seeds_ok &= not bad

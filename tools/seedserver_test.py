@@ -1,0 +1,166 @@
+"""Tests for tools/seedserver.py: run with  python tools/seedserver_test.py
+
+Starts a server on a free port with a temporary log and checks what it accepts and refuses.
+"""
+import base64
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+sys.path.insert(0, str(Path(__file__).parent))
+import seedserver  # noqa: E402
+
+
+class Account:
+    def __init__(self):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.id = base64.b64encode(self.key.public_key().public_bytes(
+            Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).decode()
+
+    def sign(self, raw: bytes) -> str:
+        return base64.b64encode(self.key.sign(raw, ec.ECDSA(hashes.SHA256()))).decode()
+
+
+class SeedServerTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.log = Path(self.dir) / "seeds.jsonl"
+        self.start()
+
+    def start(self):
+        self.store = seedserver.Store("master", self.log)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), seedserver.handler(self.store, admin_token="admin"))
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def post(self, account: Account, body: dict, signer: Account | None = None, raw: bytes | None = None):
+        raw = raw if raw is not None else json.dumps(body).encode()
+        req = urllib.request.Request(self.url + "/" + body["op"], data=raw, method="POST", headers={
+            "X-Account": account.id, "X-Signature": (signer or account).sign(raw), "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def get(self, path: str, admin: bool = False):
+        req = urllib.request.Request(self.url + path, headers={"X-Admin": "admin"} if admin else {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def register(self, account: Account):
+        return self.post(account, {"op": "register", "nonce": os.urandom(16).hex()})
+
+    def test_honest_run(self):
+        a = Account()
+        code, reg = self.register(a)
+        self.assertEqual(code, 200)
+        run = reg["run"]
+        self.assertEqual(len(run), 12)
+        seeds = []
+        for k in range(3):
+            code, ans = self.post(a, {"op": "seed", "run": run, "k": k, "input": f"input {k}"})
+            self.assertEqual(code, 200, ans)
+            seeds.append(ans["seed"])
+        self.assertEqual(self.get(f"/secret?run={run}")[0], 403, "secret hidden while the run is active")
+        code, fin = self.post(a, {"op": "finish", "run": run, "k": 3, "result": "loss"})
+        self.assertEqual(code, 200, fin)
+        secret = fin["secret"]
+        # Anyone can now check the run: the secret matches the commitment and gives the same seeds.
+        import hashlib
+        self.assertEqual(hashlib.sha256(secret.encode()).hexdigest(), reg["commitment"])
+        self.assertEqual(seeds, [f"{seedserver.derive(secret, run, k):016x}" for k in range(3)])
+        self.assertEqual(self.get(f"/secret?run={run}"), (200, {"secret": secret}))
+        self.assertEqual(self.get("/runs")[1][run]["result"], "loss")
+
+    def test_forged_signature(self):
+        a, b = Account(), Account()
+        code, ans = self.post(a, {"op": "register", "nonce": os.urandom(16).hex()}, signer=b)
+        self.assertEqual(code, 401, ans)
+
+    def test_tampered_body(self):
+        a = Account()
+        _, reg = self.register(a)
+        signed = json.dumps({"op": "seed", "run": reg["run"], "k": 0, "input": "x"}).encode()
+        req = urllib.request.Request(self.url + "/seed", method="POST",
+                                     data=signed.replace(b'"k": 0', b'"k": 1'),
+                                     headers={"X-Account": a.id, "X-Signature": a.sign(signed)})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        self.assertEqual(e.exception.code, 401)
+
+    def test_other_accounts_run(self):
+        a, b = Account(), Account()
+        _, reg = self.register(a)
+        self.assertEqual(self.post(b, {"op": "seed", "run": reg["run"], "k": 0, "input": "x"})[0], 403)
+        self.assertEqual(self.post(b, {"op": "finish", "run": reg["run"], "k": 0, "result": "loss"})[0], 403,
+                         "nobody can add a loss to someone else's record")
+
+    def test_replayed_request(self):
+        a = Account()
+        _, reg = self.register(a)
+        body = {"op": "seed", "run": reg["run"], "k": 0, "input": "x"}
+        self.assertEqual(self.post(a, body)[0], 200)
+        self.assertEqual(self.post(a, body)[0], 409, "a request seen before can't be sent again")
+
+    def test_out_of_order_requests_wait(self):
+        a = Account()
+        _, reg = self.register(a)
+        results = {}
+        later = threading.Thread(target=lambda: results.update(
+            k1=self.post(a, {"op": "seed", "run": reg["run"], "k": 1, "input": "second"})))
+        later.start()
+        threading.Event().wait(0.3)
+        results["k0"] = self.post(a, {"op": "seed", "run": reg["run"], "k": 0, "input": "first"})
+        later.join(5)
+        self.assertEqual(results["k0"][0], 200)
+        self.assertEqual(results["k1"][0], 200)
+        log = [e for e in self.store.entries(reg["run"]) if e["type"] == "seed"]
+        self.assertEqual([e["input"] for e in log], ["first", "second"])
+
+    def test_one_active_run(self):
+        a = Account()
+        _, reg = self.register(a)
+        self.assertEqual(self.register(a)[0], 409)
+        self.post(a, {"op": "finish", "run": reg["run"], "k": 0, "result": "win"})
+        self.assertEqual(self.register(a)[0], 200, "a new run once the last one is finished")
+
+    def test_replayed_registration(self):
+        a = Account()
+        body = {"op": "register", "nonce": os.urandom(16).hex()}
+        _, reg = self.post(a, body)
+        self.post(a, {"op": "finish", "run": reg["run"], "k": 0, "result": "loss"})
+        self.assertEqual(self.post(a, body)[0], 409)
+
+    def test_status_and_restart(self):
+        a = Account()
+        _, reg = self.register(a)
+        for k in range(2):
+            self.post(a, {"op": "seed", "run": reg["run"], "k": k, "input": "x"})
+        self.tearDown()
+        self.start()  # same log
+        self.assertEqual(self.post(a, {"op": "status", "run": reg["run"]}), (200, {"next": 2, "active": True}))
+        self.assertEqual(self.post(a, {"op": "seed", "run": reg["run"], "k": 2, "input": "x"})[0], 200)
+        self.assertEqual(self.get(f"/secret?run={reg['run']}", admin=True)[0], 200, "the verifier may look early")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

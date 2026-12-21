@@ -88,7 +88,9 @@ Ranked randomness prototype: `--ranked-secret=S` (on the bot and on the verifier
 fresh seed, `HMAC(S, runSeed|k)` for a per-run counter `k`, and reseeds the game's RNG streams from it. Segments record
 which `k` each input drew; checking with any other secret goes off course at the first input. With `--ranked-server=URL` instead, the game gets each seed from
 `tools/seedserver.py` and never holds the secret; `verify.py --seed-log` then checks that every seed the server handed
-out was used. See parts 8 and 9 of `docs/spike-determinism.md`.
+out was used. The server also registers each ranked run (it picks the seed) for an account key the mod makes
+on first launch, and reveals the run's secret when it ends; `verify.py --seed-server URL` fetches the secrets. See
+parts 8, 9 and 11 of `docs/spike-determinism.md`.
 
 Both tools start the game with `--force-steam=off`, and the mod blocks Steam Cloud writes and Steam stat updates
 while a check or bot run is active, so test games never touch the player's Steam account.

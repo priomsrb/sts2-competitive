@@ -564,8 +564,7 @@ running. The main thread waited 15 times, 2.2 s in all:
 
 All 105 checks pass, and the audit accounts for every seed across both rounds of test runs (4,315).
 
-**Still a prototype.** The server trusts the run name the client sends and has no accounts, so anyone could ask
-for anyone's seeds; the design doc's per-player keys and run registration cover that.
+**Accounts and registration** came next (part 11).
 
 ## Part 10: the Crystal Sphere has no hidden layout
 
@@ -586,6 +585,35 @@ whenever the game allows it (the verifier needs it too, to pick the same event).
 local secret and one with the seed server at 150 ms of latency, re-laid the grid at all 6 clicks. All 68 rooms pass,
 and the replays rebuild the same layouts. Every picture ended up at its prize's cell.
 
+## Part 11: accounts and run registration
+
+Following the design doc, the prototype server (`tools/seedserver.py`) now knows who is playing.
+- **Accounts:** on first launch the mod makes an ECDSA P-256 key pair in the game's user folder
+  (`RankedAccount.cs`); no login. The public key is the account. Every request is signed with the private key, and
+  the server accepts a request about a run only from the account that registered it, so nobody can add runs or
+  losses to someone else's record.
+- **Registration:** a ranked single-player run registers as it begins. The server picks the run's seed (so nobody
+  can choose a seed whose map they already know), derives the run's own secret from its master secret, and
+  publishes the secret's hash. An account has at most one active run.
+- **Seed requests** carry their number. The server serves only the next one, so a captured request can't be sent
+  again; one that arrives ahead of an earlier one (the game asks without waiting) waits for it.
+- **Continue** asks the server where the run's count stands. **The run's end** is reported with its result, and the
+  server answers with the run's secret, which is then public: anyone can check it against the published hash and
+  re-derive every seed.
+- **The verifier** (`verify.py --seed-server URL`) fetches each run's secret, checks it against the hash, passes the
+  secrets to the game (`--ranked-secrets=FILE`), and audits the server's log for the run. Secrets of runs still in
+  progress need the server's admin token.
+
+**Results.** `tools/seedserver_test.py` (9 tests) checks the server's rules: an honest run's secret matches its
+hash and re-derives its seeds; forged signatures, edited bodies, another account's run, replayed requests and
+registrations, and a second active run are refused; requests out of order wait; the server keeps everything across
+a restart. Two ranked bot runs with 150 ms of latency (Silent with 2 quit-and-continues, Necrobinder) registered,
+played the server's seeds (1,912 in all), and reported their losses. Both secrets match their hashes, all 70 rooms
+pass, and the audit accounts for every seed.
+
+**Still a prototype.** No display names, Steam verification, key backup or multi-device yet; registration and
+Continue wait for the server (they are loads anyway); and the server is a single local process with a log file.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
@@ -597,5 +625,6 @@ and the replays rebuild the same layouts. Every picture ended up at its prize's 
 5. ~~Clock-RNG probe on whole runs~~: done (part 5).
 6. **Ranked randomness:** per-input seeds work and verify (part 8). Choices inside actions draw seeds too, and the draw pile
    has no hidden order, and hidden run-start rolls are made when used. A local seed server holds the secret, the verifier
-   audits its log, and seed requests don't freeze the game (part 9). Next: run registration with per-player keys.
+   audits its log, and seed requests don't freeze the game (part 9). Accounts and run registration work (part 11).
+   Next: the server streams and keeps each run's inputs, so Continue rebuilds from the server's log.
 7. ~~Crystal Sphere hidden layout~~: done (part 10).

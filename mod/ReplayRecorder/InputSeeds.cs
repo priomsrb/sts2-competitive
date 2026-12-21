@@ -39,39 +39,50 @@ internal static class InputSeeds
 {
     public static string? Secret => CommandLineHelper.GetValue("ranked-secret");
 
+    private static Dictionary<string, string>? _secrets;
+
+    /// <summary>
+    /// The verifier's secrets: each ranked run has its own, which the server reveals when the run is finished.
+    /// --ranked-secrets=FILE is a JSON object of run seed to secret; --ranked-secret is used for runs not in it.
+    /// </summary>
+    private static string SecretFor(string runSeed)
+    {
+        if (_secrets == null)
+        {
+            _secrets = new Dictionary<string, string>();
+            if (CommandLineHelper.GetValue("ranked-secrets") is { } file && System.IO.File.Exists(file))
+            {
+                _secrets = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(System.IO.File.ReadAllText(file))
+                           ?? new Dictionary<string, string>();
+            }
+        }
+        return _secrets.TryGetValue(runSeed, out string? secret) ? secret : Secret ?? "";
+    }
+
     /// <summary>
     /// Address of the seed server (tools/seedserver.py). Live play with a server never holds the secret: it asks the
     /// server for each seed. Without one, a secret on the command line stands in for the server (test runs).
     /// </summary>
     public static string? Server => CommandLineHelper.GetValue("ranked-server");
 
-    public static bool Enabled => !string.IsNullOrEmpty(Secret) || !string.IsNullOrEmpty(Server);
+    public static bool Enabled => !string.IsNullOrEmpty(Secret) || !string.IsNullOrEmpty(Server)
+                                  || !string.IsNullOrEmpty(CommandLineHelper.GetValue("ranked-secrets"));
 
     // ---- The in-process server stand-in (no --ranked-server): one counter per run, for the life of the process. ----
     private static readonly Dictionary<string, int> ServerCounters = new();
 
-    private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
 
     /// <summary>
     /// Ask the seed server for the next seed of a run, off the main thread. k is -1 with an error if it can't be
     /// reached. Nothing here touches the game: the answer is applied on the main thread by <see cref="Resolve"/>.
     /// </summary>
-    private static async Task<(int k, ulong seed, string? error)> AskServerAsync(string runSeed, string why)
+    private static async Task<(int k, ulong seed, string? error)> AskServerAsync(string runSeed, int k, string why)
     {
         try
         {
-            string body = System.Text.Json.JsonSerializer.Serialize(new { run = runSeed, input = why });
-            using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, Server!.TrimEnd('/') + "/seed")
-            {
-                Content = new System.Net.Http.StringContent(body, Encoding.UTF8, "application/json"),
-            };
-            using var response = await Http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            using var doc = await System.Text.Json.JsonDocument.ParseAsync(stream).ConfigureAwait(false);
-            int k = doc.RootElement.GetProperty("k").GetInt32();
-            ulong seed = Convert.ToUInt64(doc.RootElement.GetProperty("seed").GetString(), 16);
-            return (k, seed, null);
+            var answer = await RankedAccount.PostAsync("seed", new { op = "seed", run = runSeed, k, input = why })
+                .ConfigureAwait(false);
+            return (answer.GetProperty("k").GetInt32(), Convert.ToUInt64(answer.GetProperty("seed").GetString(), 16), null);
         }
         catch (Exception e)
         {
@@ -226,7 +237,7 @@ internal static class InputSeeds
 
     public static ulong Derive(string runSeed, int k)
     {
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(Secret ?? ""));
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(SecretFor(runSeed)));
         byte[] mac = hmac.ComputeHash(Encoding.UTF8.GetBytes($"{runSeed}|{k}"));
         return BitConverter.ToUInt64(mac, 0);
     }
@@ -270,7 +281,8 @@ internal static class InputSeeds
         {
             // Ask now, apply later (Resolve): the game doesn't stop while the answer is on its way.
             NoteSeeded(state);
-            Waiting.Enqueue(new Asked(AskServerAsync(runSeed, why), why, state, Stopwatch.StartNew()));
+            // Seeds are numbered by the client too, so a request can't be replayed; the server checks the number.
+            Waiting.Enqueue(new Asked(AskServerAsync(runSeed, RankedAccount.NextK++, why), why, state, Stopwatch.StartNew()));
             HasPending = true;
             return;
         }
@@ -382,6 +394,10 @@ internal static class InputSeeds
         if (!Enabled || ReplayCheck.Active)
         {
             return;
+        }
+        if (!string.IsNullOrEmpty(Server))
+        {
+            RankedAccount.Resume(state.Rng.StringSeed);
         }
         Advance("continue", state);
         Resolve("continue");
