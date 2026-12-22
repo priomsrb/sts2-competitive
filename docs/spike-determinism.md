@@ -816,6 +816,12 @@ quits after every input of the event and once in any fight it starts; each run i
 passed. On the build with the fixes below, 49 passed: Punch Off crashes the headless game, and 6 events never came
 up for the bot (Unrest Site, Trash Heap, Colorful Philosophers, Zen Weaver, Reflections, Relic Trader).
 
+Then all 7 passed. Punch Off's brawl loops forever on skipped waits, which froze headless verifiers; verifiers and bots
+now skip it (and the transform preview's card cycling, the one other loop like it). Three events are locked behind
+timeline epochs a fresh profile lacks (Trash Heap, Reflections, Colorful Philosophers), so sweep runs reveal them;
+Unrest Site (70% HP or less) and Relic Trader (5 tradable relics) get recorded console commands at a fight's start;
+Zen Weaver's earlier miss was a bot failure; and the test option now also takes an event the game had passed over.
+
 ## Part 16: holes found while testing quits and picks
 
 - **Picks drew no seed of their own.** Relic and event screens (New Leaf's transform, an event's card pick) don't
