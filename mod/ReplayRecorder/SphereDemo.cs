@@ -28,7 +28,7 @@ namespace Sts2Competitive.ReplayRecorder;
 /// Only the picture is a demo. The clicks are the ranked ones: <see cref="SphereLayout"/> rolls the layout at each click.
 /// The arrangements shown come from their own generator, follow the same rules and never decide anything.
 /// </para>
-/// F9 starts a new sphere.
+/// F9 starts a new sphere; F10 hides the faded prizes (the game then looks as usual) or shows them again.
 /// </summary>
 internal static class SphereDemo
 {
@@ -62,6 +62,8 @@ internal static class SphereDemo
     private static Stage _stage;
     private static ulong _nextTry;
     private static bool _f9;
+    private static bool _f10;
+    private static bool _hideGhosts;
     private static object? _lastEvent;
 
     private static void Drive()
@@ -69,6 +71,13 @@ internal static class SphereDemo
         bool f9 = Input.IsPhysicalKeyPressed(Key.F9);
         bool pressed = f9 && !_f9;
         _f9 = f9;
+        bool f10 = Input.IsPhysicalKeyPressed(Key.F10);
+        if (f10 && !_f10)
+        {
+            _hideGhosts = !_hideGhosts;
+            Log.Info($"[{ReplayRecorderMod.Id}] sphere demo: faded prizes {(_hideGhosts ? "hidden" : "shown")}");
+        }
+        _f10 = f10;
         ulong now = Time.GetTicksMsec();
         if (pressed)
         {
@@ -89,7 +98,7 @@ internal static class SphereDemo
         }
     }
 
-    public static void Again()
+    private static void Again()
     {
         if (_stage == Stage.Playing)
         {
@@ -192,6 +201,7 @@ internal static class SphereDemo
             cells.MoveChild(_ghosts, 0);
             uncovered = true;
         }
+        _ghosts!.Visible = !_hideGhosts;
         if (!uncovered && now < _nextShift)
         {
             return;

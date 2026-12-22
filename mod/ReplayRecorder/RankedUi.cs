@@ -162,6 +162,14 @@ internal static class UiTest
     public static bool Visible<T>() where T : CanvasItem =>
         Walk(((SceneTree)Engine.GetMainLoop()).Root).OfType<T>().Any(n => n.IsVisibleInTree());
 
+    private static async void PressKey(Key key)
+    {
+        Input.ParseInputEvent(new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true });
+        await System.Threading.Tasks.Task.Delay(100);
+        Callable.From(() => Input.ParseInputEvent(
+            new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = false })).CallDeferred();
+    }
+
     public static void Do(string step)
     {
         var menu = NGame.Instance!.MainMenu;
@@ -177,7 +185,8 @@ internal static class UiTest
             case "embark":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>(), "_embarkButton"));
                 break;
-            case "sphere-new": SphereDemo.Again(); break;
+            case "f9": PressKey(Key.F9); break;
+            case "f10": PressKey(Key.F10); break;
             case "sphere":
                 // Uncover around a hidden cell in the middle, as a click does.
                 var sphere = SphereLayout.Screen!;

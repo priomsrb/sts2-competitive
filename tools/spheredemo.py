@@ -4,7 +4,7 @@
 
 Starts the pinned game (game-ref/v0.111.1) in a throwaway profile, begins a run and opens the Crystal Sphere with six
 clicks. The faded prizes over the fog are arrangements that are still possible, a new one every half second; each click
-rolls the real layout, as in a ranked run. F9 starts a new sphere. No server is needed and nothing is uploaded: your
+rolls the real layout, as in a ranked run. F9 starts a new sphere, F10 hides or shows the faded prizes. No server is needed and nothing is uploaded: your
 ranked profile (play/appdata) is only read, for the settings and unlocks.
 """
 from __future__ import annotations
