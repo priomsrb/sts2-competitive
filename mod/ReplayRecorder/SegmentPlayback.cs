@@ -54,6 +54,27 @@ internal static class SegmentPlayback
         LastInputError = null;
     }
 
+    /// <summary>The rewards screen's button for this reward, if the screen shows it.</summary>
+    private static MegaCrit.Sts2.Core.Nodes.Rewards.NRewardButton? RewardButton(SceneTree tree, Reward reward)
+    {
+        var stack = new Stack<Node>();
+        stack.Push(tree.Root);
+        while (stack.Count > 0)
+        {
+            Node node = stack.Pop();
+            if (node is MegaCrit.Sts2.Core.Nodes.Rewards.NRewardButton button && ReferenceEquals(button.Reward, reward)
+                && GodotObject.IsInstanceValid(button) && button.IsInsideTree())
+            {
+                return button;
+            }
+            foreach (Node child in node.GetChildren())
+            {
+                stack.Push(child);
+            }
+        }
+        return null;
+    }
+
     public static async Task PlayInput(RunManager rm, SceneTree tree, RunInput input)
     {
         await Settle(rm, tree);
@@ -78,6 +99,13 @@ internal static class SegmentPlayback
                 if (reward.GetType().Name != input.Key)
                 {
                     throw new InvalidOperationException($"reward {input.Index} is {reward.GetType().Name}, recorded {input.Key}");
+                }
+                if (!ReplayCheck.Active && RewardButton(tree, reward) is { } rewardButton)
+                {
+                    // Live (Continue playing a quit room back): through the reward's button, as a click does, so the
+                    // reward leaves the screen. Taken directly, it stayed there and could be taken a second time.
+                    TaskHelper.RunSafely((Task)AccessTools.Method(rewardButton.GetType(), "GetReward").Invoke(rewardButton, null)!);
+                    break;
                 }
                 TaskHelper.RunSafely(rm.RewardsSetSynchronizer.SelectLocalReward(reward));
                 break;

@@ -214,9 +214,16 @@ internal static class RoomResume
         RunState? state = RunManager.Instance.DebugOnlyGetState();
         if (!string.IsNullOrEmpty(InputSeeds.Server))
         {
+            // The seeds drawn since the save include those of any room quit earlier that started before the save
+            // and so wasn't resumed (it was quit after the fight's save, then played again from it): only the quit
+            // room's own seeds are its to replay.
+            var own = new HashSet<int>(quit.Draws);
             foreach (var (k, seed, input) in ServerSaves.LoadedSince)
             {
-                Seeds.Enqueue((k, seed, input));
+                if (own.Count == 0 || own.Contains(k))
+                {
+                    Seeds.Enqueue((k, seed, input));
+                }
             }
         }
         else if (state != null)

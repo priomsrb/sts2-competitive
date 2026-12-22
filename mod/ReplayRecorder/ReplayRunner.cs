@@ -67,6 +67,7 @@ internal static class ReplayRunner
             await ReplayEventChoices(rm, tree, eventChoices);
         }
         int nextInput = 0;
+        GameAction? lastEnqueued = null;
 
         int? roundAtEndTurn = null;
         bool verbose = MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("replay-verbose");
@@ -77,6 +78,19 @@ internal static class ReplayRunner
         }
         for (int pos = 0; pos <= replay.events.Count; pos++)
         {
+            if (inputs != null && nextInput < inputs.Count && inputs[nextInput].Pos <= pos && lastEnqueued != null)
+            {
+                // An input recorded after N events came after those events had run, not just been queued: a bot's
+                // or player's action queued during the enemy turn runs only once the next turn starts, and an input
+                // played before it would take its seed. (Not while it waits on a choice: the input may be the answer.)
+                var waitStart = DateTime.UtcNow;
+                while (lastEnqueued.State is GameActionState.None or GameActionState.WaitingForExecution
+                           or GameActionState.Executing or GameActionState.ReadyToResumeExecuting
+                       && (DateTime.UtcNow - waitStart).TotalSeconds < 10)
+                {
+                    await Frame(tree);
+                }
+            }
             while (inputs != null && nextInput < inputs.Count && inputs[nextInput].Pos <= pos)
             {
                 await SegmentPlayback.PlayInput(rm, tree, inputs[nextInput++]);
@@ -121,6 +135,7 @@ internal static class ReplayRunner
                     }
                     int actBefore = runState.CurrentActIndex;
                     rm.ActionQueueSet.EnqueueWithoutSynchronizing(action);
+                    lastEnqueued = action;
                     if (action is EndPlayerTurnAction || action is ReadyToBeginEnemyTurnAction)
                     {
                         // The executor may be idle for a moment before it picks the action up, and an idle executor

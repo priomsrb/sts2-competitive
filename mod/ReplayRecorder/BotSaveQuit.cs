@@ -32,19 +32,64 @@ namespace Sts2Competitive.ReplayRecorder;
 /// <item><c>fight@F</c>: during the fight, after the first turn ends.</item>
 /// <item><c>rewards@F</c>: on the rewards screen after winning, before taking anything.</item>
 /// <item><c>map@F</c>: after the room is done, before picking the next room.</item>
+/// <item><c>taken@F:N</c>: on a won fight's rewards screen, right after the Nth reward taken (counting on across a
+/// Continue; rewards played back on Continue don't count).</item>
 /// <item><c>room@F</c> or <c>room@F:N</c>: in a room that isn't a fight (event, rest site, shop, treasure), right after
 /// its Nth input (default 1: the first option, purchase or tile), before the room is done.</item>
 /// </list>
 /// Each point quits once.
+/// <para>
+/// <c>--bot-sweep-event=ID@ACT</c> tests one event (ACT <c>1U</c>: act 1 in the Underdocks): the bot jumps to act ACT (a recorded <c>act</c> console command),
+/// heads for "?" rooms, and (with <c>--test-prefer-event=ID</c>) gets the event at the first chance. In it, it saves
+/// and quits after every input, and once during a fight the event starts. When it leaves the event room, or the act
+/// ends without it, it abandons the run.
+/// </para>
 /// </summary>
 internal static class BotSaveQuit
 {
+    /// <summary>The event under test and its act (1-based), or null.</summary>
+    public static (string id, int act)? Sweep
+    {
+        get
+        {
+            string? v = CommandLineHelper.GetValue("bot-sweep-event");
+            if (string.IsNullOrEmpty(v))
+            {
+                return null;
+            }
+            var parts = v.Split('@');
+            return (parts[0].ToUpperInvariant(), parts.Length > 1 && int.TryParse(parts[1].TrimEnd('U', 'u'), out int a) ? a : 1);
+        }
+    }
+
+    /// <summary>The event under test was entered (its room, or a fight it started, is the current room).</summary>
+    public static bool InSweepEvent()
+    {
+        var state = RunManager.Instance.DebugOnlyGetState();
+        return Sweep is { } sweep && state != null
+               && (state.CurrentRoom as EventRoom ?? state.BaseRoom as EventRoom)?.CanonicalEvent.Id.Entry == sweep.id;
+    }
+
+    public static bool SweepEventSeen;
+    private static bool _sweepFightQuit;
+
+    /// <summary>During the event's own fight: quit once (after the first turn), to test a fight started by it.</summary>
+    public static bool DueSweepFight()
+    {
+        if (_sweepFightQuit || !InSweepEvent())
+        {
+            return false;
+        }
+        _sweepFightQuit = true;
+        return true;
+    }
+
     private static readonly HashSet<string> Done = new();
 
     private static IEnumerable<string> Spec =>
         (CommandLineHelper.GetValue("bot-save-quit") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    public static bool Active => Spec.Any();
+    public static bool Active => Spec.Any() || Sweep != null;
 
     /// <summary>Cancels the bot's room step when a <c>room@</c> point is reached.</summary>
     public static CancellationTokenSource? Interrupt;
@@ -53,12 +98,53 @@ internal static class BotSaveQuit
     private static int _roomInputs;
 
     /// <summary>An input was made (see <see cref="RunLog.AddInput"/>): a <c>room@</c> point may be due.</summary>
+    private static int _rewardFloor = -1;
+    private static int _rewardsTaken;
+
     public static void OnInput(string kind)
     {
         var state = RunManager.Instance.DebugOnlyGetState();
-        if (!Active || RoomResume.Busy || Interrupt == null || state?.CurrentRoom == null
-            || state.CurrentRoom.RoomType is RoomType.Monster or RoomType.Elite or RoomType.Boss)
+        if (!Active || RoomResume.Busy || Interrupt == null || state?.CurrentRoom == null)
         {
+            return;
+        }
+        if (Sweep != null)
+        {
+            if (!InSweepEvent())
+            {
+                return;
+            }
+            SweepEventSeen = true;
+            // After every input of the event (inputs played back on Continue don't count).
+            _roomInputs++;
+            if (Done.Add($"sweep:{_roomInputs}"))
+            {
+                Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: quitting after input {_roomInputs} ({kind}) of {Sweep.Value.id}");
+                Interrupted = true;
+                CancellationTokenSource sweepCts = Interrupt;
+                Callable.From(() => sweepCts.Cancel()).CallDeferred();
+            }
+            return;
+        }
+        if (state.CurrentRoom.RoomType is RoomType.Monster or RoomType.Elite or RoomType.Boss)
+        {
+            if (kind != "reward")
+            {
+                return;
+            }
+            if (state.TotalFloor != _rewardFloor)
+            {
+                _rewardFloor = state.TotalFloor;
+                _rewardsTaken = 0;
+            }
+            string taken = $"taken@{state.TotalFloor}:{++_rewardsTaken}";
+            if (Spec.Contains(taken) && Done.Add(taken))
+            {
+                Log.Info($"[{ReplayRecorderMod.Id}] bot: quitting after reward {_rewardsTaken} on floor {state.TotalFloor}");
+                Interrupted = true;
+                CancellationTokenSource rewardCts = Interrupt;
+                Callable.From(() => rewardCts.Cancel()).CallDeferred();
+            }
             return;
         }
         if (state.TotalFloor != _roomFloor)
@@ -192,6 +278,11 @@ internal static class BotRunLoopPatch
         SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Regent1Epoch>(), EpochState.Revealed);
         SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Defect1Epoch>(), EpochState.Revealed);
         SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Necrobinder1Epoch>(), EpochState.Revealed);
+        if ((CommandLineHelper.GetValue("bot-sweep-event") ?? "").EndsWith("@1U", StringComparison.OrdinalIgnoreCase))
+        {
+            // Event sweep in the Underdocks: unlocked and not yet seen, it is the first act for sure.
+            SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<UnderdocksEpoch>(), EpochState.Revealed);
+        }
         var random = new Rng(StringHelper.GetDeterministicHashCode(seed));
         t.Field("_random").SetValue(random);
         t.Field("_cardSelectorScope").SetValue(CardSelectCmd.UseSelector(new AutoSlayCardSelector(random)));
@@ -244,7 +335,11 @@ internal static class BotRunLoopPatch
             }
             if (fight)
             {
-                await FinishRoom(bot, roomType, ct);
+                // A taken@ point quits partway through the rewards; Continue comes back to the rewards screen.
+                while (await Guarded(c => FinishRoom(bot, roomType, c), ct))
+                {
+                    await Call(bot, "WaitForRewardsScreenAsync", ct);
+                }
             }
             else if (await Guarded(c => FinishRoom(bot, roomType, c), ct))
             {
@@ -292,6 +387,32 @@ internal static class BotRunLoopPatch
                     return;
                 }
                 await WaitHelper.Until(() => State.VisitedMapCoords.Count == 0, ct, TimeSpan.FromSeconds(5L), "Act transition did not complete");
+            }
+            if (BotSaveQuit.Sweep is { } sweep)
+            {
+                if (BotSaveQuit.SweepEventSeen)
+                {
+                    Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: {sweep.id} done, abandoning the run");
+                    await Call(bot, "AbandonRunAsync", ct);
+                    return;
+                }
+                if (State.CurrentActIndex + 1 > sweep.act || roomType == RoomType.Boss)
+                {
+                    Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: {sweep.id} never came up in act {sweep.act}, abandoning the run");
+                    await Call(bot, "AbandonRunAsync", ct);
+                    return;
+                }
+                // After the first room: a jump during the run's first recording would change the state it starts from.
+                if (State.CurrentActIndex + 1 < sweep.act && State.VisitedMapCoords.Count > 0)
+                {
+                    watchdog.Reset($"Jumping to act {sweep.act}");
+                    var me = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(State)!;
+                    Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: jumping to act {sweep.act} for {sweep.id}");
+                    RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(
+                        new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(me, $"act {sweep.act}", false));
+                    await WaitHelper.Until(() => State.CurrentActIndex + 1 == sweep.act, ct, TimeSpan.FromSeconds(30L), "Act jump did not happen");
+                    await Task.Delay(1000, ct);
+                }
             }
             watchdog.Reset("Navigating map");
             if (!(NMapScreen.Instance?.IsVisibleInTree() ?? false))
@@ -361,6 +482,45 @@ internal static class BotRunLoopPatch
         if (roomType == RoomType.Event)
         {
             await Call(bot, "ClickEventProceedIfNeeded", ct);
+        }
+    }
+}
+
+/// <summary>Event sweep: on the map, head for the next node with the most "?" rooms within a few steps.</summary>
+[HarmonyPatch(typeof(MapScreenHandler), "SelectNextRoom")]
+internal static class SweepMapPatch
+{
+    private static int Unknowns(MegaCrit.Sts2.Core.Map.MapPoint point, int depth) =>
+        (point.PointType == MegaCrit.Sts2.Core.Map.MapPointType.Unknown ? 10 * depth : 0)
+        + (depth <= 1 ? 0 : point.Children.Select(c => Unknowns(c, depth - 1)).DefaultIfEmpty(0).Max());
+
+    private static void Postfix(NMapScreen mapScreen, ref NMapPoint? __result)
+    {
+        if (BotSaveQuit.Sweep == null || BotSaveQuit.SweepEventSeen || __result == null)
+        {
+            return;
+        }
+        var points = MegaCrit.Sts2.Core.AutoSlay.Helpers.UiHelper.FindAll<NMapPoint>(mapScreen);
+        var state = RunManager.Instance.DebugOnlyGetState()!;
+        IEnumerable<NMapPoint> options;
+        if (state.VisitedMapCoords.Count == 0)
+        {
+            options = points.Where(p => p.Point.coord.row == 0);
+        }
+        else
+        {
+            var last = state.VisitedMapCoords[state.VisitedMapCoords.Count - 1];
+            var from = points.FirstOrDefault(p => p.Point.coord.Equals(last))?.Point;
+            if (from == null)
+            {
+                return;
+            }
+            options = points.Where(p => from.Children.Any(c => c.coord.Equals(p.Point.coord)));
+        }
+        var best = options.OrderByDescending(p => Unknowns(p.Point, 4)).FirstOrDefault();
+        if (best != null)
+        {
+            __result = best;
         }
     }
 }

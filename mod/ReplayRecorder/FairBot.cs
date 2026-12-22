@@ -37,8 +37,8 @@ internal static class FairBot
     private static bool Survive => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("bot-survive");
 
     /// <summary>
-    /// --bot-rich: from act 2 on, a recorded "gold" at the start of each fight tops the bot up to 300 gold, so events
-    /// that need gold (the Crystal Sphere: act 2 on, 100 gold) can come up.
+    /// --bot-rich: from act 2 on (from the start in an event sweep), a recorded "gold" at the start of each fight tops
+    /// the bot up to 300 gold, so events that need gold (the Crystal Sphere: act 2 on, 100 gold) can come up.
     /// </summary>
     private static bool Rich => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("bot-rich");
 
@@ -82,7 +82,7 @@ internal static class FairBot
             Log.Info($"[{ReplayRecorderMod.Id}] bot: floor {rm.DebugOnlyGetState()?.TotalFloor} turn {turn} hand: " +
                      string.Join(", ", PileType.Hand.GetPile(player).Cards.Select(c => c.Id.Entry)));
             var tried = new HashSet<CardModel>();
-            if (Rich && turn == 1 && (rm.DebugOnlyGetState()?.CurrentActIndex ?? 0) > 0 && player.Gold < 300)
+            if (Rich && turn == 1 && ((rm.DebugOnlyGetState()?.CurrentActIndex ?? 0) > 0 || BotSaveQuit.Sweep != null) && player.Gold < 300)
             {
                 rm.ActionQueueSynchronizer.RequestEnqueue(
                     new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, $"gold {300 - player.Gold}", true));
@@ -132,7 +132,7 @@ internal static class FairBot
                          string.Join(", ", PileType.Draw.GetPile(player).Cards.Take(5).Select(c => c.Id.Entry)));
                 rm.ActionQueueSynchronizer.RequestEnqueue(new EndPlayerTurnAction(player, turn));
             }
-            if (CombatManager.Instance.IsInProgress && BotSaveQuit.Due("fight"))
+            if (CombatManager.Instance.IsInProgress && (BotSaveQuit.Due("fight") || BotSaveQuit.DueSweepFight()))
             {
                 await Idle(ct);
                 Log.Info($"[{ReplayRecorderMod.Id}] bot: fight at quit: {Describe(player)}");

@@ -46,6 +46,9 @@ internal static class ReplayCheck
     internal static int LeftoverOnlyMatches;
     internal static int Mismatched;
     internal static int Unknown;
+
+    /// <summary>The segment being checked ended in save and quit.</summary>
+    internal static bool QuitSegment;
     internal static readonly List<string> Divergences = new();
     internal static long Frames;
     private static double _timeScale = TimeScale;
@@ -398,6 +401,8 @@ internal static class ReplayCheck
         LeftoverOnlyMatches = 0;
         List<RunInput>? inputs = RunInputs.ReadSidecar(file);
         string? endReason = RunInputs.ReadEndReason(file);
+        QuitSegment = endReason == "cleanup";
+        InputSeeds.ClearForCheck();
         InputSeeds.Pending = RunInputs.ReadSeeds(file);
         int seedDrawsRecorded = InputSeeds.Pending.draws.Count;
         string stateCheck = inputs == null ? "not a segment" : "not checked";
@@ -549,6 +554,12 @@ internal static class ReplayChecksumPatch
             if (index < 0 && SegmentPlayback.NextRoomState != null)
             {
                 return; // the game has moved on into the next room: that belongs to the next segment
+            }
+            if (index < 0 && ReplayCheck.QuitSegment && recorded.All(c => c.checksumData.id < localData.id))
+            {
+                // Quit here: the replay has run past the point the game was closed (an option that starts a fight,
+                // chosen just before quitting, reaches the turn start only in the replay). Nothing was recorded after it.
+                return;
             }
             if (index < 0)
             {

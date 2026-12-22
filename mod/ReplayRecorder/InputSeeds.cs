@@ -19,6 +19,8 @@ using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Runs;
@@ -112,9 +114,35 @@ internal static class InputSeeds
 
     private static MegaRandom Inner(Rng rng) => Traverse.Create(rng).Field("_random").GetValue<MegaRandom>();
 
+    /// <summary>
+    /// Streams the game builds for one event or monster from the run seed (an event's outcomes, Crystal Sphere's
+    /// tiles, Morphic Grove's transforms). <see cref="Remix"/> mixes the seed in when one is built, and every later seed
+    /// mixes in again, like the run's own streams: otherwise all an event rolls would follow from the seed in effect
+    /// when its room was entered, which the client holds before the player picks anything there.
+    /// </summary>
+    private sealed record OwnStream(WeakReference<Rng> Rng, string Key);
+
+    private static readonly List<OwnStream> OwnStreams = new();
+
+    private static IEnumerable<(Rng rng, string key)> LiveOwnStreams()
+    {
+        OwnStreams.RemoveAll(o => !o.Rng.TryGetTarget(out _));
+        foreach (OwnStream o in OwnStreams)
+        {
+            if (o.Rng.TryGetTarget(out Rng? rng))
+            {
+                yield return (rng, o.Key);
+            }
+        }
+    }
+
     private static void NoteSeeded(RunState state)
     {
         Seeded.Clear();
+        foreach ((Rng rng, _) in LiveOwnStreams().ToList())
+        {
+            Seeded.Add(Inner(rng));
+        }
         foreach (RunRngType type in Enum.GetValues<RunRngType>())
         {
             Seeded.Add(Inner(state.Rng.GetRng(type)));
@@ -271,6 +299,11 @@ internal static class InputSeeds
                         && !m.DeclaringType.Name.Contains("AsyncMethodBuilder") && !m.DeclaringType.Name.StartsWith("<"))
             .Take(3).Select(m => m!.DeclaringType!.Name + "." + m.Name));
         Log.Info($"[{ReplayRecorderMod.Id}] choice result ({how}) {described} from {from}");
+        // Every pick is an input of its own, whatever screen asked for it. Picks inside a card or potion also end with
+        // the choice context's signal (SeedOnChoicePatch), but relic and event screens (New Leaf's transform, an
+        // event's card pick) don't: the randomness after them would otherwise come from a seed the client already
+        // held while the screen was open, so a reader of its memory could try every option before picking.
+        Advance("choice:pick");
     }
 
     public static string TakeChoices()
@@ -358,8 +391,40 @@ internal static class InputSeeds
 
     private static bool _committing;
 
+    /// <summary>
+    /// Inputs that wait in the batch until something random needs a seed, instead of asking at once. A rest option
+    /// mostly rolls nothing (heal, smith; dig rolls a relic, which asks then). A map move asks at once when its room
+    /// rolls as it's entered (fights, "?" rooms, events, shops, and chest rooms, which pull their relic from the bag as
+    /// they are built), but not into a rest site, which rolls nothing until an option is picked. That matters because the game saves and the next
+    /// segment starts before the room is built: a move still in the batch then is dropped with it (nothing it led to
+    /// was random), so a room that rolls on entry must have had its seed asked for by the move.
+    /// </summary>
     public static bool OnDemand(string why) =>
-        why is "PlayCardAction" or "UsePotionAction" || why.StartsWith("choice:");
+        why is "UsePotionAction" or "rest" or MapMoveToQuietRoom || why.StartsWith("choice:");
+
+    /// <summary>
+    /// A card played in combat asks for its seed at once but isn't held for it: the card plays (a Strike needs nothing
+    /// random) while the answer travels, and the seed is applied at the next point that needs it (a random number, a
+    /// draw, the next action, a save). Every mode applies it at that same point (live, offline, a resumed room, the
+    /// verifier), so the game state at each checkpoint is the same everywhere; checkpoints themselves don't apply it.
+    /// </summary>
+    public static bool AskedEarly(string why) => why == "PlayCardAction";
+
+    /// <summary>The name a map move into a rest site goes by in the batch (see <see cref="OnDemand"/>).</summary>
+    public const string MapMoveToQuietRoom = "VoteForMapCoordAction:quiet";
+
+    public static string InputName(GameAction action)
+    {
+        if (action is VoteForMapCoordAction vote && State is { } state)
+        {
+            var destination = Traverse.Create(vote).Field("_destination").GetValue<MapVote?>();
+            if (destination is { } d && state.Map?.GetPoint(d.coord)?.PointType is MapPointType.RestSite)
+            {
+                return MapMoveToQuietRoom;
+            }
+        }
+        return action.GetType().Name;
+    }
 
     /// <summary>A player input is about to take effect: note it, and commit it now unless it waits for a need.</summary>
     public static void Advance(string why, RunState? state = null, string? detail = null)
@@ -377,7 +442,7 @@ internal static class InputSeeds
         NeedsSeed = true;
         if (!OnDemand(why))
         {
-            Commit(state);
+            Commit(state, AskedEarly(why));
         }
     }
 
@@ -399,8 +464,9 @@ internal static class InputSeeds
     }
 
     /// <summary>Draw the next seed for the inputs in the batch, and reseed every stream from it.</summary>
-    private static void Commit(RunState state)
+    private static void Commit(RunState state, bool early = false)
     {
+        _quietEntry = false;
         string input = string.Join(" | ", Batch);
         string why = string.Join("+", BatchWhy);
         DropBatch();
@@ -412,9 +478,7 @@ internal static class InputSeeds
             if (!ReplayCheck.Active && RoomResume.TakeSeed(input, out int resumedK, out ulong resumedSeed))
             {
                 // Continue after quitting mid-fight: the move is made again, with the seed it took the first time.
-                SegmentDraws.Add(resumedK);
-                SetCurrent(resumedK, resumedSeed);
-                Finish(state, resumedK, why + " (resumed)");
+                Ready(state, resumedK, resumedSeed, why + " (resumed)", early);
                 return;
             }
             if (ReplayCheck.Active)
@@ -441,8 +505,10 @@ internal static class InputSeeds
             {
                 // Ask now, apply later (Resolve): the game doesn't stop while the answer is on its way.
                 // Seeds are numbered by the client too, so a request can't be replayed; the server checks the number.
-                Waiting.Enqueue(new Asked(AskServerAsync(runSeed, RankedAccount.NextK++, input), why, state,
-                    Stopwatch.StartNew()));
+                int asked = RankedAccount.NextK++;
+                // For watching play (the log viewer can beep on it); verification never reads the text log.
+                Log.Info($"[{ReplayRecorderMod.Id}] seed {asked} requested for {why}");
+                Waiting.Enqueue(new Asked(AskServerAsync(runSeed, asked, input), why, state, Stopwatch.StartNew()));
                 HasPending = true;
                 return;
             }
@@ -450,14 +516,28 @@ internal static class InputSeeds
             {
                 k = ServerCounters.TryGetValue(runSeed, out int next) ? next : 0;
                 ServerCounters[runSeed] = k + 1;
-                SegmentDraws.Add(k);
             }
-            SetCurrent(runSeed, k);
-            Finish(state, k, why);
+            Ready(state, k, k >= 0 ? Derive(runSeed, k) : 0, why, early);
         }
         finally
         {
             _committing = false;
+        }
+    }
+
+    /// <summary>
+    /// A seed known at once (offline, a resumed room, the verifier) goes through the same queue as a server's answer,
+    /// so it is applied at the same point: now, or for a card played (<see cref="AskedEarly"/>) at the next point that
+    /// needs it, after any seed asked for before it.
+    /// </summary>
+    private static void Ready(RunState state, int k, ulong seed, string why, bool early)
+    {
+        Waiting.Enqueue(new Asked(Task.FromResult<(int, ulong, string?)>((k, seed, null)), why, state, Stopwatch.StartNew()));
+        HasPending = true;
+        if (!early)
+        {
+            _committing = false;
+            Resolve("commit");
         }
     }
 
@@ -496,6 +576,7 @@ internal static class InputSeeds
 
     public static Rng? Pick(string what)
     {
+        WarnIfQuietEntry("pick " + what);
         Need();
         Resolve("pick");
         return Enabled && CurrentK >= 0 ? new Rng(Mix(_current, $"{what}:{_subDraws++}")) : null;
@@ -504,6 +585,7 @@ internal static class InputSeeds
     /// <summary>A seed for one pick made while the current input runs, like <see cref="Pick"/>.</summary>
     public static ulong? PickSeed(string what)
     {
+        WarnIfQuietEntry("pick " + what);
         Need();
         Resolve("pick");
         return Enabled && CurrentK >= 0 ? Mix(_current, $"{what}:{_subDraws++}") : null;
@@ -531,6 +613,10 @@ internal static class InputSeeds
                 Reinit(player.PlayerRng.GetRng(type), Mix(_current, $"player{state.GetPlayerSlotIndex(player)}:{type}"));
             }
         }
+        foreach ((Rng rng, string key) in LiveOwnStreams().ToList())
+        {
+            Reinit(rng, Mix(_current, key));
+        }
     }
 
     /// <summary>An RNG the game builds from the run seed (monster AI, events, encounters): mix the current seed in.</summary>
@@ -542,7 +628,10 @@ internal static class InputSeeds
         {
             return original;
         }
-        Reinit(original, Mix(_current, what + ":" + original.ToSerializable().state0));
+        string key = what + ":" + original.ToSerializable().state0;
+        Reinit(original, Mix(_current, key));
+        OwnStreams.Add(new OwnStream(new WeakReference<Rng>(original), key));
+        Seeded.Add(Inner(original));
         return original;
     }
 
@@ -560,6 +649,32 @@ internal static class InputSeeds
         SegmentStartK = CurrentK;
         SegmentStartDraw = _continueDrawPending;
         _continueDrawPending = false;
+    }
+
+    public static void OnRoomBuilt()
+    {
+        if (NeedsSeed && !HasPending)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] new room: dropping inputs that used no randomness ({string.Join("+", BatchWhy)})");
+        }
+        _quietEntry = BatchWhy.Contains(MapMoveToQuietRoom) || _quietEntry;
+        DropBatch();
+    }
+
+    /// <summary>A room was entered without a seed of its own (a rest site), and nothing has asked for one since.</summary>
+    private static bool _quietEntry;
+
+    /// <summary>
+    /// A room entered without a seed must roll nothing until an input asks for one: a roll now would come from the
+    /// seed in effect before the move, which the client held while choosing where to go. Testing catches it here.
+    /// </summary>
+    public static void WarnIfQuietEntry(string what)
+    {
+        if (_quietEntry && !NeedsSeed && !ReplayCheck.Active)
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] {what} in a room entered without a seed of its own, before any input asked for one");
+            _quietEntry = false;
+        }
     }
 
     /// <summary>The seed number in effect when the game last saved (this process).</summary>
@@ -641,6 +756,14 @@ internal static class InputSeeds
         BeginReplay(state, start, startDraw, draws);
     }
 
+    /// <summary>Verifier: each room is checked from its own snapshot, so nothing waiting from the last one carries over.</summary>
+    public static void ClearForCheck()
+    {
+        DropBatch();
+        Waiting.Clear();
+        HasPending = false;
+    }
+
     public static void ResetForNewRun()
     {
         ChoiceResults.Clear();
@@ -648,6 +771,8 @@ internal static class InputSeeds
         Waiting.Clear();
         HasPending = false;
         DrawOrder.Clear();
+        OwnStreams.Clear();
+        _quietEntry = false;
         CurrentK = -1;
         _current = 0;
     }
@@ -691,11 +816,11 @@ internal static class SeedOnPlayerActionPatch
     {
         if (InputSeeds.TakePlayerAction(__instance))
         {
-            InputSeeds.Advance(__instance.GetType().Name, null, InputSeeds.Describe(__instance));
+            InputSeeds.Advance(InputSeeds.InputName(__instance), null, InputSeeds.Describe(__instance));
         }
-        if (!InputSeeds.HasPending)
+        if (!InputSeeds.HasPending || __instance is PlayCardAction)
         {
-            return true;
+            return true; // a card plays on: its seed (and any before it) applies where randomness first needs it
         }
         if (InputSeeds.PendingArrived)
         {
@@ -711,6 +836,18 @@ internal static class SeedOnPlayerActionPatch
 internal static class RemixMonsterRngPatch
 {
     private static void Prefix(ref Rng value) => value = InputSeeds.Remix(value, "monster");
+}
+
+/// <summary>
+/// A new room is about to be built: inputs still in the batch had no random outcome (the move into a rest site, a rest
+/// option), so they are dropped, live and in a replay alike. Live, the segment boundary just before this
+/// has already dropped them; a replay doesn't record, so this is its boundary, and a replay that runs on into the next
+/// room (and rolls what that room rolls as it's built) doesn't draw a seed for them that the game never asked for.
+/// </summary>
+[HarmonyPatch(typeof(RunManager), "CreateRoom")]
+internal static class DropBatchAtNewRoomPatch
+{
+    private static void Prefix() => InputSeeds.OnRoomBuilt();
 }
 
 [HarmonyPatch(typeof(EventModel), nameof(EventModel.Rng), MethodType.Setter)]
@@ -790,6 +927,10 @@ internal static class ResolveBeforeRandomPatch
 
     private static void Prefix(MegaRandom __instance)
     {
+        if (InputSeeds.IsSeeded(__instance))
+        {
+            InputSeeds.WarnIfQuietEntry("random number");
+        }
         if ((InputSeeds.NeedsSeed || InputSeeds.HasPending) && InputSeeds.IsSeeded(__instance))
         {
             InputSeeds.Need();
@@ -798,7 +939,11 @@ internal static class ResolveBeforeRandomPatch
     }
 }
 
-/// <summary>Saves and room snapshots hold the RNG state; checksums hash it; a draw reads the reshuffled pile.</summary>
+/// <summary>
+/// Saves and room snapshots hold the RNG state; a draw reads the reshuffled pile. Checksums hash the RNG state too but
+/// apply nothing: a seed on its way for a card just played applies at the same later point in every mode, so the state
+/// they hash agrees, and a Strike doesn't wait at its checkpoint.
+/// </summary>
 [HarmonyPatch]
 internal static class ResolveBeforeStatePatch
 {
@@ -808,9 +953,6 @@ internal static class ResolveBeforeStatePatch
         AccessTools.Method(typeof(MegaCrit.Sts2.Core.Commands.CardPileCmd), nameof(MegaCrit.Sts2.Core.Commands.CardPileCmd.Draw),
             new[] { typeof(PlayerChoiceContext), typeof(decimal), typeof(Player), typeof(bool) }),
         AccessTools.Method(typeof(RunManager), nameof(RunManager.ToSave)),
-        AccessTools.Method(typeof(MegaCrit.Sts2.Core.Multiplayer.Game.ChecksumTracker),
-            nameof(MegaCrit.Sts2.Core.Multiplayer.Game.ChecksumTracker.GenerateChecksum),
-            new[] { typeof(string), typeof(GameAction) }),
     };
 
     /// <summary>

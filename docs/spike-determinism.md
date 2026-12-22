@@ -810,6 +810,50 @@ left alone) and a Defect run with 12 (the same kinds, a fight, and the Crystal S
 again three tiles into the grid) were both verified, every quit room resuming where it was. A client that starts
 quit rooms over (`--test-skip-resume`) failed on all four of its quit rooms.
 
+Event sweep: `tools/eventsweep.py` runs one bot run per event (57 of the 59; War Historian Repy never appears),
+steered there (`--bot-sweep-event=ID@ACT`: a recorded act jump, "?"-seeking map moves, `--test-prefer-event`), and
+quits after every input of the event and once in any fight it starts; each run is then verified. On the old build, 47
+passed. On the build with the fixes below, 49 passed: Punch Off crashes the headless game, and 6 events never came
+up for the bot (Unrest Site, Trash Heap, Colorful Philosophers, Zen Weaver, Reflections, Relic Trader).
+
+## Part 16: holes found while testing quits and picks
+
+- **Picks drew no seed of their own.** Relic and event screens (New Leaf's transform, an event's card pick) don't
+  send the choice context's end signal that picks inside cards do, so what came after the pick was rolled from a seed
+  the client already held while the screen was open; a memory reader could try every option. Every synced pick is
+  now an input (`choice:pick`), waiting in the batch until something random needs a seed.
+- **Events and monsters rolled from streams seeded once.** 42 events (Crystal Sphere, Morphic Grove, Neow...) and
+  one monster roll from their own `Rng`, which the mod mixed the seed into only when it was built: everything such an
+  event rolled followed from the seed in effect when its room was entered. These streams are now remixed with every
+  seed and a draw from one waits for a pending seed, like the run's own streams.
+- **Continue gave rewards twice.** Replaying taken rewards on Continue took them directly, so the rewards screen
+  still showed them and they could be taken again. They are now taken through their buttons (as rest options and the
+  chest already were). Continue also replays a quit room with only that room's own seeds: the seeds drawn since the
+  save included those of a room quit earlier (after the fight's save) that wasn't resumed. Bot quit point
+  `taken@F:N` tests this.
+
+Less waiting:
+- **Rest sites open at once.** A map move into a rest site and rest options wait in the batch like card plays. Every
+  other room rolls as it's built (chest rooms pull their relic from the bag), so a move there still asks at once. The
+  inputs left in the batch are dropped as the next room is built, live and in the verifier alike; a roll in such a
+  room before any input asks for a seed is logged as a warning (none in testing).
+- **Card plays ask at once without being held.** The card plays while the answer travels; the seed applies at the
+  next point that needs it (a random number, a draw, the next action, a save), and checksums no longer apply it, so a
+  Strike doesn't wait at its checkpoint. Offline play, resumed rooms and the verifier queue their seeds the same way,
+  so every mode applies each seed at the same point. Bot runs at 300 ms: frozen time per card fell from 62 to 49 ms
+  (bots play far faster than people, who give the answer more time to arrive).
+
+Verifier fixes: a quit room's replay may run past the quit (an option that starts a fight reaches the turn start
+only in the replay), so checkpoints after the last recorded one are ignored there; an input is played only once the
+replayed actions before it have run (a bot's console command queued during the enemy turn took the next input's
+seed); nothing pending carries over between rooms.
+
+Tested against a local server (300 ms): full runs on each step (all verified), two runs quitting after taking
+rewards on six floors (verified), two quitting in every non-fight room (23 quits, 7 in rest sites; one verified, the
+other failed only on an Ancient quit right after its option, where the bot answers the card prompt synchronously
+through the game's test selector and the Ancient saves before its choice is recorded; a player's answer comes from
+the screen, as in the verifier), and the event sweep above.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).
