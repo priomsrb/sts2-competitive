@@ -47,3 +47,28 @@ internal static class SkipHitStopPatch
 {
     private static bool Prefix() => !ReplayCheck.Active && !BotRun.Active;
 }
+
+/// <summary>
+/// Endless cosmetic loops paced only by <see cref="Cmd.Wait(float, bool)"/>: Punch Off's brawl between its two enemies, and the
+/// transform preview cycling through the cards a card could become. With waits skipped they never yield, which hangs
+/// the game (verifiers froze on entering Punch Off). They only animate, so don't run them while waits are skipped.
+/// </summary>
+[HarmonyPatch]
+internal static class SkipEndlessCosmeticLoopsPatch
+{
+    private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+    {
+        yield return AccessTools.Method(typeof(MegaCrit.Sts2.Core.Models.Events.PunchOff), "PunchEachOther");
+        yield return AccessTools.Method(typeof(MegaCrit.Sts2.Core.Nodes.Cards.NTransformPreview), "CycleThroughCards");
+    }
+
+    private static bool Prefix(ref Task __result)
+    {
+        if (!((ReplayCheck.Active && ReplayCheck.FastMode == "waits") || BotRun.Active))
+        {
+            return true;
+        }
+        __result = Task.CompletedTask;
+        return false;
+    }
+}
