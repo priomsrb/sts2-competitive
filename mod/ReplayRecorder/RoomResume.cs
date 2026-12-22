@@ -366,15 +366,10 @@ internal static class RoomResume
         var layer = new CanvasLayer { Layer = 120, Name = "RoomResumeCover" };
         var shade = new ColorRect { Color = new Color(0, 0, 0, 0.35f), MouseFilter = Control.MouseFilterEnum.Stop };
         shade.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        var label = new Label
-        {
-            Text = "Resuming where you left off…",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
+        Label label = RankedUi.Text("Resuming where you left off…", 44, RankedUi.Gold, HorizontalAlignment.Center);
+        label.VerticalAlignment = VerticalAlignment.Center;
         label.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        label.AddThemeFontSizeOverride("font_size", 40);
+        label.OffsetBottom = -540; // above the turn banners
         layer.AddChild(shade);
         layer.AddChild(label);
         tree.Root.CallDeferred(Node.MethodName.AddChild, layer);

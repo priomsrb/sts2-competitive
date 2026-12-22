@@ -860,6 +860,28 @@ other failed only on an Ancient quit right after its option, where the bot answe
 through the game's test selector and the Ancient saves before its choice is recorded; a player's answer comes from
 the screen, as in the verifier), and the event sweep above.
 
+**Ranked play on screen** (replaces the account panel and the giving-up after two minutes described above)
+- **Outages never lose a run.** Seed requests retry until they get through. After 5 s a popup says the run is paused
+  and safe, with Try now and Save and quit. If a card needs its seed partway through, the main thread waits, but the
+  window stays alive with the same message, and closing it keeps the run. A card played while the connection is
+  failing is held before it starts, so that is rare.
+- **Quitting with seeds on their way.** The room's recording lists the inputs still waiting (`unsent`); Continue sends
+  the ones the server never got before anything else. Without that, a number already in the recording went to another
+  input, and quitting on the rewards screen during an outage failed the run's check.
+- **Closing the window** writes the room's recording first, as Save and Quit does. A crash still loses it: the room
+  starts over and the run fails its check.
+- **Top bar:** a trophy; hover or focus says it is an online ranked run. "Waiting for server" appears after 1 s. In an
+  unranked run it is faded with a red line.
+- **Character select** has a Ranked switch that remembers its setting. If a ranked run can't be registered the player
+  picks Try again or Play unranked; it no longer starts an uncounted run silently.
+- **Abandoning** a ranked run says it is a loss and which streak it ends.
+- **Main menu card:** name, record, streak and last run; the name box and account code show only while editing.
+
+Testing: `--test-ui-steps=SEC:STEP,...` and `--test-ui-screenshots=FOLDER` walk through the screens; the server's
+`--outage-at K:SECONDS[:logged]` goes silent at seed K; the bot's quit point `waiting:N` quits while a seed is overdue.
+Four bot runs with 8 to 9 planned outages each and 14 quits during them all verified. The verifier now lets a card
+played just before a quit run before it counts unused seeds.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

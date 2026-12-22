@@ -49,11 +49,11 @@ internal static class RunLog
 
     /// <summary>On in normal single-player play; off in check mode and with --runlog=off.</summary>
     public static bool Enabled =>
-        !ReplayCheck.Active && CommandLineHelper.GetValue("runlog") != "off" &&
+        !ReplayCheck.Active && !RankedMode.CasualRun && CommandLineHelper.GetValue("runlog") != "off" &&
         RunManager.Instance?.NetService?.Type == NetGameType.Singleplayer;
 
     /// <summary>On for a continued single-player run (the net service isn't set up yet when Continue starts).</summary>
-    public static bool EnabledForContinue => !ReplayCheck.Active && CommandLineHelper.GetValue("runlog") != "off";
+    public static bool EnabledForContinue => !ReplayCheck.Active && !RankedMode.CasualRun && CommandLineHelper.GetValue("runlog") != "off";
 
     /// <summary>Where a run's archived room recordings are.</summary>
     public static string SegmentDir(string runSeed)
@@ -166,6 +166,7 @@ internal static class RunLog
             {
                 endReason, inputs = Inputs,
                 seeds = InputSeeds.SegmentDraws, seedStart = InputSeeds.SegmentStartK, seedStartDraw = InputSeeds.SegmentStartDraw,
+                unsent = InputSeeds.Unsent,
             }));
             var player = state?.Players.FirstOrDefault();
             var entry = new
@@ -362,14 +363,20 @@ internal static class SegmentBoundaryPatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.CleanUp))]
 internal static class SegmentOnCleanUpPatch
 {
-    private static void Prefix(RunManager __instance)
+    [HarmonyPriority(Priority.First)]
+    private static void Prefix() => ArchiveOpenSegment();
+
+    /// <summary>The run is left partway (quit, or the window closed): write what has been recorded of this room.</summary>
+    public static void ArchiveOpenSegment()
     {
         try
         {
-            var writer = __instance.CombatReplayWriter;
+            InputSeeds.StopWaiting();
+            var writer = RunManager.Instance?.CombatReplayWriter;
             if (RunLog.Enabled && writer is { IsEnabled: true } && !RunLog.SegmentClosed && RunLog.CurrentReplay(writer) is { } replay)
             {
                 RunLog.ArchiveSegment(replay, "cleanup");
+                RunLog.SegmentClosed = true;
             }
         }
         catch (Exception e)

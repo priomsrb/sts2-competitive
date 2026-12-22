@@ -67,7 +67,7 @@ internal static class RankedAccount
 
     private static HttpRequestMessage Signed(string op, byte[] raw)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, InputSeeds.Server!.TrimEnd('/') + "/" + op)
+        var request = new HttpRequestMessage(HttpMethod.Post, RankedMode.Address!.TrimEnd('/') + "/" + op)
         {
             Content = new ByteArrayContent(raw),
         };
@@ -94,11 +94,11 @@ internal static class RankedAccount
     }
 
     /// <summary>Send an already-serialized body: the status code and the answer's text. Throws if the server can't be reached.</summary>
-    public static async Task<(int status, string text)> SendAsync(string op, byte[] raw)
+    public static async Task<(int status, string text)> SendAsync(string op, byte[] raw, System.Threading.CancellationToken stop = default)
     {
         using HttpRequestMessage request = Signed(op, raw);
-        using HttpResponseMessage response = await Http.SendAsync(request).ConfigureAwait(false);
-        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+        using HttpResponseMessage response = await Http.SendAsync(request, stop).ConfigureAwait(false);
+        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(stop).ConfigureAwait(false));
     }
 
     /// <summary>The same, waiting for the answer: only at run start and Continue, which are loads anyway.</summary>
@@ -115,12 +115,16 @@ internal static class RankedAccount
 
     public static int NextK;
 
-    /// <summary>A new ranked run: register it, and play the seed the server picked.</summary>
-    public static string? Register()
+    /// <summary>
+    /// A new ranked run: register it, and play the seed the server picked. Null if that failed, with
+    /// <paramref name="activeRun"/> if the reason is another run in progress. Waits; call it off the main thread.
+    /// </summary>
+    public static string? Register(out string? activeRun)
     {
-        if (!Outbox.Drain(TimeSpan.FromSeconds(15)))
+        activeRun = null;
+        if (!Outbox.Drain(TimeSpan.FromSeconds(10)))
         {
-            Log.Error($"[{ReplayRecorderMod.Id}] ranked: the last run's uploads haven't reached the server; this run will not count");
+            Log.Error($"[{ReplayRecorderMod.Id}] ranked: the last run's uploads haven't reached the server");
             return null;
         }
         try
@@ -134,7 +138,9 @@ internal static class RankedAccount
         }
         catch (Exception e)
         {
-            Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not register a run ({e.Message}); this run will not count");
+            var active = System.Text.RegularExpressions.Regex.Match(e.Message, @"^409: .*active run \((\w+)\)");
+            activeRun = active.Success ? active.Groups[1].Value : null;
+            Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not register a run ({e.Message})");
             return null;
         }
     }
@@ -152,8 +158,10 @@ internal static class RankedAccount
         }
         catch (Exception e)
         {
-            Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not resume run {run} ({e.Message})");
+            // The menu loaded the run a moment ago, with every seed given out since its save: the next number follows.
             Run = run;
+            NextK = ServerSaves.LoadedSeed.k + 1 + ServerSaves.LoadedSince.Count;
+            Log.Warn($"[{ReplayRecorderMod.Id}] ranked: could not ask for the state of run {run} ({e.Message}); going on from seed {NextK}");
         }
     }
 
@@ -186,25 +194,6 @@ internal static class RankedAccount
     }
 }
 
-/// <summary>A ranked single-player run starts with registration; the server picks its seed.</summary>
-[HarmonyPatch(typeof(StartRunLobby), "BeginRunForAllPlayers")]
-internal static class RegisterRankedRunPatch
-{
-    private static void Prefix(StartRunLobby __instance, ref string seed)
-    {
-        if (string.IsNullOrEmpty(InputSeeds.Server) || Traverse.Create(__instance).Field("_isBeginningRun").GetValue<bool>()
-            || __instance.NetService.Type != NetGameType.Singleplayer)
-        {
-            return;
-        }
-        if (RankedAccount.Register() is { } run)
-        {
-            Log.Info($"[{ReplayRecorderMod.Id}] ranked: playing the server's seed {run} instead of {seed}");
-            seed = run;
-        }
-    }
-}
-
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class FinishRankedRunPatch
 {
@@ -212,6 +201,10 @@ internal static class FinishRankedRunPatch
     {
         if (!string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active)
         {
+            if (RunManager.Instance.IsAbandoned)
+            {
+                InputSeeds.StopWaiting(); // a loss either way: don't wait for a server that may be out of reach
+            }
             InputSeeds.Resolve("run end");
         }
     }
@@ -316,6 +309,7 @@ internal static class ServerSaves
                 ? (seg.GetProperty("name").GetString()!, seg.GetProperty("files").EnumerateObject()
                     .ToDictionary(f => f.Name, f => Convert.FromBase64String(f.Value.GetString()!)))
                 : null;
+            SendUnsent(answer.GetProperty("run").GetString()!);
             why = "";
             return Answer.Found;
         }
@@ -328,6 +322,33 @@ internal static class ServerSaves
         {
             why = e is AggregateException { InnerException: { } inner } ? inner.Message : e.Message;
             return Answer.Unreachable;
+        }
+    }
+
+    /// <summary>
+    /// The room quit in may hold inputs whose seed requests never got through (quit during an outage). Their numbers are
+    /// in its recording, so no other input may take them: ask for them now, before the run goes on.
+    /// </summary>
+    private static void SendUnsent(string run)
+    {
+        if (LastSegment is not { } seg || !seg.files.TryGetValue(seg.name + ".inputs.json", out byte[]? json))
+        {
+            return;
+        }
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("unsent", out var unsent))
+        {
+            return;
+        }
+        foreach (var (k, input) in unsent.EnumerateArray().Select(u => (u.GetProperty("K").GetInt32(), u.GetProperty("Input").GetString()!)))
+        {
+            if (k != LoadedSeed.k + 1 + LoadedSince.Count)
+            {
+                continue; // it had reached the server: its seed came with the save
+            }
+            JsonElement answer = RankedAccount.Post("seed", new { op = "seed", run, k, input });
+            LoadedSince.Add((k, Convert.ToUInt64(answer.GetProperty("seed").GetString(), 16), input));
+            Log.Info($"[{ReplayRecorderMod.Id}] ranked: sent input {k}, made just before quitting");
         }
     }
 

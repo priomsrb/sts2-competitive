@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
+using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
+
+namespace Sts2Competitive.ReplayRecorder;
+
+/// <summary>
+/// Embark with the ranked switch on: the run is registered in the background, then starts on the seed the server
+/// picked. If that fails the player decides: try again, or play it unranked. A run never turns unranked by itself.
+/// </summary>
+[HarmonyPatch(typeof(StartRunLobby), "BeginRunForAllPlayers")]
+internal static class RegisterRankedRunPatch
+{
+    private static bool _registering;
+    private static bool _go;
+
+    private static bool Prefix(StartRunLobby __instance, string seed, List<ModifierModel> modifiers)
+    {
+        if (!RankedMode.Available || __instance.NetService.Type != NetGameType.Singleplayer
+            || Traverse.Create(__instance).Field("_isBeginningRun").GetValue<bool>())
+        {
+            return true;
+        }
+        if (_go)
+        {
+            return true;
+        }
+        if (!_registering)
+        {
+            if (!RankedMode.Choice)
+            {
+                RankedMode.Begin(ranked: false);
+                return true;
+            }
+            _registering = true;
+            TaskHelper.RunSafely(Register(__instance, seed, modifiers));
+        }
+        return false;
+    }
+
+    private static async Task Register(StartRunLobby lobby, string ownSeed, List<ModifierModel> modifiers)
+    {
+        try
+        {
+            while (true)
+            {
+                RankedSwitch.SetStatus("Starting your ranked run…");
+                string? other = null;
+                string? run = await Task.Run(() => RankedAccount.Register(out other));
+                if (run != null)
+                {
+                    Log.Info($"[{ReplayRecorderMod.Id}] ranked: playing the server's seed {run} instead of {ownSeed}");
+                    RankedMode.Begin(ranked: true);
+                    Go(lobby, run, modifiers);
+                    return;
+                }
+                bool again = !BotRun.Active && (other == null
+                    ? await Ask("Can't start a ranked run", "The ranked server isn't answering.", "Try again", "Play unranked")
+                    : await Ask("You have a ranked run in progress",
+                        "It isn't saved on this computer. Give it up to start a new one? It counts as a loss.",
+                        "Take the loss", "Play unranked"));
+                if (!again)
+                {
+                    RankedMode.Begin(ranked: false);
+                    Go(lobby, ownSeed, modifiers);
+                    return;
+                }
+                if (other != null)
+                {
+                    RankedAccount.Abandon(other);
+                }
+            }
+        }
+        finally
+        {
+            _registering = false;
+            RankedSwitch.SetStatus(null);
+        }
+    }
+
+    private static void Go(StartRunLobby lobby, string seed, List<ModifierModel> modifiers)
+    {
+        _go = true;
+        try
+        {
+            AccessTools.Method(typeof(StartRunLobby), "BeginRunForAllPlayers").Invoke(lobby, new object[] { seed, modifiers });
+        }
+        finally
+        {
+            _go = false;
+        }
+    }
+
+    private static async Task<bool> Ask(string title, string body, string yes, string no)
+    {
+        var answer = new TaskCompletionSource<bool>();
+        var tree = (SceneTree)Engine.GetMainLoop();
+        while (RankedPopup.Show(title, body, yes, () => answer.SetResult(true), no, () => answer.SetResult(false)) == null)
+        {
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        return await answer.Task;
+    }
+}
+
+/// <summary>The ranked switch on the single-player character select screen.</summary>
+internal static class RankedSwitch
+{
+    private static Control? _panel;
+    private static Button? _box;
+    private static Label? _status;
+
+    public static void Show(NCharacterSelectScreen screen, bool singleplayer)
+    {
+        if (_panel != null && GodotObject.IsInstanceValid(_panel) && _panel.GetParent() == screen)
+        {
+            _panel.Visible = singleplayer;
+            SetStatus(null);
+            return;
+        }
+        if (!singleplayer || !RankedMode.Available)
+        {
+            return;
+        }
+        PanelContainer panel = RankedUi.Panel();
+        panel.Name = "RankedSwitch";
+        panel.AnchorLeft = panel.AnchorRight = panel.AnchorTop = panel.AnchorBottom = 1f;
+        panel.GrowHorizontal = Control.GrowDirection.Begin;
+        panel.GrowVertical = Control.GrowDirection.Begin;
+        panel.OffsetRight = -40;
+        panel.OffsetBottom = -365;
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 14);
+        _box = RankedUi.Button("On", 26, Toggle);
+        _box.CustomMinimumSize = new Vector2(84, 0);
+        _box.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        var words = new VBoxContainer { CustomMinimumSize = new Vector2(330, 0) };
+        words.AddThemeConstantOverride("separation", 0);
+        words.AddChild(RankedUi.Text("Ranked run", 28, RankedUi.Gold));
+        _status = RankedUi.Text("", 20, RankedUi.Cream);
+        words.AddChild(_status);
+        row.AddChild(_box);
+        row.AddChild(words);
+        panel.AddChild(row);
+        screen.AddChild(panel);
+        _panel = panel;
+        // Controller: up from the characters, and back down.
+        var characters = Traverse.Create(screen).Field("_charButtonContainer").GetValue<Control>()
+            .GetChildren().OfType<NCharacterSelectButton>().ToList();
+        foreach (var c in characters)
+        {
+            c.FocusNeighborTop = _box.GetPath();
+        }
+        _box.FocusNeighborTop = _box.FocusNeighborLeft = _box.FocusNeighborRight = _box.GetPath();
+        _box.FocusNeighborBottom = characters.First(c => c.Visible).GetPath();
+        SetStatus(null);
+    }
+
+    /// <summary>What is going on; null for what the switch means.</summary>
+    public static void SetStatus(string? text)
+    {
+        if (_status != null && GodotObject.IsInstanceValid(_status))
+        {
+            _box!.Text = RankedMode.Choice ? "On" : "Off";
+            _box.Disabled = text != null;
+            _status.Text = text ?? (RankedMode.Choice ? "Counts on your record.\nAbandoning is a loss." : "This run won't count.\n ");
+        }
+    }
+
+    private static void Toggle()
+    {
+        SfxCmd.Play(RankedMode.Choice ? "event:/sfx/ui/clicks/ui_checkbox_off" : "event:/sfx/ui/clicks/ui_checkbox_on");
+        RankedMode.Choice = !RankedMode.Choice;
+        SetStatus(null);
+    }
+
+    public static void ToggleForTest() => _box!.EmitSignal(BaseButton.SignalName.Pressed);
+}
+
+[HarmonyPatch(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.InitializeSingleplayer))]
+internal static class RankedSwitchPatch
+{
+    private static void Postfix(NCharacterSelectScreen __instance) => RankedSwitch.Show(__instance, singleplayer: true);
+}
+
+[HarmonyPatch(typeof(NCharacterSelectScreen), "AfterInitialized")]
+internal static class NoRankedSwitchInMultiplayerPatch
+{
+    private static void Prefix(NCharacterSelectScreen __instance) => RankedSwitch.Show(__instance, singleplayer: false);
+}
+
+/// <summary>Abandoning a ranked run says what it costs.</summary>
+[HarmonyPatch(typeof(NAbandonRunConfirmPopup), nameof(NAbandonRunConfirmPopup._Ready))]
+internal static class AbandonWarningPatch
+{
+    private static readonly AccessTools.FieldRef<NMainMenu, ReadSaveResult<SerializableRun>?> Save =
+        AccessTools.FieldRefAccess<NMainMenu, ReadSaveResult<SerializableRun>?>("_readRunSaveResult");
+
+    private static void Postfix(NAbandonRunConfirmPopup __instance, NMainMenu? ____mainMenuNode, NVerticalPopup ____verticalPopup)
+    {
+        if (!ServerSaves.Active || Connection.Refused || (____mainMenuNode == null && RankedAccount.Run == null))
+        {
+            return;
+        }
+        int? ascension = ____mainMenuNode == null ? RunManager.Instance.DebugOnlyGetState()?.AscensionLevel
+            : Save(____mainMenuNode)?.SaveData?.Ascension;
+        int streak = ascension is { } a ? RankedProfile.At(a)?.Streak ?? 0 : 0;
+        ____verticalPopup.SetText("Abandon ranked run?", streak > 0
+            ? $"This counts as a loss and ends your ascension {ascension} win streak of {streak}."
+            : "This counts as a loss on your ranked record.");
+        ____verticalPopup.YesButton.SetText("Take the loss");
+        ____verticalPopup.NoButton.SetText("Keep playing");
+    }
+}

@@ -479,6 +479,13 @@ internal static class ReplayCheck
             {
                 (stateCheck, stateDiffs) = await CheckNextRoomState(tree, file, endReason, started);
             }
+            // A card played just before the player quit has no checksum after it: let it run before counting its seed.
+            var drawsWait = DateTime.UtcNow;
+            while (InputSeeds.Enabled && endReason == "cleanup" && InputSeeds.ReplayError == null && InputSeeds.ReplayDrawsLeft > 0
+                   && (DateTime.UtcNow - drawsWait).TotalSeconds < 10)
+            {
+                await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
             if (InputSeeds.Enabled && (InputSeeds.ReplayError != null || InputSeeds.ReplayDrawsLeft > 0))
             {
                 Divergences.Add($"seed draws: {InputSeeds.ReplayError ?? $"{InputSeeds.ReplayDrawsLeft} recorded draw(s) never used"}");

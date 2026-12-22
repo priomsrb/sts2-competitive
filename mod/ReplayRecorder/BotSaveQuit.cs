@@ -36,6 +36,7 @@ namespace Sts2Competitive.ReplayRecorder;
 /// Continue; rewards played back on Continue don't count).</item>
 /// <item><c>room@F</c> or <c>room@F:N</c>: in a room that isn't a fight (event, rest site, shop, treasure), right after
 /// its Nth input (default 1: the first option, purchase or tile), before the room is done.</item>
+/// <item><c>waiting:N</c>: up to N times, while a seed has been overdue for 1.5 seconds (the server is out of reach).</item>
 /// </list>
 /// Each point quits once.
 /// <para>
@@ -161,6 +162,23 @@ internal static class BotSaveQuit
             CancellationTokenSource cts = Interrupt;
             Callable.From(() => cts.Cancel()).CallDeferred();
         }
+    }
+
+    private static int _waitingQuits;
+
+    /// <summary>Each frame: how long the oldest seed has been on its way (see <c>waiting:N</c>).</summary>
+    public static void OnWaiting(TimeSpan waited)
+    {
+        if (waited.TotalSeconds < 1.5 || Interrupt == null || Interrupted || RoomResume.Busy
+            || Spec.FirstOrDefault(s => s.StartsWith("waiting:")) is not { } spec || _waitingQuits >= int.Parse(spec[8..]))
+        {
+            return;
+        }
+        _waitingQuits++;
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: quitting while seed {RankedAccount.NextK - 1} is on its way");
+        Interrupted = true;
+        CancellationTokenSource cts = Interrupt;
+        Callable.From(() => cts.Cancel()).CallDeferred();
     }
 
     /// <summary>True (once) when the spec asks to quit at this kind of point on the current floor.</summary>

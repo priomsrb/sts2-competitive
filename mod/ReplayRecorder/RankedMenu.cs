@@ -104,64 +104,175 @@ internal static class RankedMenu
         }
     }
 
-    // ---- The account panel: your ranked name, and the leaderboard ----
+    // ---- The ranked card: who you are, your record, your last run ----
 
-    private static VBoxContainer? _account;
+    private static Control? _card;
+    private static Label? _name, _board, _record, _streak, _last, _nameStatus;
+    private static Control? _rows, _editRow;
+    private static Button? _edit, _boards;
     private static LineEdit? _nameEdit;
-    private static Label? _nameStatus;
 
-    /// <summary>Bottom left of the main menu, in ranked mode: set your name, see your fingerprint, open the boards.</summary>
-    public static void ShowAccountPanel(NMainMenu menu)
+    /// <summary>Bottom left of the main menu.</summary>
+    public static void ShowCard(NMainMenu menu)
     {
-        if (!ServerSaves.Active)
+        if (!RankedMode.Available)
         {
             return;
         }
-        if (_account != null && GodotObject.IsInstanceValid(_account) && _account.GetParent() == menu)
+        if (_card == null || !GodotObject.IsInstanceValid(_card) || _card.GetParent() != menu)
         {
-            return;
+            BuildCard(menu);
         }
-        Font? font = Continue(menu).FindChildren("*", "Label", true, false).OfType<Label>().FirstOrDefault()?.GetThemeFont("font");
-        Label Text(string text, int size, Color color)
+        RankedProfile.Load();
+        LinkFocus(menu);
+    }
+
+    private static void BuildCard(NMainMenu menu)
+    {
+        PanelContainer card = RankedUi.Panel();
+        card.Name = "RankedCard";
+        card.AnchorLeft = card.AnchorRight = 0f;
+        card.AnchorTop = card.AnchorBottom = 1f;
+        card.OffsetLeft = 40;
+        card.OffsetTop = card.OffsetBottom = -40;
+        card.GrowVertical = Control.GrowDirection.Begin;
+        var lines = new VBoxContainer { CustomMinimumSize = new Vector2(340, 0) };
+        lines.AddThemeConstantOverride("separation", 4);
+
+        HBoxContainer Row(Control left, Control right)
         {
-            var label = new Label { Text = text };
-            if (font != null)
-            {
-                label.AddThemeFontOverride("font", font);
-            }
-            label.AddThemeFontSizeOverride("font_size", size);
-            label.AddThemeColorOverride("font_color", color);
-            label.AddThemeColorOverride("font_outline_color", Colors.Black);
-            label.AddThemeConstantOverride("outline_size", 6);
-            return label;
+            var row = new HBoxContainer();
+            left.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            row.AddChild(left);
+            row.AddChild(right);
+            return row;
         }
-        _account = new VBoxContainer { Name = "RankedAccount" };
-        _account.AnchorLeft = _account.AnchorRight = 0f;
-        _account.AnchorTop = _account.AnchorBottom = 1f;
-        _account.OffsetLeft = 40;
-        _account.OffsetTop = -64;
-        _account.GrowVertical = Control.GrowDirection.Begin;
-        _account.AddThemeConstantOverride("separation", 8);
-        _account.AddChild(Text("Ranked name", 22, new Color(1f, 0.85f, 0.6f)));
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 8);
-        _nameEdit = new LineEdit { PlaceholderText = "Pick a name", MaxLength = 20, CustomMinimumSize = new Vector2(320, 0) };
-        _nameEdit.AddThemeFontSizeOverride("font_size", 22);
-        var save = new Button { Text = "  Save  " };
-        save.AddThemeFontSizeOverride("font_size", 22);
-        var boards = new Button { Text = "  Leaderboard  " };
-        boards.AddThemeFontSizeOverride("font_size", 22);
-        row.AddChild(_nameEdit);
-        row.AddChild(save);
-        row.AddChild(boards);
-        _account.AddChild(row);
-        _nameStatus = Text($"Account {RankedAccount.Fingerprint}", 18, new Color(0.8f, 0.8f, 0.8f));
-        _account.AddChild(_nameStatus);
-        save.Pressed += () => SaveName(_nameEdit.Text);
+        _name = RankedUi.Text("", 30, RankedUi.Gold);
+        _edit = RankedUi.Button("Edit", 20, () => Editing(_editRow is { Visible: false }));
+        lines.AddChild(Row(_name, _edit));
+
+        var edit = new VBoxContainer { Visible = false };
+        edit.AddThemeConstantOverride("separation", 4);
+        _nameEdit = new LineEdit { PlaceholderText = "Your name", MaxLength = 20, CustomMinimumSize = new Vector2(230, 0) };
+        RankedUi.StyleEdit(_nameEdit, 22);
         _nameEdit.TextSubmitted += SaveName;
-        boards.Pressed += () => OS.ShellOpen(InputSeeds.Server!.TrimEnd('/') + "/#profile=" + RankedAccount.Fingerprint);
-        menu.AddChild(_account);
-        LoadName();
+        edit.AddChild(Row(_nameEdit, RankedUi.Button("Save", 20, () => SaveName(_nameEdit.Text))));
+        _nameStatus = RankedUi.Text("", 18, RankedUi.Dim);
+        _nameStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _nameStatus.CustomMinimumSize = new Vector2(340, 0);
+        edit.AddChild(_nameStatus);
+        _editRow = edit;
+        lines.AddChild(edit);
+
+        _board = RankedUi.Text("", 20, RankedUi.Dim);
+        lines.AddChild(_board);
+        var rows = new VBoxContainer();
+        rows.AddThemeConstantOverride("separation", 0);
+        rows.AddChild(Row(RankedUi.Text("Record", 22, RankedUi.Cream), _record = RankedUi.Text("", 22, RankedUi.Cream)));
+        rows.AddChild(Row(RankedUi.Text("Win streak", 22, RankedUi.Cream), _streak = RankedUi.Text("", 22, RankedUi.Cream)));
+        _rows = rows;
+        lines.AddChild(rows);
+        lines.AddChild(Row(RankedUi.Text("Last run", 22, RankedUi.Cream), _last = RankedUi.Text("", 22, RankedUi.Cream)));
+        _boards = RankedUi.Button("Leaderboard", 22, () =>
+            OS.ShellOpen(RankedMode.Address!.TrimEnd('/') + "/#profile=" + RankedAccount.Fingerprint));
+        _boards.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+        lines.AddChild(_boards);
+        card.AddChild(lines);
+        // A run being checked or sent settles while the menu is open: ask again now and then.
+        var again = new Timer { WaitTime = 10, Autostart = true };
+        again.Timeout += () =>
+        {
+            if (card.IsVisibleInTree())
+            {
+                RankedProfile.Load();
+            }
+        };
+        card.AddChild(again);
+        menu.AddChild(card);
+        _card = card;
+        FillCard();
+    }
+
+    /// <summary>Show what the server last said (see <see cref="RankedProfile"/>).</summary>
+    public static void FillCard()
+    {
+        if (_card == null || !GodotObject.IsInstanceValid(_card))
+        {
+            return;
+        }
+        RankedProfile.Data? p = RankedProfile.Latest;
+        _name!.Text = p?.Name ?? (p == null ? "Ranked" : "No name yet");
+        _edit!.Text = _editRow!.Visible ? "Cancel" : p?.Name == null ? "Pick a name" : "Edit";
+        _edit.Visible = p != null;
+        RankedProfile.Board? board = p?.Main;
+        _rows!.Visible = board != null;
+        _board!.Text = p == null ? (RankedProfile.Unreachable ? "Can't reach the ranked server" : "Loading your record…")
+            : (board != null ? $"Ranked, ascension {board.Ascension}" : "No finished ranked runs yet")
+              + (RankedProfile.Unreachable ? " (offline)" : "");
+        if (board != null)
+        {
+            _record!.Text = $"{board.Wins} W, {board.Losses} L";
+            _streak!.Text = board.Best > board.Streak ? $"{board.Streak} (best {board.Best})" : $"{board.Streak}";
+        }
+        var (text, color) = Outbox.PendingCount > 0 ? ("Uploading…", RankedUi.Gold) : p?.Last switch
+        {
+            "checking" => ("Checking…", RankedUi.Gold),
+            "win" => ("Win", RankedUi.Gold),
+            "loss" => ("Loss", RankedUi.Cream),
+            "abandoned" => ("Abandoned, a loss", RankedUi.Cream),
+            "failed" => ("Didn't pass the check, a loss", RankedUi.Red),
+            "error" => ("Couldn't be checked yet", RankedUi.Red),
+            _ => ("None", RankedUi.Dim),
+        };
+        _last!.Text = text;
+        _last.AddThemeColorOverride("font_color", color);
+        ((Control)_last.GetParent()).Visible = p?.Last != null || Outbox.PendingCount > 0;
+    }
+
+    private static void Editing(bool on)
+    {
+        _editRow!.Visible = on;
+        if (on)
+        {
+            _nameEdit!.Text = RankedProfile.Latest?.Name ?? "";
+            _nameEdit.GrabFocus();
+            SetStatus($"3 to 20 letters, digits, spaces, _ or -. Account {RankedAccount.Fingerprint}");
+        }
+        else
+        {
+            _edit!.GrabFocus();
+        }
+        FillCard();
+    }
+
+    public static void EditForTest() => Editing(true);
+
+    /// <summary>Controller: left from the menu's buttons to the card, right from the card back.</summary>
+    private static void LinkFocus(NMainMenu menu)
+    {
+        if (_edit == null || _boards == null || !_boards.IsInsideTree())
+        {
+            return;
+        }
+        var buttons = Continue(menu).GetParent().GetChildren().OfType<NMainMenuTextButton>().Where(b => b.Visible).ToList();
+        foreach (var b in buttons)
+        {
+            b.FocusNeighborLeft = _boards.GetPath();
+        }
+        if (buttons.FirstOrDefault(b => b.IsEnabled) is { } first)
+        {
+            _boards.FocusNeighborRight = _edit.FocusNeighborRight = first.GetPath();
+        }
+        _boards.FocusNeighborTop = _edit.GetPath();
+        _edit.FocusNeighborBottom = _boards.GetPath();
+    }
+
+    public static void HideCardUnderSubmenus(NMainMenu menu)
+    {
+        if (_card != null && GodotObject.IsInstanceValid(_card) && _card.GetParent() == menu)
+        {
+            _card.Visible = !menu.SubmenuStack.SubmenusOpen;
+        }
     }
 
     private static void SetStatus(string text) => Callable.From(() =>
@@ -172,35 +283,6 @@ internal static class RankedMenu
         }
     }).CallDeferred();
 
-    /// <summary>The name the server has for this account (anyone can read it; only this key can set it).</summary>
-    private static void LoadName()
-    {
-        string fp = RankedAccount.Fingerprint;
-        Task.Run(async () =>
-        {
-            try
-            {
-                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-                string text = await http.GetStringAsync(InputSeeds.Server!.TrimEnd('/') + "/profile?account=" + fp);
-                using var doc = System.Text.Json.JsonDocument.Parse(text);
-                string? name = doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == System.Text.Json.JsonValueKind.String
-                    ? n.GetString() : null;
-                Callable.From(() =>
-                {
-                    if (_nameEdit != null && GodotObject.IsInstanceValid(_nameEdit) && name != null && _nameEdit.Text.Length == 0)
-                    {
-                        _nameEdit.Text = name;
-                    }
-                }).CallDeferred();
-                SetStatus($"Account {fp}" + (name == null ? " · no name yet" : ""));
-            }
-            catch (Exception e)
-            {
-                SetStatus($"Account {fp} · can't reach the ranked server ({e.Message})");
-            }
-        });
-    }
-
     private static void SaveName(string name)
     {
         SetStatus("Saving…");
@@ -209,16 +291,27 @@ internal static class RankedMenu
             try
             {
                 var answer = await RankedAccount.PostAsync("name", new { op = "name", name });
-                string saved = answer.GetProperty("name").GetString()!;
-                Log.Info($"[{ReplayRecorderMod.Id}] ranked: name set to {saved}");
-                SetStatus($"Account {RankedAccount.Fingerprint} · saved as {saved}");
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked: name set to {answer.GetProperty("name").GetString()}");
+                Callable.From(() =>
+                {
+                    if (_editRow != null && GodotObject.IsInstanceValid(_editRow))
+                    {
+                        Editing(false);
+                    }
+                    RankedProfile.Load();
+                }).CallDeferred();
             }
-            catch (Exception e)
+            catch (InvalidOperationException e)
             {
                 // The server's reason ("that name is taken", "3 to 20 letters, ...") without its status code.
                 string why = System.Text.RegularExpressions.Regex.Replace(e.Message, @"^\d+: ", "");
                 Log.Info($"[{ReplayRecorderMod.Id}] ranked: name not saved ({why})");
                 SetStatus($"Not saved: {why}");
+            }
+            catch (Exception e)
+            {
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked: name not saved ({e.Message})");
+                SetStatus("Not saved: can't reach the ranked server.");
             }
         });
     }
@@ -270,26 +363,14 @@ internal static class RankedMenu
         _panel.GrowHorizontal = Control.GrowDirection.End;
         _panel.GrowVertical = Control.GrowDirection.End;
         _panel.AddThemeConstantOverride("separation", 12);
-        _label = new Label { HorizontalAlignment = HorizontalAlignment.Left };
-        _retry = new Button { Text = "  Retry  ", SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin, FocusMode = Control.FocusModeEnum.All };
-        // The menu's own font, so the message looks like part of the game.
-        if (Continue(menu).FindChildren("*", "Label", true, false).OfType<Label>().FirstOrDefault() is { } gameLabel)
-        {
-            Font font = gameLabel.GetThemeFont("font");
-            _label.AddThemeFontOverride("font", font);
-            _retry.AddThemeFontOverride("font", font);
-        }
-        _label.AddThemeFontSizeOverride("font_size", 26);
-        _label.AddThemeColorOverride("font_color", new Color(1f, 0.85f, 0.6f));
-        _label.AddThemeColorOverride("font_outline_color", Colors.Black);
-        _label.AddThemeConstantOverride("outline_size", 8);
-        _retry.AddThemeFontSizeOverride("font_size", 26);
-        _retry.Pressed += () =>
+        _label = RankedUi.Text("", 26, RankedUi.Gold);
+        _retry = RankedUi.Button("Try again", 26, () =>
         {
             Log.Info($"[{ReplayRecorderMod.Id}] ranked menu: retry");
             StartCheck(menu);
             Apply(menu);
-        };
+        });
+        _retry.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
         _panel.AddChild(_label);
         _panel.AddChild(_retry);
         menu.AddChild(_panel);
@@ -302,6 +383,8 @@ internal static class RankedMenuPatch
     private static void Prefix(NMainMenu __instance)
     {
         RankedMenu.Refreshing = true;
+        // The saved run decides whether the menu needs the server at all: an unranked one is only on this computer.
+        RankedMode.CasualRun = RankedMode.Available && RankedMode.SavedRunIsCasual && SaveManager.Instance.HasRunSave;
         // A fresh menu (or a refresh after the answer was used) asks again; a refresh the answer triggered uses it.
         if (RankedMenu.Applies && ServerSaves.Checked == null)
         {
@@ -313,7 +396,9 @@ internal static class RankedMenuPatch
     {
         RankedMenu.Refreshing = false;
         RankedMenu.Apply(__instance);
-        RankedMenu.ShowAccountPanel(__instance);
+        RankedMenu.ShowCard(__instance);
+        Connection.Watch();
+        UiTest.Start();
         TestHooks(__instance);
         if (ServerSaves.Checked is { answer: not ServerSaves.Answer.Unreachable })
         {
@@ -393,4 +478,10 @@ internal static class AbandonFromMenuPatch
             RankedAccount.Abandon(run);
         }
     }
+}
+
+[HarmonyPatch(typeof(NMainMenu), "OnSubmenuStackChanged")]
+internal static class HideRankedCardPatch
+{
+    private static void Postfix(NMainMenu __instance) => RankedMenu.HideCardUnderSubmenus(__instance);
 }

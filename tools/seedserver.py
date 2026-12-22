@@ -182,6 +182,10 @@ class Store:
                 nonce = str(body.get("nonce", ""))
                 if len(nonce) < 16 or nonce in self.nonces:
                     raise RequestError(409, "need a fresh nonce")
+                if account in self.active and self.runs[self.active[account]]["next"] == 0:
+                    # Its answer was lost on the way, or it was never played: no seed is out yet, so it can start now.
+                    run = self.active[account]
+                    return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()}
                 if account in self.active:
                     raise RequestError(409, f"this account already has an active run ({self.active[account]})")
                 while True:
@@ -418,7 +422,19 @@ class Records:
         # (unproven runs count as losses on all of them).
         boards = {f"{c['character']} A{c['ascension']} {c['mode']} {c['version']}": c
                   for c in (o["category"] for o in runs) if c}
-        return {"account": account, "name": self.store.names.get(account), "overall": self.tally(runs),
+        ascensions = sorted({o["category"]["ascension"] for o in runs
+                             if o["category"] and o["category"]["mode"] == "standard"})
+        finished = [(r.get("finished_at", 0), run, r) for run, r in mine if r["result"] is not None]
+        last = None
+        if finished:
+            _, run, r = max(finished, key=lambda f: f[:2])
+            status = self.store.verdict(run)["status"]
+            last = "abandoned" if r.get("abandoned") else "checking" if status in ("pending", "verifying") else \
+                "error" if status == "error" else "loss" if r["result"] == "loss" and status == "verified" else \
+                "win" if status == "verified" else "failed"
+        return {"account": account, "name": self.store.names.get(account), "overall": self.tally(runs), "last": last,
+                "byAscension": {str(a): self.tally([o for o in runs if matches(o["category"], {
+                    "ascension": a, "mode": "standard"})]) for a in ascensions},
                 "boards": {name: self.tally([o for o in runs if matches(o["category"], c)])
                            for name, c in sorted(boards.items())},
                 "inProgress": active, "beingVerified": pending,
@@ -552,7 +568,11 @@ def check_signature(account: str, signature: str, body: bytes):
 
 
 def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fail_uploads: float = 0.0,
-            drop_seeds: float = 0.0):
+            drop_seeds: float = 0.0, outages: dict[int, tuple[float, bool]] | None = None):
+    outages = outages or {}
+    had: set[tuple[str, int]] = set()  # the outages each run has had
+    down_until = [0.0]
+
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body):
             data = json.dumps(body).encode()
@@ -575,6 +595,18 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
                     raise RequestError(400, "the signed op doesn't match the address")
                 if body.get("op") in ("segment", "save", "finish") and secrets.randbelow(1000) < fail_uploads * 1000:
                     raise RequestError(503, "testing: upload failed on purpose")
+                if time.monotonic() < down_until[0]:
+                    self.close_connection = True  # testing: an outage: nothing gets an answer
+                    return
+                at = (body.get("run"), body.get("k"))
+                if body.get("op") == "seed" and at[1] in outages and at not in had:
+                    had.add(at)
+                    seconds, logged = outages[at[1]]
+                    if logged:
+                        store.handle(account, body)
+                    down_until[0] = time.monotonic() + seconds
+                    self.close_connection = True
+                    return
                 lose = body.get("op") == "seed" and secrets.randbelow(1000) < drop_seeds * 1000
                 if lose and secrets.randbelow(2):
                     self.close_connection = True  # testing: the request is lost on the way in
@@ -642,6 +674,9 @@ def main():
     p.add_argument("--drop-seeds", type=float, default=0.0, metavar="P",
                    help="testing: lose this share of seed requests (half before they are logged, half after) by "
                         "closing the connection without an answer, so the game retries")
+    p.add_argument("--outage-at", action="append", default=[], metavar="K:SECONDS[:logged]",
+                   help="testing: the first time a run asks for seed K, answer nothing for this long; with :logged that "
+                        "request is still logged, so only its answer is lost")
     p.add_argument("--verify-game", type=Path, help="pinned game exe with ReplayRecorder: verify finished runs with it")
     p.add_argument("--verify-arg", action="append", default=[], metavar="ARG", help="extra game argument for verifying")
     args = p.parse_args()
@@ -649,8 +684,9 @@ def main():
         args.secret = args.secret_file.read_text(encoding="utf-8").strip()
     args.log = args.log.resolve()  # the verifier's game runs from its own folder, so every path it gets is absolute
     store = Store(args.secret, args.log)
+    outages = {int(o[0]): (float(o[1]), o[2:] == ["logged"]) for o in (a.split(":") for a in args.outage_at)}
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,
-                                                                   args.fail_uploads, args.drop_seeds))
+                                                                   args.fail_uploads, args.drop_seeds, outages))
     if args.verify_game:
         Verifier(store, f"http://127.0.0.1:{args.port}", args.verify_game.resolve(), args.verify_arg).start()
     print(f"seed server on http://127.0.0.1:{args.port}, log {args.log}"

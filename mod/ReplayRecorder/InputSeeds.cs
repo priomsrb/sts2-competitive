@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using Engine = Godot.Engine;
 using SceneTree = Godot.SceneTree;
@@ -67,10 +68,11 @@ internal static class InputSeeds
     /// Address of the seed server (tools/seedserver.py). Live play with a server never holds the secret: it asks the
     /// server for each seed. Without one, a secret on the command line stands in for the server (test runs).
     /// </summary>
-    public static string? Server => CommandLineHelper.GetValue("ranked-server");
+    public static string? Server => RankedMode.CasualRun ? null : RankedMode.Address;
 
-    public static bool Enabled => !string.IsNullOrEmpty(Secret) || !string.IsNullOrEmpty(Server)
-                                  || !string.IsNullOrEmpty(CommandLineHelper.GetValue("ranked-secrets"));
+    public static bool Enabled => !RankedMode.CasualRun
+                                  && (!string.IsNullOrEmpty(Secret) || !string.IsNullOrEmpty(Server)
+                                      || !string.IsNullOrEmpty(CommandLineHelper.GetValue("ranked-secrets")));
 
     // ---- The in-process server stand-in (no --ranked-server): one counter per run, for the life of the process. ----
     private static readonly Dictionary<string, int> ServerCounters = new();
@@ -80,11 +82,12 @@ internal static class InputSeeds
     /// Ask the seed server for the next seed of a run, off the main thread. k is -1 with an error if it can't be
     /// reached. Nothing here touches the game: the answer is applied on the main thread by <see cref="Resolve"/>.
     /// </summary>
-    private static async Task<(int k, ulong seed, string? error)> AskServerAsync(string runSeed, int k, string why)
+    private static async Task<(int k, ulong seed, string? error)> AskServerAsync(string runSeed, int k, string why, CancellationToken stop)
     {
         // A lost request or answer is asked again, the same k with the same input: the server answers a repeat with
         // the seed it logged, so a retry is safe whether or not the first try got through. Only a refusal (4xx) is
-        // final. Retries back off up to 5 s apart and give up after 2 minutes.
+        // final. Retries back off up to 5 s apart and go on until the player quits: playing on without the seed would
+        // lose the run, while waiting (see Connection for what the player sees) only takes time.
         byte[] raw = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { op = "seed", run = runSeed, k, input = why });
         var since = Stopwatch.StartNew();
         int delayMs = 250;
@@ -93,11 +96,12 @@ internal static class InputSeeds
             string error;
             try
             {
-                var (status, text) = await RankedAccount.SendAsync("seed", raw).ConfigureAwait(false);
+                var (status, text) = await RankedAccount.SendAsync("seed", raw, stop).ConfigureAwait(false);
                 using var doc = System.Text.Json.JsonDocument.Parse(text);
                 var answer = doc.RootElement;
                 if (status == 200)
                 {
+                    Connection.Reached();
                     if (attempt > 1)
                     {
                         Log.Info($"[{ReplayRecorderMod.Id}] seed {k} arrived on try {attempt}, after {since.ElapsedMilliseconds} ms");
@@ -105,8 +109,9 @@ internal static class InputSeeds
                     return (answer.GetProperty("k").GetInt32(), Convert.ToUInt64(answer.GetProperty("seed").GetString(), 16), null);
                 }
                 error = answer.TryGetProperty("error", out var e) ? $"{status}: {e.GetString()}" : $"{status}";
-                if (status is >= 400 and < 500)
+                if (status is >= 400 and < 500 and not (408 or 429))
                 {
+                    Connection.Refuse(error);
                     return (-1, 0, error);
                 }
             }
@@ -114,22 +119,73 @@ internal static class InputSeeds
             {
                 error = e.Message;
             }
-            if (since.Elapsed > TimeSpan.FromMinutes(2))
+            if (stop.IsCancellationRequested)
             {
-                return (-1, 0, $"{error} (gave up after {attempt} tries)");
+                return (-1, 0, "the player quit");
             }
+            Connection.Failed();
             Log.Warn($"[{ReplayRecorderMod.Id}] seed {k} try {attempt} failed ({error}); trying again in {delayMs} ms");
-            await Task.Delay(delayMs).ConfigureAwait(false);
-            delayMs = Math.Min(delayMs * 2, 5000);
+            delayMs = await Connection.Backoff(delayMs, stop).ConfigureAwait(false) ? 250 : Math.Min(delayMs * 2, 5000);
         }
     }
 
     // ---- Seeds asked for and not yet applied (server mode only), oldest first ----
-    private sealed record Asked(Task<(int k, ulong seed, string? error)> Answer, string Why, RunState State, Stopwatch Since);
+    private sealed record Asked(int K, Task<(int k, ulong seed, string? error)> Answer, string Why, RunState State, Stopwatch Since, string Input = "");
 
     private static readonly Queue<Asked> Waiting = new();
     private static bool _resolving;
     private static int _mainThread = -1;
+
+    /// <summary>The seed being applied: out of <see cref="Waiting"/>, but its answer may not be here yet.</summary>
+    private static Asked? _applying;
+
+    /// <summary>Cancelled when the run is quit: requests on their way must not reach the server after Continue.</summary>
+    private static CancellationTokenSource _stop = new();
+
+    /// <summary>How long the oldest seed not yet here has been waited for (zero: none is).</summary>
+    public static TimeSpan WaitingFor
+    {
+        get
+        {
+            foreach (Asked a in Waiting)
+            {
+                if (!a.Answer.IsCompleted)
+                {
+                    return a.Since.Elapsed;
+                }
+            }
+            return TimeSpan.Zero;
+        }
+    }
+
+    /// <summary>
+    /// The run is being quit with seeds still on their way. Give a working connection a moment; then stop asking. The
+    /// room's recording keeps their numbers and inputs: Continue sends the ones that never reached the server (see
+    /// <see cref="ServerSaves.SendUnsent"/>), so from there on the run is as if every answer had come before the quit.
+    /// </summary>
+    public static void StopWaiting()
+    {
+        if (_applying == null && !Connection.Failing && !PendingArrived)
+        {
+            Task.WaitAll(Waiting.Select(a => (Task)a.Answer).ToArray(), 2000);
+        }
+        if (_applying != null || !PendingArrived)
+        {
+            var left = (_applying == null ? Waiting : Waiting.Prepend(_applying)).ToList();
+            Log.Info($"[{ReplayRecorderMod.Id}] quitting with {left.Count} seed(s) still on their way ({string.Join(", ", left.Select(a => a.K))})");
+            SegmentDraws.AddRange(left.Select(a => a.K));
+            Unsent.AddRange(left.Select(a => new UnsentInput(a.K, a.Input)));
+            ClearWaiting();
+        }
+    }
+
+    private static void ClearWaiting()
+    {
+        _stop.Cancel();
+        _stop = new CancellationTokenSource();
+        Waiting.Clear();
+        HasPending = false;
+    }
 
     /// <summary>A seed was asked for and hasn't been applied yet. Cheap: checked before every random number.</summary>
     public static bool HasPending;
@@ -210,12 +266,12 @@ internal static class InputSeeds
         {
             while (Waiting.Count > 0)
             {
-                Asked asked = Waiting.Dequeue();
+                Asked asked = _applying = Waiting.Dequeue();
                 HasPending = Waiting.Count > 0;
                 if (!asked.Answer.IsCompleted)
                 {
                     var wait = Stopwatch.StartNew();
-                    asked.Answer.Wait();
+                    Connection.WaitFrozen(asked.Answer);
                     BlockedCount++;
                     BlockedMs += wait.ElapsedMilliseconds;
                     string caller = string.Join(" < ", new StackTrace(1, false).GetFrames().Select(f => f.GetMethod())
@@ -228,9 +284,10 @@ internal static class InputSeeds
                 var (k, seed, error) = asked.Answer.Result;
                 if (error != null)
                 {
-                    Log.Error($"[{ReplayRecorderMod.Id}] seed server unreachable ({error}); this input gets no fresh " +
+                    Log.Error($"[{ReplayRecorderMod.Id}] the seed server refused ({error}); this input gets no fresh " +
                               "seed and the run will not verify");
                 }
+                _applying = null;
                 SegmentDraws.Add(k);
                 SetCurrent(k, seed);
                 Finish(asked.State, k, $"{asked.Why} (answer after {asked.Since.ElapsedMilliseconds} ms, applied at {trigger})");
@@ -238,6 +295,7 @@ internal static class InputSeeds
         }
         finally
         {
+            _applying = null;
             HasPending = Waiting.Count > 0;
             _resolving = false;
         }
@@ -246,24 +304,60 @@ internal static class InputSeeds
     /// <summary>Let the game run frames until every seed asked for has arrived; then apply them.</summary>
     public static async Task WaitForSeeds(string trigger)
     {
-        if (!PendingArrived)
-        {
-            var held = Stopwatch.StartNew();
-            SceneTree loop = (SceneTree)Engine.GetMainLoop();
-            while (!PendingArrived)
-            {
-                await loop.ToSignal(loop, SceneTree.SignalName.ProcessFrame);
-            }
-            HeldCount++;
-            HeldMs += held.ElapsedMilliseconds;
-        }
+        await SeedsHere();
         Resolve(trigger);
+    }
+
+    /// <summary>Wait, frame by frame, until every seed asked for is here. Cancelled if the run is quit meanwhile.</summary>
+    private static async Task SeedsHere()
+    {
+        if (PendingArrived)
+        {
+            return;
+        }
+        CancellationToken quit = _stop.Token;
+        var held = Stopwatch.StartNew();
+        SceneTree loop = (SceneTree)Engine.GetMainLoop();
+        while (!PendingArrived)
+        {
+            await loop.ToSignal(loop, SceneTree.SignalName.ProcessFrame);
+        }
+        quit.ThrowIfCancellationRequested();
+        HeldCount++;
+        HeldMs += held.ElapsedMilliseconds;
+    }
+
+    /// <summary>
+    /// A card played while the server isn't answering: hold it until the seeds are here, rather than stop the game in
+    /// the middle of it. They are not applied here but where the card first needs them, as always.
+    /// </summary>
+    public static async Task HoldCard(GameAction action)
+    {
+        try
+        {
+            await SeedsHere();
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (action.State is GameActionState.WaitingForExecution or GameActionState.ReadyToResumeExecuting)
+        {
+            await action.Execute();
+        }
     }
 
     /// <summary>A player action whose seed is on its way: run it once the seed is here.</summary>
     public static async Task HoldThenExecute(GameAction action)
     {
-        await WaitForSeeds("held " + action.GetType().Name);
+        try
+        {
+            await WaitForSeeds("held " + action.GetType().Name);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // the run was quit: Continue makes this move again
+        }
         if (action.State is GameActionState.WaitingForExecution or GameActionState.ReadyToResumeExecuting)
         {
             await action.Execute();
@@ -287,6 +381,11 @@ internal static class InputSeeds
 
     // ---- Recording (live play) ----
     public static readonly List<int> SegmentDraws = new();
+
+    public sealed record UnsentInput(int K, string Input);
+
+    /// <summary>Of <see cref="SegmentDraws"/>, the inputs still waiting for an answer when the player quit.</summary>
+    public static readonly List<UnsentInput> Unsent = new();
     public static int SegmentStartK = -1;
     public static bool SegmentStartDraw;
     private static bool _continueDrawPending;
@@ -538,7 +637,7 @@ internal static class InputSeeds
                 int asked = RankedAccount.NextK++;
                 // For watching play (the log viewer can beep on it); verification never reads the text log.
                 Log.Info($"[{ReplayRecorderMod.Id}] seed {asked} requested for {why}");
-                Waiting.Enqueue(new Asked(AskServerAsync(runSeed, asked, input), why, state, Stopwatch.StartNew()));
+                Waiting.Enqueue(new Asked(asked, AskServerAsync(runSeed, asked, input, _stop.Token), why, state, Stopwatch.StartNew(), input));
                 HasPending = true;
                 return;
             }
@@ -562,7 +661,7 @@ internal static class InputSeeds
     /// </summary>
     private static void Ready(RunState state, int k, ulong seed, string why, bool early)
     {
-        Waiting.Enqueue(new Asked(Task.FromResult<(int, ulong, string?)>((k, seed, null)), why, state, Stopwatch.StartNew()));
+        Waiting.Enqueue(new Asked(k, Task.FromResult<(int, ulong, string?)>((k, seed, null)), why, state, Stopwatch.StartNew()));
         HasPending = true;
         if (!early)
         {
@@ -676,6 +775,7 @@ internal static class InputSeeds
         // had no random outcome; the verifier's replay of the room drops them too.
         DropBatch();
         SegmentDraws.Clear();
+        Unsent.Clear();
         SegmentStartK = CurrentK;
         SegmentStartDraw = _continueDrawPending;
         _continueDrawPending = false;
@@ -730,9 +830,9 @@ internal static class InputSeeds
         }
         ChoiceResults.Clear();
         DropBatch();
-        Waiting.Clear();
-        HasPending = false;
+        ClearWaiting();
         DrawOrder.Clear();
+        Connection.Reset();
         string runSeed = state.Rng.StringSeed;
         _mainThread = System.Environment.CurrentManagedThreadId;
         NoteSeeded(state);
@@ -749,6 +849,7 @@ internal static class InputSeeds
         CurrentWhy = "continue";
         Log.Info($"[{ReplayRecorderMod.Id}] continue: resuming from seed {CurrentK}, the one in effect at the save");
         SegmentDraws.Clear();
+        Unsent.Clear();
         _continueDrawPending = false;
         RoomResume.OnContinue(runSeed);
     }
@@ -790,16 +891,15 @@ internal static class InputSeeds
     public static void ClearForCheck()
     {
         DropBatch();
-        Waiting.Clear();
-        HasPending = false;
+        ClearWaiting();
     }
 
     public static void ResetForNewRun()
     {
+        Connection.Reset();
         ChoiceResults.Clear();
         DropBatch();
-        Waiting.Clear();
-        HasPending = false;
+        ClearWaiting();
         DrawOrder.Clear();
         OwnStreams.Clear();
         _quietEntry = false;
@@ -847,6 +947,11 @@ internal static class SeedOnPlayerActionPatch
         if (InputSeeds.TakePlayerAction(__instance))
         {
             InputSeeds.Advance(InputSeeds.InputName(__instance), null, InputSeeds.Describe(__instance));
+        }
+        if (InputSeeds.HasPending && __instance is PlayCardAction && Connection.Failing && !InputSeeds.PendingArrived)
+        {
+            __result = InputSeeds.HoldCard(__instance);
+            return false;
         }
         if (!InputSeeds.HasPending || __instance is PlayCardAction)
         {

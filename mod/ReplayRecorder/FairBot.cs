@@ -203,6 +203,7 @@ internal static class FairBot
         var start = DateTime.UtcNow;
         while ((DateTime.UtcNow - start).TotalSeconds < 30)
         {
+            ct.ThrowIfCancellationRequested(); // the waits below end at once when cancelled: this would spin
             if (!CombatManager.Instance.IsInProgress)
             {
                 return;

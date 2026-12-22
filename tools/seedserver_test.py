@@ -144,8 +144,10 @@ class SeedServerTest(unittest.TestCase):
     def test_one_active_run(self):
         a = Account()
         _, reg = self.register(a)
-        self.assertEqual(self.register(a)[0], 409)
-        self.post(a, {"op": "finish", "run": reg["run"], "k": 0, "result": "win"})
+        self.assertEqual(self.register(a), (200, reg), "no seed is out yet: the same run again (its answer was lost)")
+        self.post(a, {"op": "seed", "run": reg["run"], "k": 0, "input": "x"})
+        self.assertEqual(self.register(a)[0], 409, "one run at a time")
+        self.post(a, {"op": "finish", "run": reg["run"], "k": 1, "result": "win"})
         self.assertEqual(self.register(a)[0], 200, "a new run once the last one is finished")
 
     def test_replayed_registration(self):
@@ -301,6 +303,12 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(len(profile["beingVerified"]), 1)
         self.assertEqual(profile["boards"]["IRONCLAD A10 standard v0.111.1"]["bestStreak"], 3)
         self.assertEqual(profile["history"][0]["outcome"], "win", "newest first")
+        self.assertEqual({k: (v["wins"], v["losses"], v["currentStreak"]) for k, v in profile["byAscension"].items()},
+                         {"5": (1, 1, 1), "10": (6, 2, 1)})
+        self.assertEqual(profile["last"], "checking")
+        self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(c.id))[1]["last"], "loss")
+        self.play(a, "win", "failed")
+        self.assertEqual(self.get("/profile?account=" + fa)[1]["last"], "failed")
 
     def test_names(self):
         a, b = Account(), Account()

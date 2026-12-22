@@ -69,7 +69,7 @@ internal static class Outbox
     /// <summary>Start sending, if anything is queued and nothing is sending.</summary>
     public static void Kick()
     {
-        if (string.IsNullOrEmpty(InputSeeds.Server))
+        if (string.IsNullOrEmpty(RankedMode.Address))
         {
             return;
         }
