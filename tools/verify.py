@@ -32,9 +32,11 @@ def isolated_env(work: Path) -> dict:
 
 
 class Verifier:
-    def __init__(self, game: Path, work: Path, timescale: str, isolate: bool = True, extra_args: list[str] | None = None):
+    def __init__(self, game: Path, work: Path, timescale: str, isolate: bool = True, extra_args: list[str] | None = None,
+                 visible: bool = False):
         self.game = game
         self.extra_args = extra_args or []
+        self.visible = visible
         self.env = None
         if isolate:
             # Godot finds its user data folder through APPDATA, so this gives the verifier its own empty profile
@@ -72,7 +74,7 @@ class Verifier:
         self.starts += 1
         self.log = self.work / f"game-{self.starts}.log"
         args = [
-            str(self.game), "--headless", "--force-steam=off", "--mute", "--log-file", str(self.log),
+            str(self.game), *([] if self.visible else ["--headless"]), "--force-steam=off", "--mute", "--log-file", str(self.log),
             f"--replay-watch={self.inbox}", "--replay-fast=waits", f"--replay-timescale={self.timescale}",
             *self.extra_args,
         ]
@@ -216,6 +218,7 @@ def main() -> int:
     parser.add_argument("--game", type=Path, required=True, help="pinned game exe with ReplayRecorder in mods/")
     parser.add_argument("--out", type=Path, default=Path("verify-results.json"))
     parser.add_argument("--timescale", default="16")
+    parser.add_argument("--visible", action="store_true", help="show the game window, to watch the replay")
     parser.add_argument("--fight-timeout", type=float, default=180, help="seconds before a fight counts as hung")
     parser.add_argument("--work", type=Path, help="scratch folder for logs and jobs (default: a temp folder)")
     parser.add_argument("--game-arg", action="append", default=[], metavar="ARG",
@@ -262,7 +265,8 @@ def main() -> int:
             print(f"run {run}: {status}", flush=True)
         args.game_arg.append(f"--ranked-secrets={secrets_file}")
         args.game_arg.append(f"--ranked-inputs={secrets_file.with_name('ranked-inputs.json')}")
-    verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate, args.game_arg)
+    verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate, args.game_arg,
+                        args.visible)
 
     results = []
     t0 = time.monotonic()

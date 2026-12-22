@@ -346,8 +346,23 @@ internal static class ReplayCheck
             }
             // Save and quit: the continued run must start from the last save this segment made (or, with none, from
             // the room-entry save, which is this segment's own start). Anything after that save is thrown away.
-            SerializableRun saved = SegmentPlayback.LastSave ?? ReadSnapshot(file);
-            var quitDiffs = SegmentPlayback.Diff(ReadSnapshot(next), saved);
+            SerializableRun continuedFrom = ReadSnapshot(next);
+            var quitDiffs = SegmentPlayback.Diff(continuedFrom, SegmentPlayback.LastSave ?? ReadSnapshot(file));
+            // The last checksum can come before the save the player quit after: a fight's last blow is checked at once,
+            // but the game saves only once the death animations are done. Let the game run on until a save matches.
+            int savesSeen = SegmentPlayback.SavesSeen;
+            var lastSave = DateTime.UtcNow;
+            while (quitDiffs.Count > 0 && (DateTime.UtcNow - lastSave).TotalSeconds < IdleSeconds
+                   && (DateTime.UtcNow - started).TotalSeconds < TimeoutSeconds)
+            {
+                await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                if (SegmentPlayback.SavesSeen != savesSeen && SegmentPlayback.LastSave != null)
+                {
+                    savesSeen = SegmentPlayback.SavesSeen;
+                    lastSave = DateTime.UtcNow;
+                    quitDiffs = SegmentPlayback.Diff(continuedFrom, SegmentPlayback.LastSave);
+                }
+            }
             if (quitDiffs.Count == 0 && SegmentPlayback.LastSave == null && QuitMidRoom(file) is { } skipped)
             {
                 // A room quit midway resumes where it was: the continued room makes the same inputs and moves first, with the
