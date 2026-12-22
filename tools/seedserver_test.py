@@ -118,8 +118,13 @@ class SeedServerTest(unittest.TestCase):
         a = Account()
         _, reg = self.register(a)
         body = {"op": "seed", "run": reg["run"], "k": 0, "input": "x"}
-        self.assertEqual(self.post(a, body)[0], 200)
-        self.assertEqual(self.post(a, body)[0], 409, "a request seen before can't be sent again")
+        code, first = self.post(a, body)
+        self.assertEqual(code, 200)
+        # A retry (the answer was lost) gets the same seed and isn't logged twice; it changes nothing.
+        self.assertEqual(self.post(a, body), (200, first), "a repeat of the same request gets the same seed")
+        self.assertEqual(len([e for e in self.store.entries(reg["run"]) if e["type"] == "seed"]), 1)
+        self.assertEqual(self.post(a, {**body, "input": "y"})[0], 409, "a used k can't be asked for with another input")
+        self.assertEqual(self.post(a, {**body, "k": 1})[0], 200, "the run goes on")
 
     def test_out_of_order_requests_wait(self):
         a = Account()

@@ -13,6 +13,7 @@ and publishes a hash of the secret. An account has at most one active run.
 
     POST /seed      {"op": "seed", "run": "<run seed>", "k": <number>, "input": "<the inputs since the last seed>"}
     ->              {"k": <number>, "seed": "<16 hex digits>"}
+                    (asking again for a k already logged, with the same input, gets the same seed: a retry)
 
 Seed k of a run is HMAC-SHA256(run secret, "<run seed>|<k>"), first 8 bytes read little-endian, the same value the
 verifier derives (InputSeeds.Derive in the mod). Only the account that registered the run can ask, and only for the
@@ -138,6 +139,7 @@ class Store:
         elif kind == "seed":
             r = self.runs.setdefault(e["run"], {"account": None, "next": 0, "result": None})
             r["next"] = max(r["next"], e["k"] + 1)
+            r.setdefault("inputs", {})[e["k"]] = e.get("input", "")
         elif kind == "finish":
             r = self.runs[e["run"]]
             r["result"] = e["result"]
@@ -170,7 +172,7 @@ class Store:
         while r["next"] < k:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise RequestError(409, f"k {k} is not next (next is {r['next']}) and the earlier ones never came")
+                raise RequestError(503, f"k {k} is not next (next is {r['next']}) and the earlier ones haven't come yet")
             self.lock.wait(left)
 
     def handle(self, account: str, body: dict) -> dict:
@@ -237,6 +239,13 @@ class Store:
             r = self._own_active_run(account, run)
             if op == "seed":
                 k = body.get("k")
+                if isinstance(k, int) and k in r.get("inputs", {}):
+                    # A retry: the client asked for this seed before but never got the answer (a dropped connection,
+                    # a timeout). The same input gets the same seed again; it learns nothing it wasn't already given.
+                    # A different input for a used k is refused: its seed is out, so the input can't change now.
+                    if r["inputs"][k] != str(body.get("input", "")):
+                        raise RequestError(409, f"k {k} was already used, for another input")
+                    return {"k": k, "seed": f"{derive(self.run_secret(run), run, k):016x}"}
                 self._wait_for_turn(r, k)
                 r = self._own_active_run(account, run)
                 if k != r["next"]:
@@ -542,7 +551,8 @@ def check_signature(account: str, signature: str, body: bytes):
         raise RequestError(401, "bad signature")
 
 
-def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fail_uploads: float = 0.0):
+def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fail_uploads: float = 0.0,
+            drop_seeds: float = 0.0):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body):
             data = json.dumps(body).encode()
@@ -565,7 +575,14 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
                     raise RequestError(400, "the signed op doesn't match the address")
                 if body.get("op") in ("segment", "save", "finish") and secrets.randbelow(1000) < fail_uploads * 1000:
                     raise RequestError(503, "testing: upload failed on purpose")
+                lose = body.get("op") == "seed" and secrets.randbelow(1000) < drop_seeds * 1000
+                if lose and secrets.randbelow(2):
+                    self.close_connection = True  # testing: the request is lost on the way in
+                    return
                 answer = store.handle(account, body)
+                if lose:
+                    self.close_connection = True  # testing: the seed is logged but the answer is lost on the way out
+                    return
             except RequestError as e:
                 return self._send(e.code, {"error": str(e)})
             if delay:
@@ -622,6 +639,9 @@ def main():
     p.add_argument("--delay-ms", type=int, default=0, help="testing: wait this long before each answer, like a slow network")
     p.add_argument("--fail-uploads", type=float, default=0.0, metavar="P",
                    help="testing: refuse this share of uploads (segment, save, finish) with 503, so the game retries")
+    p.add_argument("--drop-seeds", type=float, default=0.0, metavar="P",
+                   help="testing: lose this share of seed requests (half before they are logged, half after) by "
+                        "closing the connection without an answer, so the game retries")
     p.add_argument("--verify-game", type=Path, help="pinned game exe with ReplayRecorder: verify finished runs with it")
     p.add_argument("--verify-arg", action="append", default=[], metavar="ARG", help="extra game argument for verifying")
     args = p.parse_args()
@@ -630,7 +650,7 @@ def main():
     args.log = args.log.resolve()  # the verifier's game runs from its own folder, so every path it gets is absolute
     store = Store(args.secret, args.log)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,
-                                                                   args.fail_uploads))
+                                                                   args.fail_uploads, args.drop_seeds))
     if args.verify_game:
         Verifier(store, f"http://127.0.0.1:{args.port}", args.verify_game.resolve(), args.verify_arg).start()
     print(f"seed server on http://127.0.0.1:{args.port}, log {args.log}"

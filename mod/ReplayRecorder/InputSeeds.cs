@@ -82,15 +82,45 @@ internal static class InputSeeds
     /// </summary>
     private static async Task<(int k, ulong seed, string? error)> AskServerAsync(string runSeed, int k, string why)
     {
-        try
+        // A lost request or answer is asked again, the same k with the same input: the server answers a repeat with
+        // the seed it logged, so a retry is safe whether or not the first try got through. Only a refusal (4xx) is
+        // final. Retries back off up to 5 s apart and give up after 2 minutes.
+        byte[] raw = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { op = "seed", run = runSeed, k, input = why });
+        var since = Stopwatch.StartNew();
+        int delayMs = 250;
+        for (int attempt = 1; ; attempt++)
         {
-            var answer = await RankedAccount.PostAsync("seed", new { op = "seed", run = runSeed, k, input = why })
-                .ConfigureAwait(false);
-            return (answer.GetProperty("k").GetInt32(), Convert.ToUInt64(answer.GetProperty("seed").GetString(), 16), null);
-        }
-        catch (Exception e)
-        {
-            return (-1, 0, e.Message);
+            string error;
+            try
+            {
+                var (status, text) = await RankedAccount.SendAsync("seed", raw).ConfigureAwait(false);
+                using var doc = System.Text.Json.JsonDocument.Parse(text);
+                var answer = doc.RootElement;
+                if (status == 200)
+                {
+                    if (attempt > 1)
+                    {
+                        Log.Info($"[{ReplayRecorderMod.Id}] seed {k} arrived on try {attempt}, after {since.ElapsedMilliseconds} ms");
+                    }
+                    return (answer.GetProperty("k").GetInt32(), Convert.ToUInt64(answer.GetProperty("seed").GetString(), 16), null);
+                }
+                error = answer.TryGetProperty("error", out var e) ? $"{status}: {e.GetString()}" : $"{status}";
+                if (status is >= 400 and < 500)
+                {
+                    return (-1, 0, error);
+                }
+            }
+            catch (Exception e)
+            {
+                error = e.Message;
+            }
+            if (since.Elapsed > TimeSpan.FromMinutes(2))
+            {
+                return (-1, 0, $"{error} (gave up after {attempt} tries)");
+            }
+            Log.Warn($"[{ReplayRecorderMod.Id}] seed {k} try {attempt} failed ({error}); trying again in {delayMs} ms");
+            await Task.Delay(delayMs).ConfigureAwait(false);
+            delayMs = Math.Min(delayMs * 2, 5000);
         }
     }
 
