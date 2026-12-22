@@ -159,7 +159,10 @@ internal static class UiTest
 
     private static System.Collections.Generic.IEnumerable<Node> Walk(Node n) => n.GetChildren().SelectMany(Walk).Prepend(n);
 
-    private static void Do(string step)
+    public static bool Visible<T>() where T : CanvasItem =>
+        Walk(((SceneTree)Engine.GetMainLoop()).Root).OfType<T>().Any(n => n.IsVisibleInTree());
+
+    public static void Do(string step)
     {
         var menu = NGame.Instance!.MainMenu;
         var popup = MegaCrit.Sts2.Core.Nodes.CommonUi.NModalContainer.Instance?.OpenModal as Node;
@@ -173,6 +176,13 @@ internal static class UiTest
                 break;
             case "embark":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>(), "_embarkButton"));
+                break;
+            case "sphere-new": SphereDemo.Again(); break;
+            case "sphere":
+                // Uncover around a hidden cell in the middle, as a click does.
+                var sphere = SphereLayout.Screen!;
+                var target = (Node)sphere.DefaultFocusedControl;
+                target.EmitSignal(MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl.SignalName.Released, target);
                 break;
             case "toggle": RankedSwitch.ToggleForTest(); break;
             case "badge": RankedBadge.FocusForTest(); break;

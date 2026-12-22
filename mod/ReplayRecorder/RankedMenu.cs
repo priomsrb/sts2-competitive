@@ -399,6 +399,7 @@ internal static class RankedMenuPatch
         RankedMenu.ShowCard(__instance);
         Connection.Watch();
         UiTest.Start();
+        SphereDemo.Start();
         TestHooks(__instance);
         if (ServerSaves.Checked is { answer: not ServerSaves.Answer.Unreachable })
         {
