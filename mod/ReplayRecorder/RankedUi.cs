@@ -186,6 +186,7 @@ internal static class UiTest
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>(), "_embarkButton"));
                 break;
             case "f9": PressKey(Key.F9); break;
+            case "f11": PressKey(Key.F11); break;
             case "f10": PressKey(Key.F10); break;
             case "sphere":
                 // Uncover around a hidden cell in the middle, as a click does.

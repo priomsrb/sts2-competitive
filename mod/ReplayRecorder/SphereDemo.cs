@@ -29,6 +29,8 @@ namespace Sts2Competitive.ReplayRecorder;
 /// The arrangements shown come from their own generator, follow the same rules and never decide anything.
 /// </para>
 /// F9 starts a new sphere; F10 hides the faded prizes (the game then looks as usual) or shows them again.
+/// F11 switches to the unmodded game's way and back: the layout is decided up front, so the faded prizes are the real
+/// ones, never change, and are what the clicks uncover (no roll at a click).
 /// </summary>
 internal static class SphereDemo
 {
@@ -64,6 +66,11 @@ internal static class SphereDemo
     private static bool _f9;
     private static bool _f10;
     private static bool _hideGhosts;
+    private static bool _f11;
+
+    /// <summary>F11: the layout is fixed and shown, as a memory reader would see it in the unmodded game.</summary>
+    public static bool Fixed { get; private set; }
+
     private static object? _lastEvent;
 
     private static void Drive()
@@ -78,6 +85,16 @@ internal static class SphereDemo
             Log.Info($"[{ReplayRecorderMod.Id}] sphere demo: faded prizes {(_hideGhosts ? "hidden" : "shown")}");
         }
         _f10 = f10;
+        bool f11 = Input.IsPhysicalKeyPressed(Key.F11);
+        if (f11 && !_f11)
+        {
+            // With the prizes hidden by F10, F11 always brings up the fixed layout.
+            Fixed = _hideGhosts || !Fixed;
+            _hideGhosts = false;
+            _nextShift = 0;
+            Log.Info($"[{ReplayRecorderMod.Id}] sphere demo: layout {(Fixed ? "fixed" : "rolled at each click")}");
+        }
+        _f11 = f11;
         ulong now = Time.GetTicksMsec();
         if (pressed)
         {
@@ -245,7 +262,7 @@ internal static class SphereDemo
         var open = game.Items.OfType<CrystalSphereCardReward>()
             .Where(it => Cells(it.Position, new Vector2I(it.Size.X, 1)).All(c => Hidden(game, c))).ToList();
         var banners = open.Select(it => it.BannerMaterial).OrderBy(_ => Random.Next()).ToList();
-        Material Banner(CrystalSphereCardReward card) => open.IndexOf(card) is >= 0 and var i ? banners[i] : card.BannerMaterial;
+        Material Banner(CrystalSphereCardReward card) => !Fixed && open.IndexOf(card) is >= 0 and var i ? banners[i] : card.BannerMaterial;
 
         if (uncovered)
         {
@@ -255,7 +272,7 @@ internal static class SphereDemo
             }
         }
         Dictionary<CrystalSphereItem, Vector2I>? places = null;
-        for (int i = 0; i < 50 && places == null; i++)
+        for (int i = 0; i < 50 && places == null && !Fixed; i++)
         {
             places = Place(game, unseen);
         }
@@ -273,7 +290,7 @@ internal static class SphereDemo
             node.Visible = shown;
             if (shown)
             {
-                // No room for everything (rare, near the end): then a click doesn't move them either.
+                // Fixed, or no room for everything (rare, near the end; a click doesn't move them then either).
                 node.Position = At(game, places?[item] ?? item.Position);
                 Paint(node, item);
             }

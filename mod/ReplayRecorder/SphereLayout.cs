@@ -62,7 +62,15 @@ internal static class SphereLayout
     public static async Task Click(CrystalSphereMinigame game, CrystalSphereCell cell)
     {
         await InputSeeds.WaitForSeeds("sphere click");
-        Relayout(game);
+        if (SphereDemo.Fixed)
+        {
+            // The demo of the unmodded game: the click uncovers the layout that was there all along.
+            Log.Info($"[{ReplayRecorderMod.Id}] sphere demo: fixed layout kept: {DescribeAll(game)}");
+        }
+        else
+        {
+            Relayout(game);
+        }
         _clicking = true;
         Task click;
         try
@@ -171,9 +179,12 @@ internal static class SphereLayout
         }
         Log.Info($"[{ReplayRecorderMod.Id}] sphere: {(ok ? "moved" : "could not move")} {unseen.Count} unseen prize(s), " +
                  $"shuffled {openRarity.Count} card rarit{(openRarity.Count == 1 ? "y" : "ies")}: " +
-                 string.Join(", ", items.Select(it => $"{Describe(it)}@{it.Position.X},{it.Position.Y}")));
+                 DescribeAll(game));
         UpdateScreen(game, before);
     }
+
+    public static string DescribeAll(CrystalSphereMinigame game) =>
+        string.Join(", ", game.Items.Select(it => $"{Describe(it)}@{it.Position.X},{it.Position.Y}"));
 
     private static string Describe(CrystalSphereItem item) => item is CrystalSphereCardReward card
         ? "card:" + RarityOf(card)
