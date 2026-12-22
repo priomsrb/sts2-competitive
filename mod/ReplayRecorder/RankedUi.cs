@@ -159,18 +159,7 @@ internal static class UiTest
 
     private static System.Collections.Generic.IEnumerable<Node> Walk(Node n) => n.GetChildren().SelectMany(Walk).Prepend(n);
 
-    public static bool Visible<T>() where T : CanvasItem =>
-        Walk(((SceneTree)Engine.GetMainLoop()).Root).OfType<T>().Any(n => n.IsVisibleInTree());
-
-    private static async void PressKey(Key key)
-    {
-        Input.ParseInputEvent(new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true });
-        await System.Threading.Tasks.Task.Delay(100);
-        Callable.From(() => Input.ParseInputEvent(
-            new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = false })).CallDeferred();
-    }
-
-    public static void Do(string step)
+    private static void Do(string step)
     {
         var menu = NGame.Instance!.MainMenu;
         var popup = MegaCrit.Sts2.Core.Nodes.CommonUi.NModalContainer.Instance?.OpenModal as Node;
@@ -184,15 +173,6 @@ internal static class UiTest
                 break;
             case "embark":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>(), "_embarkButton"));
-                break;
-            case "f9": PressKey(Key.F9); break;
-            case "f11": PressKey(Key.F11); break;
-            case "f10": PressKey(Key.F10); break;
-            case "sphere":
-                // Uncover around a hidden cell in the middle, as a click does.
-                var sphere = SphereLayout.Screen!;
-                var target = (Node)sphere.DefaultFocusedControl;
-                target.EmitSignal(MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl.SignalName.Released, target);
                 break;
             case "toggle": RankedSwitch.ToggleForTest(); break;
             case "badge": RankedBadge.FocusForTest(); break;
