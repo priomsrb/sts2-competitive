@@ -2,13 +2,17 @@
 
     python tools/logview.py            then open http://127.0.0.1:8765
 
-It reads the game's current log and the newest run archive the recorder wrote, and the page refreshes every second.
+It reads the game's current log and the newest run archive the recorder wrote. Log lines reach the page as they are
+written (Server-Sent Events, the file is checked every 50 ms); the run status and rooms refresh every second.
 Only this PC can open it. Nothing is changed: the viewer only reads files.
 
     --log FILE        follow this log instead of the newest one in %APPDATA%/SlayTheSpire2/logs
     --archive DIR     show this run folder instead of the newest one under the game's replays/archive
     --appdata DIR     follow a game started with this APPDATA (tools/playranked.py uses play/appdata)
     --server URL      the ranked server, for the link to the run's seed log (default http://127.0.0.1:8770)
+    --seed-log FILE   the local server's seed log, watched for seed requests as they arrive (default
+                      play/server/seeds.jsonl): the server logs a request before it answers, so the page hears of it
+                      before the game does, whatever the lag
 
 The random-results panel needs the game started with --log-rolls (tools/playranked.py does): every gameplay roll,
 with what asked for it and which seed and input it belongs to.
@@ -138,6 +142,7 @@ def main() -> None:
     ap.add_argument("--archive")
     ap.add_argument("--server", default="http://127.0.0.1:8770")
     ap.add_argument("--appdata", help="follow a game run with this APPDATA (a private profile) instead of yours")
+    ap.add_argument("--seed-log", default=str(Path(__file__).resolve().parent.parent / "play" / "server" / "seeds.jsonl"))
     args = ap.parse_args()
     if args.appdata:
         global GAME_DIR
@@ -154,6 +159,66 @@ def main() -> None:
             self.end_headers()
             self.wfile.write(body)
 
+        def stream_lines(self) -> None:
+            """Server-Sent Events: new log lines as soon as the game writes them. Each event's id is log|offset, so a
+            reconnecting page (EventSource sends Last-Event-ID) carries on where it was instead of getting it all again."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            log, offset = None, 0
+            last = self.headers.get("Last-Event-ID", "")
+            if "|" in last:
+                path, _, at = last.rpartition("|")
+                log, offset = Path(path), int(at) if at.isdigit() else 0
+            first, quiet = True, time.time()
+            seed_log = Path(args.seed_log)
+            seed_at = seed_log.stat().st_size if seed_log.exists() else 0  # requests from now on
+            try:
+                while True:
+                    current = find_log(args)
+                    if current != log:
+                        log, offset = current, 0
+                        self.event({"reset": True, "log": str(log) if log else None, "lines": [], "backlog": True},
+                                   f"{log}|0")
+                        first = True
+                    if log and log.exists() and log.stat().st_size != offset:
+                        lines, offset = read_lines(log, offset)
+                        if lines or first:
+                            self.event({"lines": lines, "backlog": first}, f"{log}|{offset}")
+                            quiet = time.time()
+                        first = False
+                    elif seed_log.exists() and seed_log.stat().st_size > seed_at:
+                        with seed_log.open("rb") as f:
+                            f.seek(seed_at)
+                            data = f.read()
+                        end = data.rfind(b"\n") + 1
+                        seed_at += end
+                        seeds = []
+                        for raw in data[:end].decode("utf-8", "replace").splitlines():
+                            try:
+                                e = json.loads(raw)
+                            except json.JSONDecodeError:
+                                continue
+                            if e.get("type") == "seed":
+                                # The inputs' kinds, without their encoded details.
+                                kinds = [part.split(" ")[0] for part in str(e.get("input", "")).split(" | ") if part]
+                                seeds.append({"run": e.get("run"), "k": e.get("k"), "inputs": kinds})
+                        if seeds:
+                            self.event({"seeds": seeds}, f"{log}|{offset}")
+                            quiet = time.time()
+                    elif time.time() - quiet > 15:
+                        self.wfile.write(b": keep-alive\n\n")
+                        self.wfile.flush()
+                        quiet = time.time()
+                    time.sleep(0.05)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass  # the page went away
+
+        def event(self, body: dict, event_id: str) -> None:
+            self.wfile.write(f"id: {event_id}\ndata: {json.dumps(body)}\n\n".encode())
+            self.wfile.flush()
+
         def do_GET(self):
             url = urlparse(self.path)
             if url.path == "/":
@@ -163,7 +228,7 @@ def main() -> None:
                 offset = int(q.get("offset", ["0"])[0])
                 log, folder = find_log(args), find_archive(args)
                 lines, new_offset = ([], 0)
-                if log and log.exists():
+                if log and log.exists() and q.get("lines", ["1"])[0] != "0":
                     lines, new_offset = read_lines(log, offset)
                 body = {
                     "now": time.time(),
@@ -177,6 +242,8 @@ def main() -> None:
                     "server": args.server.rstrip("/"),
                 }
                 return self.send(200, json.dumps(body).encode(), "application/json")
+            if url.path == "/api/lines":
+                return self.stream_lines()
             if url.path == "/api/rolls":
                 q = parse_qs(url.query)
                 path = GAME_DIR / "logs" / "rolls.jsonl"

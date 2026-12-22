@@ -59,6 +59,8 @@
   .ln { padding: 1px 14px; white-space: pre-wrap; word-break: break-word; }
   .ln .src { display: inline-block; width: 64px; color: var(--muted); }
   .ln.game .src { color: var(--game); }
+  .ln.server { color: var(--accent); }
+  .ln.server .src { color: var(--accent); }
   .ln.warn { color: var(--warn); }
   .ln.error { color: var(--bad); }
   .ln.input { color: var(--accent); }
@@ -85,7 +87,7 @@
     </div>
   </section>
   <section>
-    <h2>Live log <label><input type="checkbox" id="follow" checked> follow</label></h2>
+    <h2>Live log <label><input type="checkbox" id="follow" checked> follow</label> <label title="Beep when the game asks the server for a seed"><input type="checkbox" id="beep"> beep on seed</label></h2>
     <div class="scroll" id="feedScroll"><div id="feed"></div><div class="empty" id="feedEmpty">Waiting for the game's log…</div></div>
   </section>
   <section id="rollsSection">
@@ -133,8 +135,25 @@ function renderSegments(segs) {
   if (atBottom || first) scroller.scrollTop = scroller.scrollHeight;
 }
 
+// Beep when a seed from the server takes effect ("seed N for …"), to hear when play needs one.
+let audio = null;
+function beep() {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = 880;
+  g.gain.setValueAtTime(0.15, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.12);
+  o.connect(g).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + 0.12);
+}
+document.addEventListener("change", e => {
+  // Browsers only allow sound after a click on the page: the checkbox click starts it.
+  if (e.target.id === "beep" && e.target.checked && !audio) audio = new AudioContext();
+});
+
 function addLines(lines) {
   if (!lines.length) return;
+
   $("feedEmpty").style.display = "none";
   const feed = $("feed");
   const frag = document.createDocumentFragment();
@@ -142,7 +161,7 @@ function addLines(lines) {
     const div = document.createElement("div");
     const kind = l.level !== "info" ? l.level : (l.text.startsWith("logged input") ? "input" : "");
     div.className = `ln ${l.src} ${kind}`;
-    div.innerHTML = `<span class="src">${l.src === "game" ? "game" : "recorder"}</span>${esc(l.text)}`;
+    div.innerHTML = `<span class="src">${l.src === "game" ? "game" : l.src === "server" ? "server" : "recorder"}</span>${esc(l.text)}`;
     frag.appendChild(div);
   }
   feed.appendChild(frag);
@@ -152,11 +171,9 @@ function addLines(lines) {
 
 async function tick() {
   try {
-    const r = await fetch(`/api/state?offset=${offset}`, { cache: "no-store" });
+    // Status and rooms only: the log lines come from the event stream below.
+    const r = await fetch(`/api/state?lines=0`, { cache: "no-store" });
     const d = await r.json();
-    if (d.log !== logPath) { logPath = d.log; offset = 0; $("feed").innerHTML = ""; }
-    else { offset = d.offset; addLines(d.lines); }
-    if (first && d.offset) { offset = d.offset; addLines(d.lines); }
     const live = d.logUpdated && d.now - d.logUpdated < 10;
     $("dot").className = "dot" + (live ? " live" : "");
     $("statusText").textContent = !d.log ? "No game log found" : live ? "Game running" : "Game idle";
@@ -176,6 +193,29 @@ async function tick() {
   setTimeout(tick, 1000);
 }
 tick();
+
+// Log lines as the game writes them (Server-Sent Events). The browser reconnects by itself and carries on from the
+// last line it got.
+const lineStream = new EventSource("/api/lines");
+lineStream.onmessage = e => {
+  const d = JSON.parse(e.data);
+  if (d.reset) { $("feed").innerHTML = ""; logsRequests = false; return; }
+  if (d.seeds) {
+    // Seed requests as the server got them, before it answers (so before any lag).
+    serverSeeds = true;
+    addLines(d.seeds.map(x => ({ src: "server", level: "info",
+      text: `seed ${x.k} requested by the game for ${x.inputs.join(" + ") || "?"} (run ${x.run})` })));
+    if ($("beep").checked) beep();
+    return;
+  }
+  addLines(d.lines);
+  // Beep when the game asks the server for a seed ("seed N requested", newer builds), or else when one takes effect
+  // ("seed N for …"); not for lines already there on load.
+  if (d.lines.some(l => /^seed \d+ requested /.test(l.text))) logsRequests = true;
+  const seedLine = logsRequests ? /^seed \d+ requested / : /^seed \d+ for /;
+  if (!serverSeeds && !d.backlog && $("beep").checked && d.lines.some(l => seedLine.test(l.text))) beep();
+};
+let logsRequests = false, serverSeeds = false;
 
 // ---- Random results: every gameplay roll, grouped under the seed (and input) it came from ----
 let rollOffset = 0, rollTotal = 0, lastSeed = null;
