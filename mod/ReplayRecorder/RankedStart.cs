@@ -123,6 +123,8 @@ internal static class RankedSwitch
     private static Control? _panel;
     private static Button? _box;
     private static Label? _status;
+    private static TextureRect? _trophy;
+    private static Line2D? _strike;
 
     public static void Show(NCharacterSelectScreen screen, bool singleplayer)
     {
@@ -153,7 +155,20 @@ internal static class RankedSwitch
         words.AddChild(RankedUi.Text("Ranked run", 28, RankedUi.Gold));
         _status = RankedUi.Text("", 20, RankedUi.Cream);
         words.AddChild(_status);
+        // The top bar's trophy, with the same look as the run will have there.
+        _trophy = new TextureRect
+        {
+            Texture = GD.Load<Texture2D>("res://images/packed/statistics_screen/stats_trophy.png"),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            CustomMinimumSize = new Vector2(64, 64),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _strike = new Line2D { Width = 5, DefaultColor = RankedUi.Red, Points = new[] { new Vector2(6, 6), new Vector2(58, 58) } };
+        _trophy.AddChild(_strike);
         row.AddChild(_box);
+        row.AddChild(_trophy);
         row.AddChild(words);
         panel.AddChild(row);
         screen.AddChild(panel);
@@ -177,6 +192,8 @@ internal static class RankedSwitch
         {
             _box!.Text = RankedMode.Choice ? "On" : "Off";
             _box.Disabled = text != null;
+            _strike!.Visible = !RankedMode.Choice;
+            _trophy!.SelfModulate = RankedMode.Choice ? Colors.White : new Color(0.55f, 0.55f, 0.55f, 0.8f);
             _status.Text = text ?? (RankedMode.Choice ? "Counts on your record.\nAbandoning is a loss." : "This run won't count.\n ");
         }
     }
