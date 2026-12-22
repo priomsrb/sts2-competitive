@@ -283,6 +283,14 @@ internal static class BotRunLoopPatch
             // Event sweep in the Underdocks: unlocked and not yet seen, it is the first act for sure.
             SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<UnderdocksEpoch>(), EpochState.Revealed);
         }
+        if (BotSaveQuit.Sweep != null)
+        {
+            // Some events are only in the pool once their timeline epoch is revealed (Trash Heap, Reflections, Colorful
+            // Philosophers); a fresh profile has none of them.
+            SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Event1Epoch>(), EpochState.Revealed);
+            SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Event2Epoch>(), EpochState.Revealed);
+            SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Event3Epoch>(), EpochState.Revealed);
+        }
         var random = new Rng(StringHelper.GetDeterministicHashCode(seed));
         t.Field("_random").SetValue(random);
         t.Field("_cardSelectorScope").SetValue(CardSelectCmd.UseSelector(new AutoSlayCardSelector(random)));

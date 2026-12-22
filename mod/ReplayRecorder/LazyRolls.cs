@@ -106,12 +106,20 @@ internal static class LazyRolls
             }
         }
         // Testing: --test-prefer-event=ID takes that event next whenever the game would allow it.
+        // It may sit before the game's place in the list (passed over while not yet allowed); testing takes it from there too.
         if (MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-prefer-event") is { } prefer
-            && allowed.FirstOrDefault(j => list[j].Id.Entry == prefer, -1) is var forced and >= 0)
+            && list.FindIndex(e => e.Id.Entry == prefer) is var forced and >= 0
+            && list[forced].IsAllowed(runState) && !runState.VisitedEventIds.Contains(list[forced].Id))
         {
             (list[at], list[forced]) = (list[forced], list[at]);
             Log.Info($"[{ReplayRecorderMod.Id}] lazy event: test option chose {prefer}");
             return;
+        }
+        if (MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("test-prefer-event") is { } wanted)
+        {
+            int k = list.FindIndex(e => e.Id.Entry == wanted);
+            Log.Info($"[{ReplayRecorderMod.Id}] lazy event: test option {wanted} " + (k < 0 ? "isn't in this act's events"
+                : k < at ? "was passed already" : $"isn't allowed now (allowed {list[k].IsAllowed(runState)}, seen {runState.VisitedEventIds.Contains(list[k].Id)})"));
         }
                 Swap(list, at, allowed, "event");
     }

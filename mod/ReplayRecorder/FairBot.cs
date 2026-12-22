@@ -40,6 +40,37 @@ internal static class FairBot
     /// --bot-rich: from act 2 on (from the start in an event sweep), a recorded "gold" at the start of each fight tops
     /// the bot up to 300 gold, so events that need gold (the Crystal Sphere: act 2 on, 100 gold) can come up.
     /// </summary>
+    /// <summary>
+    /// Event sweep: meet the conditions of events a bot rarely meets, with recorded console commands (replays apply them
+    /// too): Unrest Site wants 70% HP or less, Relic Trader five tradable relics.
+    /// </summary>
+    private static async Task MeetSweepEventCondition(MegaCrit.Sts2.Core.Runs.RunManager rm, Player player, string eventId,
+                                                      System.Threading.CancellationToken ct)
+    {
+        var commands = new List<string>();
+        int hp = player.Creature.CurrentHp, max = player.Creature.MaxHp;
+        if (eventId == "UNREST_SITE" && hp > max * 6 / 10)
+        {
+            commands.Add($"damage {hp - max * 6 / 10} 0");
+        }
+        if (eventId == "RELIC_TRADER")
+        {
+            foreach (string relic in new[] { "ANCHOR", "BLOOD_VIAL", "BRONZE_SCALES", "LANTERN", "ODDLY_SMOOTH_STONE" })
+            {
+                if (player.Relics.All(r => r.Id.Entry != relic))
+                {
+                    commands.Add($"relic add {relic}");
+                }
+            }
+        }
+        foreach (string command in commands)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: {command} for {eventId}");
+            rm.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, command, true));
+            await Idle(ct);
+        }
+    }
+
     private static bool Rich => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("bot-rich");
 
     /// <summary>
@@ -87,6 +118,10 @@ internal static class FairBot
                 rm.ActionQueueSynchronizer.RequestEnqueue(
                     new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, $"gold {300 - player.Gold}", true));
                 await Idle(ct);
+            }
+            if (turn == 1 && BotSaveQuit.Sweep is { } sweep)
+            {
+                await MeetSweepEventCondition(rm, player, sweep.id, ct);
             }
             if (Survive)
             {
