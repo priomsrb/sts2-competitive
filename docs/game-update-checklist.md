@@ -40,10 +40,13 @@ at the same time; about 6 to 8 games at once worked.
 - [ ] **Ancients' relics:** `ANCIENT:RELIC` for each one marked "opens a screen", and one or two that act at once
       (`GOLDEN_PEARL`). An Ancient's relic belongs here, not in the shop test.
 - [ ] **Rest site options:** `REST:RESTORE REST:EVOLVE`, and any new option (see `BotRestTest.cs`).
-- [ ] **Whole runs:** `tools/botrun.py` against a seed server, then `tools/verify.py --segments --seed-server URL`:
+- [ ] **Whole runs:** `tools/botrun.py` against a seed server, then `tools/verify.py --segments --allow-bot --seed-server URL`:
       every character, standard and Dread, ascension 0 and 10, some with `--bot-save-quit`, at least one into act 3.
 - [ ] **Profiles:** `--bot-switch-profile=F` and `--bot-delete-profile=F`.
-- [ ] **Cheats are still caught:** `python tools/cheatcheck.py --game EXE --out DIR` (2 minutes). It must exit with 0.
+- [ ] **Cheats are still caught:** `python tools/cheatcheck.py --game EXE --out DIR` (5 minutes). It must exit with 0.
+      [What we protect against](cheat-checklist.md) lists every cheat and its test.
+- [ ] **Move rules still match the game:** `MoveRules.cs` repeats what the game's screens allow. If the update changed
+      map travel, the rewards screen, card selection (`CardSelectCmd`) or the kinds of game action, compare them.
 - [ ] **Version check:** the new build in the old game copy must turn itself off, and say so in the menu.
 - [ ] **By hand:** the ranked switch, menu and messages with mouse and controller; one real run with a save and quit.
 

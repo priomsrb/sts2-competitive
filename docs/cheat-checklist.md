@@ -1,0 +1,99 @@
+# Cheat checklist
+
+What the ranked system protects against, and how each protection was tested. Last checked 23 December 2026 on game
+v0.115.0.
+
+- ✅ blocked, and we tried the cheat to be sure
+- 🟡 blocked by design, or tested only in part; the note says what is missing
+- ❌ still open
+
+"Cheat check" is `python tools/cheatcheck.py --game EXE --out DIR`: bots really cheat, and it fails unless each is caught.
+"Server tests" is `python tools/seedserver_test.py`. "By hand" means tried once, so a later change could break it unnoticed.
+
+## Knowing what comes next
+
+| | Cheat | What stops it | Tested |
+|---|---|---|---|
+| 🟡 | Reading upcoming cards, rolls or enemy moves from memory | They don't exist on the player's PC yet: the server gives a new seed for each move | By design; which seed each roll uses was checked in the event sweep and full runs |
+| 🟡 | Working out future seeds | Each run has its own secret, shown only when the run is over | Server tests (the secret is withheld); the cryptography is standard and wasn't attacked |
+| ✅ | Asking for a seed, then changing the move | The server logs the move before giving its seed; the replay must make the same move | By hand (changed and blank moves); server tests (a used seed refuses another move) |
+| ✅ | Asking for seeds and not using them | Every seed given out must be used in the recording | By hand |
+| ✅ | Seeing a run's seed, then picking the character or ascension for it | Both are fixed when the run is registered | Server tests |
+| ❌ | Predicting weak fights and each act's pool of encounters | They are still rolled once, when the run starts | |
+| ❌ | Predicting the next boss on a new profile | New players meet bosses in a fixed order | |
+
+## Undoing things
+
+| | Cheat | What stops it | Tested |
+|---|---|---|---|
+| ✅ | Save and quit to replay a room with better luck | Continue picks up where the room was quit, with the same seeds | Cheat check (`skip-resume`); event sweep, shops, rest sites |
+| ✅ | Giving up a bad run without a loss | An abandoned run is a loss at once; one run at a time per account | Server tests |
+| ✅ | Starting a run again until it looks good | Same: each start counts | Server tests |
+| ❌ | Taking a fight's rewards again after a quit, with a changed game | Not checked yet. The offers stay the same; only what a reward rolls when taken can change | By hand: works |
+
+## Changing the run
+
+| | Cheat | What stops it | Tested |
+|---|---|---|---|
+| ✅ | Editing the save file | The server's save is used, not the file | Cheat check (`edit-save-file`) |
+| ✅ | Editing the save as it is loaded | The replay reaches a different state | Cheat check (`edit-save`) |
+| ✅ | Console commands, hidden from the recording | The replay reaches a different state | Cheat check (`console`) |
+| ✅ | Console commands, recorded as moves | Only moves a player can make are accepted | Cheat check (`recorded-console`) |
+| 🟡 | Mods that change gold, health, cards or damage | Same as hidden console commands: the replay has none of them | Covered by the cases above; no real cheat mod was tried |
+| ✅ | A run with fewer acts | A run must have one of each act | Cheat check (`one-act`) |
+| ❌ | Made-up unlocks, for a better card and relic pool | Not checked yet: the player's word is taken | |
+
+## Moves the game doesn't offer
+
+The game trusts its own screens for these, so the verifier checks them itself.
+
+| | Cheat | Tested |
+|---|---|---|
+| ✅ | Going to a map room no path leads to | Cheat check (`map-jump`) |
+| ✅ | Taking the same reward twice | Cheat check (`reward-twice`) |
+| ✅ | Choosing more cards than allowed, or ones not on offer | Cheat check (`greedy-choice`: more than allowed) |
+| 🟡 | Skipping a choice that can't be skipped | Written, never tried |
+| 🟡 | Leaving a fight or an event early | Written, never tried |
+| 🟡 | Going to the next act without beating the boss | Written, never tried |
+| 🟡 | Opening a chest twice | Written, never tried |
+| 🟡 | Locked event options, disabled rest site options, or two rest site options at once | Written, never tried |
+| 🟡 | Extra looks into the Crystal Sphere | Written, never tried |
+| 🟡 | Potions used when they can't be | Written, never tried |
+
+## Lying to the server
+
+| | Cheat | What stops it | Tested |
+|---|---|---|---|
+| ✅ | Calling a loss a win | A win counts only if the replay itself ends in one | Cheat check (`sent:loss-as-win`) |
+| ✅ | Quitting early with a made-up winning end | Same | Cheat check (`sent:early-win`) |
+| ✅ | Sending damaged files so a loss is never counted | A damaged recording is a loss, and a claimed loss counts at once | Cheat check (`sent:damaged-end`, `sent:damaged-room`) |
+| ✅ | Leaving a room's moves out so it isn't checked | Every room must be there and lead to the next | Cheat check (`sent:no-inputs`) |
+| ✅ | Making the verifier crash | Three tries, then it is a loss | Server tests |
+| ✅ | Playing an easy run as a hard one | The settings played must be the ones registered | Cheat check (`sent:settings`) |
+| ✅ | Moving a loss to another board | It counts on the board it was registered for | Server tests |
+
+## Acting as someone else
+
+| | Cheat | What stops it | Tested |
+|---|---|---|---|
+| ✅ | Adding losses to another player's record | Every request is signed with the player's own key | Server tests |
+| ✅ | Changing or repeating someone's request | The signature covers the whole request, and each registration works once | Server tests |
+| ✅ | Taking someone's name | Names are unique | Server tests |
+| ❌ | Flooding the server | No limits on request size, rooms per run or log reads yet | |
+
+## Not trying to stop
+
+- **Help from other people, or from a program that suggests moves.** It can't be detected from the moves.
+- **Many accounts to hunt for a streak.** Each account's full win-loss record is public.
+
+## Honest runs must still pass
+
+A check that turns down honest players is as bad as a missing one.
+
+| | What we ran | Result |
+|---|---|---|
+| ✅ | A real player's full win: Ironclad, ascension 1, 51 rooms | Verified, no move turned down |
+| ✅ | About 125 earlier bot runs: events, shops, rest sites, Ancients' relics (943 rooms) | No move turned down, and no room fails that passed before |
+| ✅ | A bot that saves and quits, and one that loses by itself | Both pass |
+| ✅ | A bot's full Dread win (ascension 10, 49 rooms), and two standard runs lost after act 1 | All verified |
+| ❌ | A standard run at a high ascension, custom games and the daily run, registered with their settings | Not tried yet |

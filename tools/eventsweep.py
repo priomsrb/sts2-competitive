@@ -81,7 +81,7 @@ def problems(summary: dict) -> list[str]:
     """What verify.py's results hold against a run (its last room may be incomplete: the run was abandoned there)."""
     rooms = [r for r in summary["results"] if isinstance(r, dict)]
     last = max((r.get("file", "") for r in rooms), default="")
-    return [f"{r.get('file')}: {r.get('status')} {r.get('stateCheck') or ''} {str(r.get('stateDiffs') or r.get('error') or '')[:160]}"
+    return [f"{r.get('file')}: {r.get('status')} {r.get('stateCheck') or ''} {str(r.get('illegalMoves') or r.get('stateDiffs') or r.get('error') or '')[:160]}"
             for r in rooms
             if r.get("status") != "ok" and not (r.get("file") == last and r.get("status") == "incomplete")] \
         + [f"seeds: {json.dumps(a)[:200]}" for a in summary.get("seedAudit", {}).values() if a["unused"] or a["neverServed"]]
@@ -129,7 +129,7 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
         return result
     subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py"), "--game", str(args.game), "--segments",
                     "--out", str(out / "verify.json"), "--work", str(out / "vwork"),
-                    "--seed-server", args.server, f"--game-arg=--test-prefer-event={event}", *[f"--game-arg={a}" for a in test],
+                    "--allow-bot", "--seed-server", args.server, f"--game-arg=--test-prefer-event={event}", *[f"--game-arg={a}" for a in test],
                     *map(str, replays)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         summary = json.loads((out / "verify.json").read_text(encoding="utf-8"))

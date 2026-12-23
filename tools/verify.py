@@ -231,6 +231,8 @@ def main() -> int:
     parser.add_argument("--work", type=Path, help="scratch folder for logs and jobs (default: a temp folder)")
     parser.add_argument("--game-arg", action="append", default=[], metavar="ARG",
                         help="extra argument for the game, e.g. --game-arg=--replay-chaotic-seed=1 (repeatable)")
+    parser.add_argument("--allow-bot", action="store_true",
+                        help="testing: accept what our bots do and players can't: recorded console commands, jumping across the map")
     parser.add_argument("--no-isolate", action="store_true",
                         help="use the normal save folder instead of a private one under --work")
     parser.add_argument("--only-failed", type=Path, metavar="RESULTS",
@@ -266,6 +268,8 @@ def main() -> int:
         print("no replays found", file=sys.stderr)
         return 2
     work = args.work or Path(tempfile.mkdtemp(prefix="sts2-verify-"))
+    if args.allow_bot:
+        args.game_arg.append("--replay-allow-bot")
     if args.seed_server:
         work.mkdir(parents=True, exist_ok=True)
         secrets_file = (work / "ranked-secrets.json").resolve()
@@ -301,6 +305,8 @@ def main() -> int:
             result.setdefault("status", "error")
             result["attempts"] = attempts
             result["path"] = str(replay.resolve())
+            if result.get("illegalMoves"):
+                print(f"    {label}: ILLEGAL {'; '.join(result['illegalMoves'][:3])}", flush=True)
             for extra in (job_results or [])[1:] if result.get("status") != "crashed" else []:
                 extra["path"] = str(replay.resolve())
                 results.append(extra)

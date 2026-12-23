@@ -768,7 +768,7 @@ internal static class SweepOptionPatch
 
     private static void Prefix(ref MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl button)
     {
-        if (button is not MegaCrit.Sts2.Core.Nodes.Events.NEventOptionButton picked || picked.Option.IsProceed || !BotSaveQuit.InSweepEvent())
+        if (button is not MegaCrit.Sts2.Core.Nodes.Events.NEventOptionButton picked || picked.Option.IsProceed || !(BotSaveQuit.InSweepEvent() || BotCheats.Chooses))
         {
             return;
         }

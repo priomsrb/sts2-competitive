@@ -22,6 +22,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 import seedserver  # noqa: E402
 
 
+SETTINGS = {"character": "IRONCLAD", "ascension": 10, "gameMode": "Standard", "custom": False, "rotating": False, "modifiers": []}
+
+
 class Account:
     def __init__(self):
         self.key = ec.generate_private_key(ec.SECP256R1())
@@ -66,8 +69,15 @@ class SeedServerTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
-    def register(self, account: Account):
-        return self.post(account, {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES})
+    def register(self, account: Account, **settings):
+        return self.post(account, {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES,
+                                   "settings": {**SETTINGS, **settings}})
+
+    def register_old(self, account: Account) -> str:
+        """A run from before clients sent their settings."""
+        run = os.urandom(6).hex().upper()
+        self.store._record({"type": "register", "run": run, "account": account.id, "nonce": os.urandom(16).hex(), "rules": seedserver.RULES})
+        return run
 
     def test_honest_run(self):
         a = Account()
@@ -109,7 +119,7 @@ class SeedServerTest(unittest.TestCase):
 
     def test_forged_signature(self):
         a, b = Account(), Account()
-        code, ans = self.post(a, {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES}, signer=b)
+        code, ans = self.post(a, {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES, "settings": SETTINGS}, signer=b)
         self.assertEqual(code, 401, ans)
 
     def test_tampered_body(self):
@@ -168,7 +178,7 @@ class SeedServerTest(unittest.TestCase):
 
     def test_replayed_registration(self):
         a = Account()
-        body = {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES}
+        body = {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES, "settings": SETTINGS}
         _, reg = self.post(a, body)
         self.post(a, {"op": "finish", "run": reg["run"], "k": 0, "result": "loss"})
         self.assertEqual(self.post(a, body)[0], 409)
@@ -235,9 +245,83 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual((verdict["status"], verdict["reason"]), ("failed", "the run's end state was never sent"))
         self.assertEqual(self.get("/runs")[1][run]["verdict"], "failed")
         # A claimed win whose recording ends in a loss fails, again before the game is needed.
-        (self.store.files / run / "segments" / "036_end.mcr.inputs.json").write_text('{"victory": false}')
+        segments = self.store.files / run / "segments"
+        room = {"endReason": "room", "seeds": [0], "seedStart": -1, "inputs": [{"Pos": 0, "Kind": "event", "Index": 0, "Key": "A"}]}
+        (segments / "001_act1_floor00.mcr.inputs.json").write_text(json.dumps(room))
+        (segments / "036_end.mcr").write_bytes(b"end")
+        (segments / "036_end.mcr.inputs.json").write_text('{"victory": false}')
         v.verify(run)
         self.assertEqual(self.get("/verdict?run=" + run)[1]["reason"], "claimed a win but the recording ends in a loss")
+
+    def finished_run(self, account: Account, claim: str, victory: bool) -> tuple[str, Path]:
+        """A finished run of two rooms, its files as the game sends them."""
+        run = self.register(account)[1]["run"]
+        self.store.on_finish = None
+        self.post(account, {"op": "finish", "run": run, "k": 0, "result": claim})
+        segments = self.store.files / run / "segments"
+        segments.mkdir(parents=True)
+        for name in ("001_act1_floor00", "002_act1_floor01", "003_end"):
+            (segments / f"{name}.mcr").write_bytes(b"x")
+            (segments / f"{name}.mcr.inputs.json").write_text(json.dumps(
+                {"victory": victory} if name.endswith("end") else {"endReason": "room", "seeds": [], "seedStart": -1, "inputs": []}))
+        return run, segments
+
+    def judge(self, run: str, last: dict | None = None, settings: dict | None = None, results: bool = True) -> dict:
+        """The verdict, with these results from the verifier for the last room."""
+        verifier = seedserver.Verifier(self.store, self.url, {"v0.111.1": Path("no-game.exe")}, [])
+        self.tries = 0
+        ok = {"status": "ok", "stateCheck": "matches next segment"}
+
+        def run_verifier(*_):
+            self.tries += 1
+            return ({"results": [
+                {"file": "001_act1_floor00.mcr", **ok},
+                {"kind": "fresh-start", "status": "ok", "settings": {**SETTINGS, "seed": run, "version": "v0.111.1", **(settings or {})}},
+                {"file": "002_act1_floor01.mcr", **ok, "stateCheck": "matches end of run", **(last or {})}]}, "") if results else (None, "crash")
+        verifier.run_verifier = run_verifier
+        verifier.verify(run)
+        return self.get("/verdict?run=" + run)[1]
+
+    def test_only_a_replayed_win_counts(self):
+        run, _ = self.finished_run(Account(), "win", True)
+        self.assertEqual(self.judge(run, {"victory": True})["status"], "verified")
+        self.assertEqual(self.judge(run, {"victory": False})["reason"], "the replay doesn't end in a win")
+        self.assertEqual(self.judge(run)["status"], "failed", "a verifier that doesn't say can't confirm a win")
+        self.assertIn("don't lead", self.judge(run, {"victory": True, "stateCheck": "not a segment"})["reason"])
+        self.assertEqual(self.judge(run, {"stateCheck": "run left here"})["status"], "failed", "made-up ending")
+        lost, _ = self.finished_run(Account(), "loss", False)
+        self.assertEqual(self.judge(lost, {"stateCheck": "run left here"})["status"], "verified", "given up in the menu")
+
+    def test_settings_are_fixed_at_registration(self):
+        a = Account()
+        self.assertEqual(self.post(a, {"op": "register", "nonce": "c" * 32, "rules": seedserver.RULES})[0], 426)
+        for bad in ({"ascension": "10"}, {"ascension": True}, {"character": "a b"}, {"modifiers": [1]}, {"extra": 1}):
+            self.assertEqual(self.register(a, **bad)[0], 400, bad)
+        run, _ = self.finished_run(a, "win", True)
+        verdict = self.judge(run, {"victory": True}, {"ascension": 0, "character": "SILENT"})
+        self.assertEqual((verdict["status"], verdict["settings"]), ("failed", SETTINGS))
+        self.assertIn("ascension 0, not 10", verdict["reason"])
+        b = Account()
+        first = self.register(b)
+        self.assertEqual(self.register(b), first, "its answer was lost: the same run")
+        self.assertEqual(self.register(b, character="SILENT")[0], 409, "its seed is known now")
+
+    def test_damaged_files_are_a_loss(self):
+        for name, text in (("003_end", "{"), ("003_end", '{"victory": 1}'), ("002_act1_floor01", "{"), ("002_act1_floor01", "[]"),
+                           ("002_act1_floor01", '{"endReason": "room", "seeds": ["x"], "inputs": []}'), ("002_act1_floor01", None),
+                           ("001_act1_floor00", "[" * 100000)):
+            a = Account()
+            run, segments = self.finished_run(a, "loss", False)
+            side = segments / f"{name}.mcr.inputs.json"
+            side.unlink() if text is None else side.write_text(text)
+            verdict = self.judge(run)
+            self.assertEqual((verdict["status"], self.tries), ("failed", 0), (name, text and text[:50]))
+            self.assertIn("missing or damaged", verdict["reason"])
+            self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(a.id))[1]["overall"]["losses"], 1)
+        a = Account()
+        run, _ = self.finished_run(a, "win", True)
+        self.assertEqual((self.judge(run, results=False)["status"], self.tries), ("failed", 3), "a verifier that keeps breaking")
+        self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(a.id))[1]["overall"]["losses"], 1)
 
     def test_abandon(self):
         a, b = Account(), Account()
@@ -250,14 +334,20 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.post(a, {"op": "abandon", "run": run})[0], 200)
         self.assertEqual(finished, [run])
         self.assertEqual(self.get("/runs")[1][run]["result"], "loss")
-        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "pending", "its settings are checked first")
-        # Nothing was uploaded: its settings can't be proven, so it counts as a loss on every board.
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "pending", "not judged yet")
+        self.assertEqual(self.get("/leaderboard?ascension=10&min_runs=1")[1]["winRate"][0]["losses"], 1, "a loss at once")
+        self.assertEqual(self.get("/leaderboard?ascension=9&min_runs=1")[1]["winRate"], [], "only on its own board")
+        seedserver.Verifier(self.store, self.url, {"v0.111.1": Path("no-game.exe")}, []).verify(run)
+        self.assertEqual(self.get("/verdict?run=" + run)[1]["settings"], SETTINGS)
+        # An old run of which nothing was uploaded: its settings can't be proven, so it counts as a loss on every board.
+        run = self.register_old(a)
+        self.post(a, {"op": "abandon", "run": run})
         seedserver.Verifier(self.store, self.url, {"v0.111.1": Path("no-game.exe")}, []).verify(run)
         verdict = self.get("/verdict?run=" + run)[1]
         self.assertEqual((verdict["status"], verdict["settings"]), ("abandoned", None))
         self.assertIn("every board", verdict["reason"])
         self.assertEqual(self.post(a, {"op": "abandon", "run": run})[0], 409, "already over")
-        self.assertEqual(self.post(a, {"op": "register", "nonce": "f" * 32, "rules": seedserver.RULES})[0], 200, "a new run can start")
+        self.assertEqual(self.post(a, {"op": "register", "nonce": "f" * 32, "rules": seedserver.RULES, "settings": SETTINGS})[0], 200, "a new run can start")
         self.server.shutdown()
         self.server.server_close()
         self.start()  # the log (and the verdict file) keep it
@@ -266,8 +356,10 @@ class SeedServerTest(unittest.TestCase):
     def play(self, account: Account, result: str, verdict: str | None, ascension: int | None = 10,
              character: str = "IRONCLAD", abandon: bool = False, **more) -> str:
         """A finished run with the given verdict (as the verifier would write it), or none yet."""
-        _, reg = self.register(account)
-        run = reg["run"]
+        if ascension is None:
+            run = self.register_old(account)
+        else:
+            run = self.register(account, character=character, ascension=ascension, **more)[1]["run"]
         self.store.on_finish = None
         if abandon:
             self.post(account, {"op": "abandon", "run": run})
@@ -343,7 +435,7 @@ class SeedServerTest(unittest.TestCase):
 
     def test_game_versions(self):
         self.store.versions = {"v0.111.1", "v0.115.0"}
-        body = {"op": "register", "nonce": "a" * 32, "rules": seedserver.RULES}
+        body = {"op": "register", "nonce": "a" * 32, "rules": seedserver.RULES, "settings": SETTINGS}
         self.assertEqual(self.post(Account(), {**body, "version": "v0.116.0"})[0], 426)
         run = self.post(Account(), {**body, "version": "v0.115.0"})[1]["run"]
         old = self.post(Account(), {**body, "nonce": "b" * 32})[1]["run"]

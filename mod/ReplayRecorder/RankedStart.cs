@@ -8,6 +8,7 @@ using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -62,7 +63,8 @@ internal static class RegisterRankedRunPatch
             {
                 RankedSwitch.SetStatus("Starting your ranked run…");
                 string? other = null;
-                string? run = await Task.Run(() => RankedAccount.Register(out other));
+                object settings = Settings(lobby, modifiers);
+                string? run = await Task.Run(() => RankedAccount.Register(settings, out other));
                 if (run != null)
                 {
                     Log.Info($"[{ReplayRecorderMod.Id}] ranked: playing the server's seed {run} instead of {ownSeed}");
@@ -94,6 +96,31 @@ internal static class RegisterRankedRunPatch
             _registering = false;
             RankedSwitch.SetStatus(null);
         }
+    }
+
+    /// <summary>
+    /// What the run will be started with, sent before its seed is known. The game settles two things only as the run
+    /// begins, from its seed: a random character, and the ascension that character may play at. Settle them now.
+    /// </summary>
+    private static object Settings(StartRunLobby lobby, List<ModifierModel> modifiers)
+    {
+        if (lobby.Players[0].character is RandomCharacter or RotatingCharacter)
+        {
+            CharacterModel[] all = ModelDb.AllCharacters.ToArray();
+            AccessTools.Method(typeof(StartRunLobby), "ChangeCharacter")
+                .Invoke(lobby, new object[] { lobby.Players[0].id, all[System.Security.Cryptography.RandomNumberGenerator.GetInt32(all.Length)], false });
+        }
+        CharacterModel character = lobby.Players[0].character;
+        return new
+        {
+            character = character.Id.Entry,
+            // Dread is always played at 10 (NDreadScreen).
+            ascension = lobby.GameMode == GameMode.Dread ? 10 : Math.Min(lobby.Ascension, SaveManager.Instance.Progress.GetOrCreateCharacterStats(character.Id).MaxAscension),
+            gameMode = lobby.GameMode.ToString(),
+            custom = lobby.IsCustom,
+            rotating = lobby.Players[0].isRotatingDread,
+            modifiers = modifiers.Select(m => m.Id.Entry).OrderBy(m => m, StringComparer.Ordinal).ToList(),
+        };
     }
 
     private static void Go(StartRunLobby lobby, string seed, List<ModifierModel> modifiers)

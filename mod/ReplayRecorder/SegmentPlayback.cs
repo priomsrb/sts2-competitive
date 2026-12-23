@@ -8,6 +8,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Multiplayer.Replay;
@@ -30,6 +31,9 @@ internal static class SegmentPlayback
     public static int SavesSeen;
     public static int InputsPlayed;
     public static string? LastInputError;
+
+    /// <summary>Whether the run was won, once it has ended in this playback.</summary>
+    public static bool? Victory;
     private const double InputWaitSeconds = 15;
 
     /// <summary>
@@ -52,6 +56,7 @@ internal static class SegmentPlayback
         SavesSeen = 0;
         InputsPlayed = 0;
         LastInputError = null;
+        Victory = null;
     }
 
     /// <summary>The rewards screen's button for this reward, if the screen shows it.</summary>
@@ -88,6 +93,10 @@ internal static class SegmentPlayback
                     var keys = rm.EventSynchronizer.GetLocalEvent().CurrentOptions.Select(o => o.TextKey).ToList();
                     return FindOption(keys, input);
                 }, i => i >= 0, $"event option {input.Key}");
+                if (rm.EventSynchronizer.GetLocalEvent().CurrentOptions[index].IsLocked)
+                {
+                    MoveRules.Break($"chose the locked option {input.Key}");
+                }
                 rm.EventSynchronizer.ChooseLocalOption(index);
                 break;
             }
@@ -107,7 +116,11 @@ internal static class SegmentPlayback
                     TaskHelper.RunSafely((Task)AccessTools.Method(rewardButton.GetType(), "GetReward").Invoke(rewardButton, null)!);
                     break;
                 }
-                TaskHelper.RunSafely(rm.RewardsSetSynchronizer.SelectLocalReward(reward));
+                if (ReplayCheck.Active && (reward.SuccessfullySelected || !await Finished(tree, reward)))
+                {
+                    MoveRules.Break($"took reward {input.Index} ({input.Key}) twice");
+                }
+                Running.AddOrUpdate(reward, TaskHelper.RunSafely(rm.RewardsSetSynchronizer.SelectLocalReward(reward)));
                 break;
             }
             case "rewardSkip":
@@ -152,7 +165,24 @@ internal static class SegmentPlayback
                         .Invoke(button, new object[] { options[input.Index] })!);
                     break;
                 }
-                TaskHelper.RunSafely(rm.RestSiteSynchronizer.ChooseLocalOption(input.Index));
+                if (ReplayCheck.Active)
+                {
+                    // The screen takes no other option while one is being carried out.
+                    RestSiteOption option = options[input.Index];
+                    if (!option.IsEnabled)
+                    {
+                        MoveRules.Break($"chose the disabled rest site option {input.Key}");
+                    }
+                    if (!await Finished(tree, rm.RestSiteSynchronizer))
+                    {
+                        MoveRules.Break($"chose {input.Key} during another rest site option");
+                    }
+                    if (input.Index >= options.Count || options[input.Index] != option)
+                    {
+                        throw new InvalidOperationException($"rest option {input.Index} ({input.Key}) is gone");
+                    }
+                }
+                Running.AddOrUpdate(rm.RestSiteSynchronizer, TaskHelper.RunSafely(rm.RestSiteSynchronizer.ChooseLocalOption(input.Index)));
                 break;
             }
             case "chest":
@@ -165,6 +195,7 @@ internal static class SegmentPlayback
                     AccessTools.Method(room.GetType(), "OnChestButtonReleased").Invoke(room, new object?[] { null });
                     break;
                 }
+                MoveRules.ChestOpened(room);
                 TaskHelper.RunSafely((Task)AccessTools.Method(room.GetType(), "OpenChest").Invoke(room, null)!);
                 break;
             }
@@ -223,6 +254,24 @@ internal static class SegmentPlayback
         }
         InputsPlayed++;
         await Settle(rm, tree);
+    }
+
+    /// <summary>What the last input on a reward or at a rest site started, by reward or rest site.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Task> Running = new();
+
+    /// <summary>Waits for what <paramref name="on"/> is doing; false if it doesn't finish.</summary>
+    private static async Task<bool> Finished(SceneTree tree, object on)
+    {
+        var start = DateTime.UtcNow;
+        while (Running.TryGetValue(on, out Task? task) && !task.IsCompleted)
+        {
+            if ((DateTime.UtcNow - start).TotalSeconds > 10)
+            {
+                return false;
+            }
+            await Frame(tree);
+        }
+        return true;
     }
 
     /// <summary>Lets queued actions finish and the UI catch up before the next input.</summary>
@@ -501,10 +550,11 @@ internal static class LocalContextIsMePatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class CaptureEndStatePatch
 {
-    private static void Postfix(MegaCrit.Sts2.Core.Entities.Save.PostRunProgressUpdateResult __result)
+    private static void Postfix(bool isVictory, MegaCrit.Sts2.Core.Entities.Save.PostRunProgressUpdateResult __result)
     {
         if (ReplayCheck.Active && SegmentPlayback.NextRoomState == null && ReplayRunner.PlaybackStarted)
         {
+            SegmentPlayback.Victory = isVictory;
             SegmentPlayback.NextRoomState = SegmentPlayback.Copy(__result.run);
         }
     }

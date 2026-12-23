@@ -28,6 +28,18 @@ namespace Sts2Competitive.ReplayRecorder;
 /// </summary>
 internal static class FreshStart
 {
+    /// <summary>
+    /// A run has one act of each number, in order, each unlocked (ActModel.GetRandomList). Which first act it is may
+    /// be the player's choice, so either will do.
+    /// </summary>
+    private static void CheckActs(System.Collections.Generic.List<ActModel> acts, UnlockState unlocks)
+    {
+        if (acts.Count != ModelDb.ActsByIndex.Count || acts.Where((a, i) => a.Index != i || !a.IsUnlocked(unlocks)).Any())
+        {
+            throw new InvalidDataException($"no new run has the acts {string.Join(", ", acts.Select(a => a.Id.Entry))}");
+        }
+    }
+
     public static async Task<object> Check(string folder, string file)
     {
         string relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
@@ -61,6 +73,7 @@ internal static class FreshStart
             Player player = Player.CreateForNewRun(character, UnlockState.FromSerializable(sp.UnlockState), 1uL);
             player.ExtraFields.IsPlayingRotatingCharacter = sp.ExtraFields.IsPlayingRotatingCharacter;
             var acts = recorded.Acts.Select(a => ModelDb.GetById<ActModel>(a.Id!).ToMutable()).ToList();
+            CheckActs(acts, UnlockState.FromSerializable(sp.UnlockState));
             var modifiers = recorded.Modifiers.Select(ModifierModel.FromSerializable).ToList();
             RunState state = RunState.CreateForNewRun(new[] { player }, acts, modifiers, recorded.GameMode, recorded.IsCustomGame, recorded.Ascension,
                 recorded.SerializableRng.Seed!);
@@ -70,6 +83,7 @@ internal static class FreshStart
             InputSeeds.BeginReplay(state, -1, false, seeds.start >= 0 ? new List<int> { seeds.start } : new List<int>());
 
             SegmentPlayback.Reset();
+            MoveRules.Reset();
             ReplayRunner.PlaybackStarted = true;
             var run = (Task)AccessTools.Method(typeof(NGame), "StartRun").Invoke(NGame.Instance, new object[] { state })!;
             SceneTree tree = NGame.Instance!.GetTree();
@@ -101,6 +115,7 @@ internal static class FreshStart
                 throw new TimeoutException("the new run never entered its first room");
             }
             diffs = SegmentPlayback.Diff(recorded, SegmentPlayback.NextRoomState);
+            diffs.AddRange(MoveRules.Broken); // the first room picked on the map
             // Let the room finish loading so the run can be torn down cleanly.
             var settle = DateTime.UtcNow;
             while ((DateTime.UtcNow - settle).TotalSeconds < 3 && (!run.IsCompleted || RunManager.Instance.ActionExecutor.IsPaused))

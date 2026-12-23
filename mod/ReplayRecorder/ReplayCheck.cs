@@ -420,6 +420,7 @@ internal static class ReplayCheck
         ChaosProbe.MonsterFallbacks = 0;
         Divergences.Clear();
         SegmentPlayback.Reset();
+        MoveRules.Reset();
         LeftoverOnlyMatches = 0;
         List<RunInput>? inputs = CurrentInputs = RunInputs.ReadSidecar(file);
         string? endReason = RunInputs.ReadEndReason(file);
@@ -446,6 +447,7 @@ internal static class ReplayCheck
             CombatReplay replay = reader.Read<CombatReplay>();
             expected = replay.checksumData.Count;
             events = replay.events.Count;
+            MoveRules.CheckEvents(replay);
             if (replay.modelIdHash != ModelIdSerializationCache.Hash)
             {
                 Log.Warn($"[{ReplayRecorderMod.Id}] {relative}: model ID hash differs from this build");
@@ -499,7 +501,8 @@ internal static class ReplayCheck
                 Divergences.Add($"seed draws: {InputSeeds.ReplayError ?? $"{InputSeeds.ReplayDrawsLeft} recorded draw(s) never used"}");
                 Mismatched++;
             }
-            status = Mismatched > 0 || Unknown > 0 || stateCheck is "diverged" or "continued run diverged" or "continued room didn't resume where it was quit" ? "diverged"
+            status = MoveRules.Broken.Count > 0 ? "illegal move"
+                : Mismatched > 0 || Unknown > 0 || stateCheck is "diverged" or "continued run diverged" or "continued room didn't resume where it was quit" ? "diverged"
                 : Matched < expected || stateCheck == "next room not reached" ? "incomplete"
                 : "ok";
         }
@@ -525,6 +528,9 @@ internal static class ReplayCheck
             seedDraws = InputSeeds.Enabled ? $"{InputSeeds.ReplayDrawsUsed}/{seedDrawsRecorded}" : null,
             endReason,
             stateCheck,
+            // How the run ended in this replay: won, lost, or null if it didn't. The only word on a win that counts.
+            victory = SegmentPlayback.Victory,
+            illegalMoves = MoveRules.Broken.Take(12).ToList(),
             stateDiffs,
             leftoverOnlyMatches = LeftoverOnlyMatches,
             cancelledActions = CountCancelsPatch.Cancelled,

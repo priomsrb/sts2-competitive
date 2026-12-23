@@ -210,10 +210,10 @@ internal static class RankedAccount
     public static bool NeedsUpdate;
 
     /// <summary>
-    /// A new ranked run: register it, and play the seed the server picked. Null if that failed, with
+    /// A new ranked run: register it, with the settings that decide which boards it counts on, and play the seed the server picked. Null if that failed, with
     /// <paramref name="activeRun"/> if the reason is another run in progress. Waits; call it off the main thread.
     /// </summary>
-    public static string? Register(out string? activeRun)
+    public static string? Register(object settings, out string? activeRun)
     {
         activeRun = null;
         if (!Outbox.Drain(TimeSpan.FromSeconds(10)))
@@ -226,7 +226,7 @@ internal static class RankedAccount
             JsonElement answer = Post("register", new
             {
                 op = "register", nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), rules = InputSeeds.CurrentRules,
-                version = Compatibility.BuiltFor,
+                version = Compatibility.BuiltFor, settings,
             });
             Run = answer.GetProperty("run").GetString();
             NextK = 0;

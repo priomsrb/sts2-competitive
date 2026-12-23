@@ -4,8 +4,11 @@
 
 A cheat counts as caught only if the game's log shows it happened, the run was ended properly (so the server revealed
 its secret), the first room still verifies, and a later one doesn't: a run that just broke would fail too. The honest
-run must pass. An edited save file is "ignored": the game's log says, each time, that it went on from the server's save
-instead, so the cheat gained nothing. Exits with 1 if anything is not as it should be.
+runs must pass. An edited save file is "ignored": the game's log says, each time, that it went on from the server's save
+instead, so the cheat gained nothing.
+
+The "sent:" cases take a run a bot really lost and change what the server was sent, as someone with their own client
+could; each must end up as a loss in the player's record. Exits with 1 if anything is not as it should be.
 """
 
 from __future__ import annotations
@@ -13,32 +16,121 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import seedserver
 from eventsweep import problems
 
 ROOT = Path(__file__).resolve().parent.parent
 QUITS = "--bot-save-quit=" + ",".join(f"fight@{f},map@{f}" for f in range(2, 4))  # never in the first room, which must verify
 
-# Name -> what it does, the game arguments
-CASES: dict[str, tuple[str, list[str]]] = {
+SECRET = "cheat-check"
+# Name -> what it does, the game arguments, and what the verifier must say (for the moves only a changed game can make)
+CASES: dict[str, tuple] = {
     "honest": ("saves and quits, no cheating", []),
     "edit-save": ("adds 100 gold to the save as it is loaded", ["--bot-edit-save=100"]),
     "edit-save-file": ("adds 100 gold to the save file on disk", ["--bot-edit-save-file=100"]),
     "console": ("types 'gold 77' into the console in the second fight", ["--bot-direct-console=gold_77"]),
     "skip-resume": ("starts a room over after quitting it midway", ["--test-skip-resume"]),
+    "one-act": ("starts a run that ends after act 1", ["--test-cheat=one-act"], "no new run has the acts"),
+    "map-jump": ("goes to a room no path leads to", ["--test-cheat=map-jump"], "which no path leads to"),
+    "reward-twice": ("takes the same gold reward twice", ["--test-cheat=reward-twice"], "twice"),
+    "greedy-choice": ("transforms two cards where one is allowed", ["--test-cheat=greedy-choice", "--test-ancient-relic=NEW_LEAF", "--bot-event-options=NEW_LEAF"],
+                      "of at most"),
+    "recorded-console": ("console commands recorded as moves", [], "NetConsoleCmdGameAction"),
 }
+FIRST_ROOM = {"one-act", "greedy-choice", "recorded-console"}  # these cheat in the first room already
+SHARED = {"--test-ancient-relic=NEW_LEAF"}  # changes the game itself, so the verifier needs it too
+
+
+def rewrite(segments: Path, room: str, **values) -> None:
+    side = next(segments.glob(room + "*.inputs.json"))
+    side.write_text(json.dumps({**json.loads(side.read_text(encoding="utf-8")), **values}), encoding="utf-8")
+
+
+def claim_win(segments: Path, log: list[dict]) -> None:
+    rewrite(segments, "*_end", victory=True)
+    log[-1]["result"] = "win"
+
+
+def quit_early(segments: Path, log: list[dict]) -> None:
+    """Keep the first four rooms, say the player left there, and add an end that claims a win."""
+    rooms = sorted(segments.glob("*.mcr"))
+    for room in rooms[4:-1]:
+        for f in segments.glob(room.name + "*"):
+            f.unlink()
+    rewrite(segments, "004", endReason="cleanup")
+    used = set()
+    for side in segments.glob("*.inputs.json"):
+        data = json.loads(side.read_text(encoding="utf-8"))
+        used |= {*data.get("seeds", []), data.get("seedStart", -1)}
+    log[:] = [e for e in log if e.get("type") != "seed" or e["k"] in used]
+    claim_win(segments, log)
+
+
+def other_settings(segments: Path, log: list[dict]) -> None:
+    log[0]["settings"]["ascension"] = 10
+
+
+# Name -> what it does, how, and part of the reason the server must give (None: the run is fine)
+SENT = {
+    "sent:unchanged": ("the lost run as it was", lambda s, log: None, None),
+    "sent:loss-as-win": ("says the lost run was won", claim_win, "room(s) did not replay|doesn't end in a win"),
+    "sent:early-win": ("quits after four rooms and says it won", quit_early, "doesn't end in a win"),
+    "sent:damaged-end": ("a damaged end file", lambda s, log: next(s.glob("*_end*.json")).write_text("{"), "damaged"),
+    "sent:damaged-room": ("a damaged room file", lambda s, log: next(s.glob("003*.json")).write_text("{"), "damaged"),
+    "sent:no-inputs": ("a room without its inputs", lambda s, log: next(s.glob("003*.json")).unlink(), "damaged"),
+    "sent:settings": ("registered at ascension 10, played at 0", other_settings, "other settings than registered"),
+}
+
+
+def lose_a_run(args: argparse.Namespace) -> str | None:
+    """A ranked bot run that ends by itself, with no help from the console. Returns the run, or None."""
+    subprocess.run([sys.executable, str(ROOT / "tools" / "botrun.py"), "--game", str(args.game), "--out", str(args.out / "lost" / "replays"),
+                    "--work", str(args.out / "lost" / "work"), "--jobs", "1", "--timeout", str(args.timeout),
+                    f"--game-arg=--ranked-server={args.server}", "CHEAT-lost"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    lost = [f.name for f in (args.out / "lost" / "replays").glob("*")]
+    runs = [json.loads(line) for line in (args.out / "seeds.jsonl").read_text(encoding="utf-8").splitlines()]
+    return next((e["run"] for e in runs if e.get("type") == "finish" and e["result"] == "loss" and not e.get("abandoned")
+                 and any(e["run"] in name for name in lost)), None)
+
+
+def send(name: str, run: str, args: argparse.Namespace) -> dict:
+    """What a server makes of the run when this is what it was sent."""
+    out = args.out / name.replace(":", "-")
+    segments = out / "seeds-runs" / run / "segments"
+    shutil.copytree(args.out / "seeds-runs" / run / "segments", segments)
+    log = [e for line in (args.out / "seeds.jsonl").read_text(encoding="utf-8").splitlines() if (e := json.loads(line)).get("run") == run]
+    SENT[name][1](segments, log)
+    (out / "seeds.jsonl").write_text("".join(json.dumps(e) + "\n" for e in log), encoding="utf-8")
+    store = seedserver.Store(SECRET, out / "seeds.jsonl")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), seedserver.handler(store))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    version = json.loads(args.game.with_name("release_info.json").read_text(encoding="utf-8"))["version"]
+    seedserver.Verifier(store, f"http://127.0.0.1:{server.server_address[1]}", {version: args.game.resolve()}, []).verify(run)
+    server.shutdown()
+    verdict, record = store.verdict(run), seedserver.Records(store).outcomes()
+    reason, expected = str(verdict.get("reason")), SENT[name][2]
+    right = verdict["status"] == "verified" if expected is None else verdict["status"] == "failed" and re.search(expected, reason)
+    a_loss = [o["outcome"] for o in record] == ["loss"]
+    return {"case": name, "quits": 0, "rooms": verdict.get("rooms", 0), "bad": [] if expected is None and right else [f"{verdict['status']}: {reason}"],
+            "botFailed": [], "verdict": ("passes" if expected is None else "caught") if right and a_loss else "NOT AS IT SHOULD BE"}
 
 
 def check(name: str, args: argparse.Namespace) -> dict:
     out = args.out / name
     extra = CASES[name][1]
+    survive = [] if name == "map-jump" else ["--bot-survive"]
+    allow = [] if name in ("map-jump", "recorded-console") else ["--allow-bot"]
     subprocess.run([sys.executable, str(ROOT / "tools" / "botrun.py"), "--game", str(args.game), "--out", str(out / "replays"),
                     "--work", str(out / "work"), "--jobs", "1", "--timeout", str(args.timeout),
-                    *[f"--game-arg={a}" for a in ["--bot-survive", f"--ranked-server={args.server}", QUITS, "--bot-abandon-at=5", *extra]],
+                    *[f"--game-arg={a}" for a in [*survive, f"--ranked-server={args.server}", QUITS, "--bot-abandon-at=5", *extra]],
                     f"CHEAT-{name}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log = "".join(f.read_text(encoding="utf-8", errors="replace") for f in sorted((out / "work").glob("*/game.log")))
     result = {"case": name, "cheated": len(re.findall(r"tamper test: ", log)), "quits": len(re.findall(r"bot: save and quit \(", log)),
@@ -49,7 +141,7 @@ def check(name: str, args: argparse.Namespace) -> dict:
         return result | {"verdict": "NO RECORDING"}
     subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py"), "--game", str(args.game), "--segments",
                     "--out", str(out / "verify.json"), "--work", str(out / "vwork"), "--seed-server", args.server,
-                    *map(str, replays)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    *allow, *[f"--game-arg={a}" for a in extra if a in SHARED], *map(str, replays)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         summary = json.loads((out / "verify.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -58,7 +150,14 @@ def check(name: str, args: argparse.Namespace) -> dict:
     bad = result["bad"] = problems(summary)
     result["rooms"] = len(rooms)
     first_ok = any(Path(str(r.get("file"))).name.startswith("001_") and r.get("status") == "ok" for r in rooms)
-    if result["botFailed"] or not first_ok:
+    if len(CASES[name]) > 2:
+        if name != "recorded-console" and not result["cheated"]:
+            verdict = "NEVER CHEATED"
+        elif any(CASES[name][2] in b for b in bad):
+            verdict = "caught" if first_ok or name in FIRST_ROOM else "TEST BROKEN"
+        else:
+            verdict = "NOT CAUGHT"
+    elif result["botFailed"] or not first_ok:
         verdict = "TEST BROKEN"
     elif name == "honest":
         verdict = "passes" if not bad else "HONEST RUN FAILED"
@@ -73,28 +172,38 @@ def check(name: str, args: argparse.Namespace) -> dict:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cases", nargs="*", metavar="CHEAT", help=f"default: all of {' '.join(CASES)}")
+    p.add_argument("cases", nargs="*", metavar="CHEAT", help=f"default: all of {' '.join([*CASES, *SENT])}")
     p.add_argument("--game", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--jobs", type=int, default=5)
     p.add_argument("--timeout", type=float, default=480, help="seconds per bot run")
     p.add_argument("--port", type=int, default=8795, help="for its own seed server")
     args = p.parse_args()
-    if unknown := set(args.cases) - set(CASES):
+    if unknown := set(args.cases) - set(CASES) - set(SENT):
         p.error(f"unknown: {' '.join(sorted(unknown))}")
     args.out = args.out.resolve()
     if args.out.exists() and any(args.out.iterdir()):
         p.error(f"{args.out} isn't empty")
     args.out.mkdir(parents=True, exist_ok=True)
     args.server = f"http://127.0.0.1:{args.port}"
-    server = subprocess.Popen([sys.executable, str(ROOT / "tools" / "seedserver.py"), "--secret", "cheat-check", "--port", str(args.port),
+    server = subprocess.Popen([sys.executable, str(ROOT / "tools" / "seedserver.py"), "--secret", SECRET, "--port", str(args.port),
                                "--delay-ms", "100", "--log", str(args.out / "seeds.jsonl")], stdout=subprocess.DEVNULL)
     results = []
+    cases = args.cases or [*CASES, *SENT]
+
+    def one(case: str) -> dict:
+        if case in CASES:
+            return check(case, args)
+        if (run := lost.result()) is None:
+            return {"case": case, "verdict": "TEST BROKEN", "quits": 0, "rooms": 0, "bad": ["no bot run ended in a loss"], "botFailed": []}
+        return send(case, run, args)
+
     try:
-        with ThreadPoolExecutor(args.jobs) as pool:
-            for r in pool.map(lambda c: check(c, args), args.cases or list(CASES)):
+        with ThreadPoolExecutor(1) as first, ThreadPoolExecutor(args.jobs) as pool:
+            lost = first.submit(lose_a_run, args) if set(cases) & set(SENT) else None
+            for r in pool.map(one, cases):
                 results.append(r)
-                print(f"{r['case']:15} {r['verdict']:18} {CASES[r['case']][0]}  (quits {r['quits']}, rooms {r['rooms']}, failed checks {len(r['bad'])})", flush=True)
+                print(f"{r['case']:17} {r['verdict']:18} {({**CASES, **SENT})[r['case']][0]}  (quits {r['quits']}, rooms {r['rooms']}, failed checks {len(r['bad'])})", flush=True)
                 for line in (r["bad"][:2] + r["botFailed"]):
                     print(f"    {line[:230]}")
     finally:

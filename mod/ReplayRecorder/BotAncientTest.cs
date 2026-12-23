@@ -36,7 +36,7 @@ internal static class AncientRelicPatch
         Log.Info($"[{ReplayRecorderMod.Id}] test: {__instance.Id.Entry} offers {Wanted}");
         // Leave card choices to the real screens, as for a player: the bot's own selector answers at once, so no screen
         // would be open at the quit, and the event would end (and save) before its choice is in the run's history.
-        if (FairBot.Bot is { } bot && Traverse.Create(bot).Field("_cardSelectorScope") is var scope && scope.GetValue() is IDisposable selector)
+        if (!BotCheats.Chooses && FairBot.Bot is { } bot && Traverse.Create(bot).Field("_cardSelectorScope") is var scope && scope.GetValue() is IDisposable selector)
         {
             selector.Dispose();
             scope.SetValue(null);

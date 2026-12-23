@@ -1032,6 +1032,12 @@ that act at once pass.
 | `gold 77` in the console | caught |
 | Starting a room over after quitting it | caught |
 
+A later sweep found cheats that got through: a loss sent as a win, recorded console commands, a run of one act, jumps
+across the map, rewards taken twice, too many cards chosen, and damaged files that hid a loss. All are now caught; the
+full list is in the [cheat checklist](cheat-checklist.md). The replay alone now decides whether a run was won, the
+verifier checks that each move is one the game's screens allow (`MoveRules.cs`), and a run's character, ascension and
+mode are fixed when it is registered.
+
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
 

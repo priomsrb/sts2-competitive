@@ -5,11 +5,13 @@ signed by it: header X-Account is the public key (SubjectPublicKeyInfo DER, base
 the raw body (SHA-256, DER, base64). Nobody without the private key can act for an account, so nobody can add runs
 or losses to someone else's record.
 
-    POST /register  {"op": "register", "nonce": "<random hex>", "rules": <version>, "version": "<game version>"}
+    POST /register  {"op": "register", "nonce": "<random hex>", "rules": <version>, "version": "<game version>",
+                     "settings": {"character", "ascension", "gameMode", "custom", "rotating", "modifiers"}}
     ->              {"run": "<run seed>", "commitment": "<sha256 of the run's secret>", "rules": <version>}
 
 The server picks the run's seed (so nobody can choose a seed whose map they already know) and the run's own secret,
-and publishes a hash of the secret. An account has at most one active run.
+and publishes a hash of the secret. An account has at most one active run. The settings decide the boards the run counts
+on, whatever happens to it later; one played with others fails.
 The rules version (what is random when; InputSeeds.Rules in the mod) is fixed at registration: only the current one can
 start a run, and a run finishes and verifies under the one it started with (1 if its log doesn't say).
 
@@ -41,8 +43,8 @@ cache, so editing it changes nothing.
 
 The game uploads each room's recording (the replay and its sidecars) as it archives it, and the end state when the
 run ends; a room can't be replaced once sent. When a run finishes, the server verifies it in the background (with
---verify-game): it replays every room with the pinned game, checks every input against its own log, and checks the
-claimed result against the recorded end state. One run is verified at a time.
+--verify-game): it replays every room with the pinned game, checks every input against its own log, and accepts a win
+only if the replay itself ends in one. Missing or damaged files fail the run. One run is verified at a time.
 
     POST /name      {"op": "name", "name": "<display name>"}          -> {"name": ..., "account": "<fingerprint>"}
 
@@ -56,8 +58,8 @@ next to the account's fingerprint, the part nobody can fake.
     GET /profile?account=FP     -> one account's record, streaks per board, runs in progress, full history
 
 A win counts once verified; every other finished run is a loss (abandoned, failed verification included). A run's
-board comes from the settings verification proved, never from what the game says; a run whose settings can't be
-proven counts as a loss on every board.
+board comes from the settings it was registered with. Runs from before those were sent use the settings verification
+proved; if it can't, they count as a loss on every board.
 
     GET /verdict?run=SEED       -> the verification's outcome: verified, failed (with the rooms), pending, verifying
     GET /log?run=SEED           -> one run's log (registration, seeds with their inputs, finish)
@@ -136,7 +138,7 @@ class Store:
     def _apply(self, e: dict):
         kind = e.get("type", "seed")
         if kind == "register":
-            self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None,
+            self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None, "settings": e.get("settings"),
                                    "rules": e.get("rules", 1), "version": e.get("version", FIRST_VERSION)}
             self.active[e["account"]] = e["run"]
             self.nonces.add(e["nonce"])
@@ -193,7 +195,10 @@ class Store:
                 version = body.get("version", FIRST_VERSION)
                 if self.versions is not None and version not in self.versions:
                     raise RequestError(426, f"no ranked runs on game version {str(version)[:20]}, only on {', '.join(sorted(self.versions))}")
-                if account in self.active and self.runs[self.active[account]]["next"] == 0:
+                settings = clean_settings(body.get("settings"))
+                active = self.runs.get(self.active.get(account, ""))
+                # Only for the same settings: else a player could see a run's seed and then pick the character for it.
+                if active and active["next"] == 0 and active["settings"] == settings and active["version"] == version:
                     # Its answer was lost on the way, or it was never played: no seed is out yet, so it can start now.
                     run = self.active[account]
                     return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest(),
@@ -205,6 +210,7 @@ class Store:
                     if run not in self.runs:
                         break
                 self._record({"type": "register", "run": run, "account": account, "nonce": nonce, "rules": RULES, "version": version,
+                              "settings": settings,
                               "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()})
                 self.lock.notify_all()
                 return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest(),
@@ -352,6 +358,54 @@ class Store:
         return out
 
 
+def clean_settings(s) -> dict:
+    """What a run is registered as; it decides the boards the run counts on, whatever happens to it later."""
+    if s is None:
+        raise RequestError(426, "a run is registered with its settings: update the mod")
+    kinds = {"character": str, "ascension": int, "gameMode": str, "custom": bool, "rotating": bool, "modifiers": list}
+    if not isinstance(s, dict) or set(s) != set(kinds) or any(type(s[k]) is not t for k, t in kinds.items()) \
+            or not all(isinstance(m, str) and WORD.fullmatch(m) for m in s["modifiers"]) or len(s["modifiers"]) > 50 \
+            or not WORD.fullmatch(s["character"]) or not WORD.fullmatch(s["gameMode"]) or not 0 <= s["ascension"] <= 100:
+        raise RequestError(400, "bad settings")
+    return {**{k: s[k] for k in kinds}, "modifiers": sorted(s["modifiers"])}
+
+
+def damaged(segments: Path) -> str | None:
+    """What is wrong with the files a run's recording was sent as, if anything: every room and the end state must be
+    there and readable. The game writes them properly, so one that isn't was tampered with."""
+    names = sorted(f.name for f in segments.glob("*.mcr")) if segments.exists() else []
+    ends = [n for n in names if n.endswith("_end.mcr")]
+    if not ends:
+        return "the run's end state was never sent"
+    if len(ends) > 1 or names[-1] != ends[0]:
+        return "the run's end state isn't its last file"
+    if len(names) == 1 or not names[0].startswith("001_"):
+        return "the run's first room was never sent, so its start isn't proven"
+    for name in names:
+        side = segments / (name + ".inputs.json")
+        try:
+            data = json.loads(side.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
+            number = lambda v: type(v) is int and -1 <= v < 2 ** 31  # noqa: E731
+            if name == ends[0]:
+                ok = type(data.get("victory")) is bool
+            else:
+                ok = isinstance(data.get("endReason"), str) and isinstance(data.get("seeds"), list) \
+                    and all(map(number, data["seeds"])) and number(data.get("seedStart", -1)) \
+                    and isinstance(data.get("inputs"), list) and all(
+                        isinstance(i, dict) and number(i.get("Pos")) and number(i.get("Index"))
+                        and isinstance(i.get("Kind"), str) and isinstance(i.get("Key"), str) for i in data["inputs"])
+            events = segments / (name + ".events.json")
+            if events.exists():
+                json.loads(events.read_text(encoding="utf-8-sig"))
+            if not ok:
+                raise ValueError("values missing or of the wrong kind")
+        except (OSError, ValueError, RecursionError) as e:
+            return f"{name}'s inputs are missing or damaged ({str(e)[:100]})"
+    return None
+
+
 def category(settings: dict) -> dict:
     """The board a run counts on: character, ascension, mode and game version. Standard runs with no modifiers are
     "standard"; daily runs "daily", Dread runs "dread", Blitz runs "blitz"; custom games, or any with modifiers, "custom" plus
@@ -381,7 +435,8 @@ def wilson_lower(wins: int, runs: int, z: float = 1.96) -> float:
 
 class Records:
     """Records, streaks and boards from finished runs. A win counts only once verified; every other finished run
-    (a loss, abandoned, failed verification) is a loss; a run still being verified counts for nothing yet."""
+    (a loss, abandoned, failed verification) is a loss. A claimed win still being verified counts for nothing yet; a
+    claimed loss counts at once, as nothing the verifier finds could make it anything else."""
 
     def __init__(self, store: Store):
         self.store = store
@@ -393,10 +448,11 @@ class Records:
         for run, r in runs:
             verdict = self.store.verdict(run)
             status = verdict["status"]
-            if status in ("pending", "verifying", "error"):
+            # Runs registered before settings were sent have only what the verifier proved, once it is done.
+            settings = {**r["settings"], "version": r["version"]} if r.get("settings") else verdict.get("settings")
+            if status in ("pending", "verifying", "error") and (r["result"] == "win" or not r.get("settings")):
                 continue
             win = status == "verified" and r["result"] == "win"
-            settings = verdict.get("settings")
             out.append({"run": run, "account": fingerprint(r["account"]), "at": r.get("finished_at", 0),
                         "outcome": "win" if win else "loss", "verdict": status,
                         "category": category(settings) if settings else None})
@@ -459,6 +515,7 @@ class Records:
 
 
 NAME = re.compile(r"[A-Za-z0-9_\-]([A-Za-z0-9 _\-]{1,18})[A-Za-z0-9_\-]")
+WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
 SEGMENT_NAME = re.compile(r"\d{3}_(act\d+_floor\d+|end)\.mcr")
 MAX_SEGMENT_BYTES = 16 * 1024 * 1024
 
@@ -482,7 +539,14 @@ class Verifier(threading.Thread):
             try:
                 self.verify(run)
             except Exception as e:  # noqa: BLE001 - one run's trouble must not stop the others
-                self.write(run, {"status": "error", "error": repr(e)})
+                self.fail(run, repr(e))
+
+    def fail(self, run: str, why: str):
+        """A run the verifier can't get through, try after try, fails: else a player could make files that break it
+        and have a loss forgotten."""
+        r = self.store.runs[run]
+        self.write(run, {"status": "failed", "claimed": r["result"], "settings": r.get("settings"),
+                         "reason": f"the recording couldn't be verified: {why}"[:500]})
 
     def write(self, run: str, verdict: dict):
         folder = self.store.files / run
@@ -537,6 +601,10 @@ class Verifier(threading.Thread):
 
     def verify(self, run: str):
         folder = self.store.files / run
+        registered = self.store.runs[run].get("settings")
+        if self.store.runs[run].get("abandoned") and registered:
+            return self.write(run, {"status": "abandoned", "claimed": "loss", "settings": registered,
+                                    "reason": "abandoned: counts as a loss"})
         if self.store.runs[run].get("abandoned"):
             (folder).mkdir(parents=True, exist_ok=True)
             (folder / "verifying").write_text("", encoding="utf-8")
@@ -546,32 +614,53 @@ class Verifier(threading.Thread):
                                         f"; {why}: it counts as a loss on every board" if why else "")})
         segments = folder / "segments"
         claimed = self.store.runs[run]["result"]
-        ends = sorted(segments.glob("*_end.mcr.inputs.json")) if segments.exists() else []
-        if not ends:
-            return self.write(run, {"status": "failed", "reason": "the run's end state was never sent", "claimed": claimed})
-        recorded = "win" if json.loads(ends[-1].read_text(encoding="utf-8")).get("victory") else "loss"
+        if why := damaged(segments):
+            return self.write(run, {"status": "failed", "reason": why, "claimed": claimed, "settings": registered})
+        end = next(segments.glob("*_end.mcr.inputs.json"))
+        recorded = "win" if json.loads(end.read_text(encoding="utf-8-sig"))["victory"] else "loss"
         if recorded != claimed:
-            return self.write(run, {"status": "failed", "claimed": claimed, "recorded": recorded,
+            return self.write(run, {"status": "failed", "claimed": claimed, "recorded": recorded, "settings": registered,
                                     "reason": f"claimed a {claimed} but the recording ends in a {recorded}"})
         (folder / "verifying").write_text("", encoding="utf-8")
         t0 = time.monotonic()
-        results, output = self.run_verifier(run, folder, folder / "verify-results.json",
-                                            self.store.files.with_name(self.store.files.name + "-work") / run)
-        if results is None:
-            return self.write(run, {"status": "error", "reason": "the verifier wrote no results", "output": output})
+        if self.store.runs[run]["version"] not in self.games:
+            return self.write(run, {"status": "error", "claimed": claimed,
+                                    "reason": f"no copy of game version {self.store.runs[run]['version']} to verify with"})
+        out = folder / "verify-results.json"
+        for _ in range(3):
+            out.unlink(missing_ok=True)  # an earlier try's results aren't this one's
+            results, output = self.run_verifier(run, folder, out, self.store.files.with_name(self.store.files.name + "-work") / run)
+            if results is not None:
+                break
+        else:
+            return self.fail(run, "the verifier wrote no results: " + output[-300:])
         settings, unproven = self.proven_settings(results, run)
         rooms = [r for r in results["results"] if r.get("kind") != "fresh-start"]
         bad = [{"room": Path(r.get("path", r.get("file", "?"))).name, "status": r.get("status"),
-                "stateDiffs": (r.get("stateDiffs") or [])[:3], "divergences": (r.get("divergences") or [])[:3]}
+                "illegalMoves": (r.get("illegalMoves") or [])[:3], "stateDiffs": (r.get("stateDiffs") or [])[:3], "divergences": (r.get("divergences") or [])[:3]}
                for r in results["results"] if r.get("status") != "ok"]
         audit = results.get("seedAudit", {}).get(run, {"served": 0, "used": 0, "unused": [], "neverServed": []})
         reasons = [unproven] if unproven else []
+        if settings and registered and (other := [k for k, v in registered.items() if settings.get(k) != v]):
+            reasons.append("played with other settings than registered: "
+                           + ", ".join(f"{k} {settings.get(k)}, not {registered[k]}" for k in other))
+        # Every room must have been checked against what comes after it, and a win must have happened in the replay
+        # too: the player's own word for how the run ended counts for nothing.
+        sent = sorted(f.name for f in segments.glob("*.mcr") if not f.name.endswith("_end.mcr"))
+        by_room = {Path(r.get("path", r.get("file", "?"))).name: r for r in rooms}
+        unchecked = [n for n in sent if n not in by_room or not str(by_room[n].get("stateCheck")).startswith(
+            ("matches", "continued run matches") + (("run left here",) if n == sent[-1] and claimed == "loss" else ()))]
+        if unchecked and not bad:
+            reasons.append(f"{len(unchecked)} room(s) don't lead to the next one")
+        last = by_room.get(sent[-1], {})
+        if claimed == "win" and not (last.get("victory") is True and last.get("stateCheck") == "matches end of run"):
+            reasons.append("the replay doesn't end in a win")
         if bad:
             reasons.append(f"{len(bad)} room(s) did not replay")
         if audit["unused"] or audit["neverServed"]:
             reasons.append(f"{len(audit['unused'])} seed(s) unused, {len(audit['neverServed'])} never served")
         self.write(run, {"status": "failed" if reasons else "verified", "reason": "; ".join(reasons) or None,
-                         "claimed": claimed, "recorded": recorded, "settings": settings, "rooms": len(rooms),
+                         "claimed": claimed, "recorded": recorded, "settings": registered or settings, "rooms": len(rooms),
                          "bad": bad[:20],
                          "seeds": {k: audit[k] if isinstance(audit[k], int) else len(audit[k]) for k in audit},
                          "seconds": round(time.monotonic() - t0, 1)})
