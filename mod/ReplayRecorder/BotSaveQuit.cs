@@ -779,6 +779,17 @@ internal static class BotRunLoopPatch
         }
         if (roomType == RoomType.Event)
         {
+            // Quit on the rewards of an event that goes on after them (Endless Conveyor): it still has options to choose.
+            await Task.Delay(500, ct);
+            if (!_at.Equals(RunPosition.Of(State)) || State.CurrentRoom is not EventRoom)
+            {
+                return;
+            }
+            if (RoomResume.Resumed && !RunManager.Instance.EventSynchronizer.GetLocalEvent().IsFinished)
+            {
+                await Call(bot, "HandleRoomAsync", roomType, ct);
+                await Call(bot, "DrainOverlayScreensAsync", ct, false);
+            }
             await Call(bot, "ClickEventProceedIfNeeded", State, _at, ct);
         }
     }

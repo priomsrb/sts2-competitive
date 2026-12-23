@@ -448,7 +448,7 @@ internal static class ReplayCheck
             CombatReplay replay = reader.Read<CombatReplay>();
             expected = replay.checksumData.Count;
             events = replay.events.Count;
-            MoveRules.CheckEvents(replay);
+            MoveRules.CheckEvents(replay, inputs);
             if (replay.modelIdHash != ModelIdSerializationCache.Hash)
             {
                 Log.Warn($"[{ReplayRecorderMod.Id}] {relative}: model ID hash differs from this build");
@@ -503,6 +503,7 @@ internal static class ReplayCheck
                 Divergences.Add($"seed draws: {InputSeeds.ReplayError ?? $"{InputSeeds.ReplayDrawsLeft} recorded draw(s) never used"}");
                 Mismatched++;
             }
+            MoveRules.Finish();
             status = MoveRules.Broken.Count > 0 ? "illegal move"
                 : Mismatched > 0 || Unknown > 0 || stateCheck is "diverged" or "continued run diverged" or "continued room didn't resume where it was quit" ? "diverged"
                 : Matched < expected || stateCheck == "next room not reached" ? "incomplete"

@@ -55,10 +55,19 @@ CASES: dict[str, tuple] = {
                    ["--test-cheat=hide-rooms", "--test-skip-resume", "--bot-save-quit=fight@2,fight@3"], "follow on: .*starts from seed"),
     "own-unlocks": ("starts with its own list of unlocks", ["--test-cheat=own-unlocks"], "not the ranked set"),
     "own-act": ("starts in the first act it likes better", ["--test-cheat=own-act"], "which the seed picks"),
+    "move-no-vote": ("goes to the next room without choosing it, so on an old seed", ["--test-cheat=move-no-vote"], "without choosing it"),
+    "empty-votes": ("takes back a choice of room never made, for another roll of the room", ["--test-cheat=empty-votes"], "took back"),
+    "repeat-votes": ("chooses the same room twice, the same", ["--test-cheat=repeat-votes"], "after choosing the next room"),
+    "vote-switch": ("chooses another room after the first, the same", ["--test-cheat=vote-switch"], "after choosing the next room"),
+    "empty-discard": ("throws away a potion that isn't there after choosing a room, the same", ["--test-cheat=empty-discard"], "after choosing the next room"),
+    "fight-votes": ("takes back a choice of room after End Turn, for another enemy turn and draw", ["--test-cheat=fight-votes"], "took back"),
+    "skip-and-quit": ("skips a choice that must be made, wins, and quits on the rewards",
+                      ["--test-cheat=skip-and-quit", "--bot-relics=TOASTY_MITTENS", "--bot-save-quit=rewards@2,rewards@3"], "chose 0 cards of at least"),
     "requit": ("no cheating: quits again while the room it quit is being played back", ["--bot-save-quit=fight@2,fight@3,resuming:1"]),
+    "impatient": ("no cheating: clicks a second room and throws potions away the moment after choosing a room and winning a fight", ["--test-cheat=impatient"]),
     "recorded-console": ("console commands recorded as moves", [], "NetConsoleCmdGameAction"),
 }
-HONEST = {"honest", "requit"}
+HONEST = {"honest", "requit", "impatient"}
 FIRST_ROOM = {"one-act", "own-unlocks", "own-act", "greedy-choice", "recorded-console"}  # these cheat in the first room already
 SHARED = {"--test-ancient-relic=NEW_LEAF"}  # changes the game itself, so the verifier needs it too
 
@@ -108,8 +117,8 @@ def gap(segments: Path, log: list[dict]) -> None:
 # Name -> what it does, how, and part of the reason the server must give (None: the run is fine)
 SENT = {
     "sent:unchanged": ("the lost run as it was", lambda s, log: None, None),
-    "sent:loss-as-win": ("says the lost run was won", claim_win, "room(s) did not replay|doesn't end in a win"),
-    "sent:early-win": ("quits after four rooms and says it won", quit_early, "doesn't end in a win"),
+    "sent:loss-as-win": ("says the lost run was won", claim_win, "did not replay|doesn't end in a win"),
+    "sent:early-win": ("quits after four rooms and says it won", quit_early, "doesn't end in a win|drawn before the quit weren't used again"),
     "sent:damaged-end": ("a damaged end file", lambda s, log: next(s.glob("*_end*.json")).write_text("{"), "damaged"),
     "sent:damaged-room": ("a damaged room file", lambda s, log: next(s.glob("003*.json")).write_text("{"), "damaged"),
     "sent:no-inputs": ("a room without its inputs", lambda s, log: next(s.glob("003*.json")).unlink(), "damaged"),

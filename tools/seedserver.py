@@ -95,6 +95,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import oddities
+import seedchain
 from urllib.parse import parse_qs, urlparse
 
 from cryptography.exceptions import InvalidSignature
@@ -103,7 +104,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 FIRST_VERSION = "v0.111.1"  # the game version of runs registered before clients sent theirs
-RULES = 4  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
+RULES = 5  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
 SEED_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # the game's seed alphabet (SeedHelper)
 
 
@@ -322,6 +323,8 @@ class Store:
                 folder = self.files / run / "segments"
                 if (folder / name).exists():
                     raise RequestError(409, f"{name} was already sent")
+                if folder.exists() and sum(1 for _ in folder.glob("*.mcr")) > MAX_ROOMS and not name.endswith("_end.mcr"):
+                    raise RequestError(413, f"a run has at most {MAX_ROOMS} rooms")  # and won't verify
                 folder.mkdir(parents=True, exist_ok=True)
                 for f, b in data.items():
                     (folder / f).write_bytes(b)
@@ -407,6 +410,14 @@ def damaged(segments: Path) -> str | None:
         return "the run's end state isn't its last file"
     if len(names) == 1 or not names[0].startswith("001_"):
         return "the run's first room was never sent, so its start isn't proven"
+    if len(names) - 1 > MAX_ROOMS:
+        return f"the run has {len(names) - 1} rooms, more than the {MAX_ROOMS} allowed"
+    # The first room of a run is floor 0, and each room is on the same floor as the last or a later one.
+    places = [tuple(map(int, re.findall(r"\d+", n)[1:])) for n in names[:-1]]
+    if any(before > after for before, after in zip(places, places[1:])):
+        return "the run's rooms aren't in order"
+    if len({n[:3] for n in names}) != len(names):
+        return "two of the run's rooms have the same number"
     for name in names:
         side = segments / (name + ".inputs.json")
         try:
@@ -591,7 +602,11 @@ class Records:
 
 NAME = re.compile(r"[A-Za-z0-9_\-]([A-Za-z0-9 _\-]{1,18})[A-Za-z0-9_\-]")
 WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
-SEGMENT_NAME = re.compile(r"\d{3}_(act\d+_floor\d+|end)\.mcr")
+SEGMENT_NAME = re.compile(r"\d{3}_(act\d_floor\d\d|end)\.mcr")
+# An honest run has some 60 rooms, and one more for each quit. Each takes the verifier's time (about 5 s for an honest
+# one), and until it is done a run claimed as won doesn't count as the loss it may be: a run with more has lost.
+MAX_ROOMS = 300
+CHECK_SECONDS, CHECK_SECONDS_PER_ROOM = 300, 30  # how long checking a run may take
 ART = Path(__file__).resolve().parent.parent / "play" / "art"  # the page's pictures (tools/gameart.py)
 ART_NAME = re.compile(r"[a-z\-]{1,40}\.webp")
 MAX_SEGMENT_BYTES = 16 * 1024 * 1024
@@ -617,6 +632,15 @@ class Verifier(threading.Thread):
                 self.verify(run)
             except Exception as e:  # noqa: BLE001 - one run's trouble must not stop the others
                 self.fail(run, repr(e))
+
+    def chain_problems(self, run: str) -> list[str]:
+        """What the recordings and the server's log alone say is wrong with the run's seeds, before any replay."""
+        r = self.store.runs[run]
+        if r.get("rules", 1) < 4:
+            return []
+        found = seedchain.follow(seedchain.read_rooms(self.store.files / run / "segments"), r["next"])
+        return found["problems"] + [f"{room}: seeds {seedchain.some(ks)} drawn between the save and the quit weren't used again"
+                                    for room, ks in found["thrownAway"]]
 
     def fail(self, run: str, why: str):
         """A run the verifier can't get through, try after try, fails: else a player could make files that break it
@@ -661,7 +685,9 @@ class Verifier(threading.Thread):
         version = self.store.runs[run]["version"]
         if (game := self.games.get(version)) is None:
             return None, f"no copy of game version {version} to verify with"
+        rooms = sum(1 for _ in replay_dir.rglob("*.mcr"))
         args = [sys.executable, str(Path(__file__).with_name("verify.py")), "--game", str(game), "--segments",
+                "--stop-at-failure", "--time-limit", str(CHECK_SECONDS + CHECK_SECONDS_PER_ROOM * rooms),
                 "--out", str(out), "--work", str(work), "--seed-server", self.server_url,
                 *[f"--game-arg={a}" for a in self.game_args], str(replay_dir)]
         proc = subprocess.run(args, capture_output=True, text=True)
@@ -722,6 +748,9 @@ class Verifier(threading.Thread):
         if recorded != claimed:
             return self.write(run, {"status": "failed", "claimed": claimed, "recorded": recorded, "settings": registered,
                                     "reason": f"claimed a {claimed} but the recording ends in a {recorded}"})
+        if problems := self.chain_problems(run):
+            return self.write(run, {"status": "failed", "claimed": claimed, "recorded": recorded, "settings": registered,
+                                    "reason": "the seeds don't follow on: " + "; ".join(problems[:3])})
         (folder / "verifying").write_text("", encoding="utf-8")
         t0 = time.monotonic()
         if self.store.runs[run]["version"] not in self.games:
@@ -754,10 +783,11 @@ class Verifier(threading.Thread):
         if unchecked and not bad:
             reasons.append(f"{len(unchecked)} room(s) don't lead to the next one")
         last = by_room.get(sent[-1], {})
-        if claimed == "win" and not (last.get("victory") is True and last.get("stateCheck") == "matches end of run"):
+        if claimed == "win" and not bad and not (last.get("victory") is True and last.get("stateCheck") == "matches end of run"):
             reasons.append("the replay doesn't end in a win")
         if bad:
-            reasons.append(f"{len(bad)} room(s) did not replay")
+            reasons.append("checking the run took too long" if bad[-1]["status"] == "out of time" else
+                           f"{bad[0]['room']} did not replay" + (f" ({bad[0]['illegalMoves'][0]})" if bad[0]["illegalMoves"] else ""))
         if audit["unused"] or audit["neverServed"]:
             reasons.append(f"{len(audit['unused'])} seed(s) unused, {len(audit['neverServed'])} never served")
         if audit["problems"]:

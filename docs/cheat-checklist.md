@@ -20,6 +20,10 @@ v0.115.0.
 | ✅ | Asking for seeds and hiding them: fights started over, their seeds listed where nothing is replayed | The seeds are followed in order through the rooms (`tools/seedchain.py`), which leaves no choice about any number. Open until 24 December | Cheat check (`hide-end`, `hide-rooms`, `sent:end-seeds`, `sent:gap`) |
 | ✅ | Starting a room from an older, better seed | Same | Cheat check (`old-seed`, `sent:old-start`) |
 | ✅ | Not asking for seeds at all, and going on with a number the player knows | Same. Open until 24 December: such a run was verified without a warning | Cheat check (`own-seeds`) |
+| ✅ | Rerolling the next room: choosing no room, or one twice, or taking a choice back, until the last seed makes a good room | One choice of room for each move, and no other input until the room is entered (rules 5). Open until 24 December | Cheat check (`move-no-vote`, `empty-votes`, `repeat-votes`, `vote-switch`, `empty-discard`) |
+| ✅ | Rerolling the enemies' turn and the next draw with an input that does nothing, after End Turn | No input counts in a fight outside the player's turn, or that a game with one player can't make. Open until 24 December | Cheat check (`fight-votes`) |
+| 🟡 | Rerolling the next act's start, by leaving the act twice | Same as for rooms | Written, never tried |
+| 🟡 | Rerolling a fight's rewards by throwing a potion away between the last blow and the rewards | The replay rolls the rewards before anything done after the fight, so it goes another way; an honest game ignores such a click | The click: `impatient`. The cheat wasn't tried |
 | ✅ | Seeing a run's seed, then picking the character or ascension for it | Both are fixed when the run is registered | Server tests |
 | ❌ | Predicting weak fights and each act's pool of encounters | They are still rolled once, when the run starts | |
 | ✅ | Predicting the next boss on a new profile | New players meet bosses in a fixed order, but ranked runs count every boss as met | Covered by `own-unlocks` below |
@@ -56,7 +60,8 @@ The game trusts its own screens for these, so the verifier checks them itself.
 | ✅ | Going to a map room no path leads to | Cheat check (`map-jump`) |
 | ✅ | Taking the same reward twice | Cheat check (`reward-twice`) |
 | ✅ | Choosing more cards than allowed, or ones not on offer | Cheat check (`greedy-choice`: more than allowed) |
-| 🟡 | Skipping a choice that can't be skipped | Written, never tried |
+| ✅ | Skipping a choice that can't be skipped, and quitting so that it isn't looked at again | Cheat check (`skip-and-quit`). Quitting excused every skipped choice in the room until 24 December; now only the one still open, with nothing done after it |
+| 🟡 | Throwing away or using a potion that isn't there | Cheat check (`empty-discard`); using one was never tried |
 | 🟡 | Leaving a fight or an event early | Written, never tried |
 | 🟡 | Going to the next act without beating the boss | Written, never tried |
 | 🟡 | Opening a chest twice | Written, never tried |
@@ -73,6 +78,8 @@ The game trusts its own screens for these, so the verifier checks them itself.
 | ✅ | Sending damaged files so a loss is never counted | A damaged recording is a loss, and a claimed loss counts at once | Cheat check (`sent:damaged-end`, `sent:damaged-room`) |
 | ✅ | Leaving a room's moves out so it isn't checked | Every room must be there and lead to the next | Cheat check (`sent:no-inputs`) |
 | ✅ | Making the verifier crash | Three tries, then it is a loss | Server tests |
+| ✅ | Claiming a win with so many made-up rooms that checking never ends, so the loss never shows | At most 300 rooms; their order and seeds are checked before anything is replayed; checking stops at the first bad room, or when it takes too long, and the run is a loss. Open until 24 December | Server tests; the time limit by hand |
+| ✅ | Keeping a choice out of the server's log (a card picked just before a rest site), to change it later | The move to the rest site now sends it (rules 5). The recording always had it. Open until 24 December | Read in the server's log of bot runs |
 | ✅ | Playing an easy run as a hard one | The settings played must be the ones registered | Cheat check (`sent:settings`) |
 | ✅ | Moving a loss to another board | It counts on the board it was registered for | Server tests |
 
@@ -83,7 +90,7 @@ The game trusts its own screens for these, so the verifier checks them itself.
 | ✅ | Adding losses to another player's record | Every request is signed with the player's own key | Server tests |
 | ✅ | Changing or repeating someone's request | The signature covers the whole request, and each registration works once | Server tests |
 | ✅ | Taking someone's name | Names are unique | Server tests |
-| ❌ | Flooding the server | No limits on request size, rooms per run or log reads yet | |
+| ❌ | Flooding the server | Rooms per run are limited; request size and log reads aren't yet. Runs are checked one at a time, so many bad ones make everyone else's wait | |
 
 ## Warnings
 
@@ -114,6 +121,9 @@ A check that turns down honest players is as bad as a missing one.
 | ✅ | Two full wins by a real player: Ironclad, ascension 1, 51 and 53 rooms | Verified, no move turned down. The second failed at first: a potion drunk outside a fight broke the replay (fixed 24 December) |
 | ✅ | Bots quitting after a fight's rewards, partway through them, and after moving to act 2 | Verified, no warnings |
 | ✅ | About 125 earlier bot runs: events, shops, rest sites, Ancients' relics (943 rooms) | No move turned down, and no room fails that passed before |
+| ✅ | The later of those two wins again under rules 5's checks | Verified, no move turned down |
+| ✅ | A bot that clicks a second room, and throws potions away, at the moments the game now ignores it, with and without quits | Verified |
+| ✅ | Whole runs under rules 5: three wins and three losses, most with server outages, up to 12 quits, or 0.6 s of lag | Verified without warnings. The first tries found three bugs that failed honest runs: a move queued behind End Turn, unsent moves sent twice at the menu, and a click overtaking a chest's relic (fixed 24 December) |
 | ✅ | A bot that saves and quits, one that quits again while the room is being played back, and one that loses by itself | All pass |
 | ✅ | A bot's full Dread win (ascension 10, 49 rooms), and two standard runs lost after act 1 | All verified |
 | ❌ | A standard run at a high ascension, registered with its settings | Not tried yet |

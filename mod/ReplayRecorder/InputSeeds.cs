@@ -346,9 +346,13 @@ internal static class InputSeeds
         }
     }
 
+    /// <summary>Actions waiting for their seed right now. Nothing of them has happened yet (see <see cref="Departure"/>).</summary>
+    public static int ActionsHeld { get; private set; }
+
     /// <summary>A player action whose seed is on its way: run it once the seed is here.</summary>
     public static async Task HoldThenExecute(GameAction action)
     {
+        ActionsHeld++;
         try
         {
             await WaitForSeeds("held " + action.GetType().Name);
@@ -356,6 +360,10 @@ internal static class InputSeeds
         catch (OperationCanceledException)
         {
             return; // the run was quit: Continue makes this move again
+        }
+        finally
+        {
+            ActionsHeld--;
         }
         if (action.State is GameActionState.WaitingForExecution or GameActionState.ReadyToResumeExecuting)
         {
@@ -526,6 +534,8 @@ internal static class InputSeeds
     /// they are built), but not into a rest site, which rolls nothing until an option is picked. That matters because the game saves and the next
     /// segment starts before the room is built: a move still in the batch then is dropped with it (nothing it led to
     /// was random), so a room that rolls on entry must have had its seed asked for by the move.
+    /// From rules 5 on, a move into a rest site asks too if inputs are waiting in the batch (the card just picked from a
+    /// fight's rewards, say): dropped with it, they would never reach the server's log.
     /// </summary>
     public static bool OnDemand(string why) =>
         why is "UsePotionAction" or "rest" or MapMoveToQuietRoom || why.StartsWith("choice:");
@@ -546,7 +556,8 @@ internal static class InputSeeds
         if (action is VoteForMapCoordAction vote && State is { } state)
         {
             var destination = Traverse.Create(vote).Field("_destination").GetValue<MapVote?>();
-            if (destination is { } d && state.Map?.GetPoint(d.coord)?.PointType is MapPointType.RestSite)
+            if (destination is { } d && state.Map?.GetPoint(d.coord)?.PointType is MapPointType.RestSite
+                && (Rules < 5 || (Batch.Count == 0 && ChoiceResults.Count == 0)))
             {
                 return MapMoveToQuietRoom;
             }
@@ -562,6 +573,7 @@ internal static class InputSeeds
         {
             return;
         }
+        MoveRules.OnInput(why);
         detail = WithChoices(detail);
         _mainThread = System.Environment.CurrentManagedThreadId;
         NoteSeeded(state);
@@ -790,11 +802,13 @@ internal static class InputSeeds
     /// 1: act maps, bosses and Ancients come from the run seed. 2: they're decided on entering the act (ActRolls).
     /// 3: a fight quit after a choice alone (Gambling Chip, say) is resumed too, not started over (RoomResume).
     /// 4: everything is unlocked, whatever the player's profile has (RankedUnlocks).
+    /// 5: nothing is taken between an input and what it makes the game roll by itself (Departure), and a move into a rest
+    /// site asks for a seed if other inputs are waiting for one (<see cref="OnDemand"/>).
     /// </summary>
     public static int Rules => ReplayCheck.Active ? _replayRules
         : !string.IsNullOrEmpty(Server) ? RankedAccount.Rules : CurrentRules;
 
-    public const int CurrentRules = 4;
+    public const int CurrentRules = 5;
 
     private static int _replayRules = 1;
 
@@ -879,6 +893,7 @@ internal static class InputSeeds
         // Inputs after a room's last randomness that no map move or continue committed (a quit right after a Strike)
         // had no random outcome; the verifier's replay of the room drops them too.
         DropBatch();
+        Departure.Reset();
         SegmentDraws.Clear();
         Unsent.Clear();
         if (BotCheats.OlderSeed(CurrentK) is { } old)
@@ -941,6 +956,7 @@ internal static class InputSeeds
         DropBatch();
         ClearWaiting();
         DrawOrder.Clear();
+        Departure.Reset();
         Connection.Reset();
         string runSeed = state.Rng.StringSeed;
         _mainThread = System.Environment.CurrentManagedThreadId;
@@ -1011,6 +1027,7 @@ internal static class InputSeeds
 
     public static void ResetForNewRun()
     {
+        Departure.Reset();
         Connection.Reset();
         ChoiceResults.Clear();
         DropBatch();
@@ -1257,6 +1274,7 @@ internal static class NoteReplayChoiceResultPatch
         {
             return result; // A resumed fight's answer, already noted as it was synced.
         }
+        MoveRules.OnChoiceTaken();
         InputSeeds.NoteChoice(InputSeeds.Describe(result.ToNetData()), "replay");
         return result;
     }

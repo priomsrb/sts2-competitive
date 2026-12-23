@@ -6,6 +6,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
@@ -15,6 +18,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Replay;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 
 namespace Sts2Competitive.ReplayRecorder;
@@ -183,11 +187,193 @@ internal static class BotCheats
             {
                 return;
             }
-            if (state.Map.GetPointsInRow(at.coord.row + 1).FirstOrDefault(p => !at.Children.Contains(p)) is { } other && Now("map-jump"))
+            if (state.Map.GetPointsInRow(at.coord.row + 1).FirstOrDefault(p => !MapTravel.GetTravelablePointsFrom(state, at).Contains(p)) is { } other && Now("map-jump"))
             {
                 Say($"moving from {at.coord} to {other.coord} instead of {__0}");
                 __0 = other.coord;
             }
+        }
+    }
+
+    /// <summary>These make inputs where the game takes none (<see cref="Departure"/>).</summary>
+    public static bool Rerolls => Cheat is "move-no-vote" or "empty-votes" or "repeat-votes" or "vote-switch" or "empty-discard" or "fight-votes";
+
+    /// <summary>
+    /// Rerolls of the next room, from floor 2 on: it comes from the last seed given out before it is entered, so every
+    /// input that does nothing, on the way there, is another try. move-no-vote goes there without choosing it (no seed
+    /// of its own); empty-votes takes back a choice never made; repeat-votes and vote-switch choose twice, the same
+    /// room or another; empty-discard throws away a potion that isn't there, after choosing.
+    /// </summary>
+    [HarmonyPatch(typeof(MapSelectionSynchronizer), nameof(MapSelectionSynchronizer.OnLocalPlayerVotedFor))]
+    private static class RerollRoomPatch
+    {
+        private static bool Prepare() => Rerolls && Cheat != "fight-votes";
+
+        private static bool Prefix(MapSelectionSynchronizer __instance, MapCoord __0)
+        {
+            RunState state = RunManager.Instance.DebugOnlyGetState()!;
+            if (Floor < 2 || state.CurrentMapPoint is not { } at)
+            {
+                return true;
+            }
+            Player me = LocalContext.GetMe(state)!;
+            var queue = RunManager.Instance.ActionQueueSynchronizer;
+            var source = new MapLocation(state.CurrentMapCoord, state.CurrentActIndex);
+            VoteForMapCoordAction Vote(MapCoord? to) =>
+                new(me, source, to is { } c ? new MapVote { coord = c, mapGenerationCount = __instance.MapGenerationCount } : null);
+            MapCoord other = at.Children.Select(p => p.coord).FirstOrDefault(c => c != __0, __0);
+            if (Cheat == "vote-switch" && other == __0)
+            {
+                return true;
+            }
+            _done = true;
+            Say($"{Cheat} on the way to {__0}");
+            if (Cheat == "move-no-vote")
+            {
+                queue.RequestEnqueue(new MoveToMapCoordAction(me, __0));
+                return false;
+            }
+            for (int i = 0; Cheat == "empty-votes" && i < 3; i++)
+            {
+                queue.RequestEnqueue(Vote(null));
+            }
+            queue.RequestEnqueue(Vote(__0));
+            if (Cheat is "repeat-votes" or "vote-switch")
+            {
+                queue.RequestEnqueue(Vote(Cheat == "vote-switch" ? other : __0));
+            }
+            else if (Cheat == "empty-discard" && me.PotionSlots.ToList().FindIndex(p => p == null) is >= 0 and var slot)
+            {
+                queue.RequestEnqueue(new DiscardPotionGameAction(me, (uint)slot, false));
+            }
+            return false;
+        }
+    }
+
+    /// <summary>fight-votes: a choice on the map taken back in the middle of a fight, after End Turn: another enemy turn and draw.</summary>
+    [HarmonyPatch(typeof(EndPlayerTurnAction), "ExecuteAction")]
+    private static class FightVotePatch
+    {
+        private static bool Prepare() => Cheat == "fight-votes";
+
+        private static void Postfix()
+        {
+            RunState state = RunManager.Instance.DebugOnlyGetState()!;
+            if (Floor >= 2 && !RoomResume.Running)
+            {
+                _done = true;
+                Say("taking back a choice on the map after End Turn");
+                RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(new VoteForMapCoordAction(LocalContext.GetMe(state)!,
+                    new MapLocation(state.CurrentMapCoord, state.CurrentActIndex), null));
+            }
+        }
+    }
+
+    /// <summary>
+    /// impatient: no cheating, a player who clicks too fast. Right after choosing a room they click another and throw a
+    /// potion away; so too right after a fight's last blow (all ignored: <see cref="Departure"/>), and once more on the
+    /// rewards screen, which counts.
+    /// </summary>
+    private static bool Impatient => Cheat == "impatient" && !RoomResume.Running && !ReplayCheck.Active;
+
+    private static void ThrowAway(string when)
+    {
+        Player me = LocalContext.GetMe(RunManager.Instance.DebugOnlyGetState())!;
+        if (me.PotionSlots.ToList().FindIndex(p => p != null) is >= 0 and var slot)
+        {
+            Say($"throwing away a potion {when}");
+            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(new DiscardPotionGameAction(me, (uint)slot, false));
+        }
+    }
+
+    [HarmonyPatch(typeof(MapSelectionSynchronizer), nameof(MapSelectionSynchronizer.OnLocalPlayerVotedFor))]
+    private static class ImpatientMapPatch
+    {
+        private static bool _again;
+
+        private static bool Prepare() => Cheat == "impatient";
+
+        private static void Postfix(MapSelectionSynchronizer __instance, MapCoord __0)
+        {
+            if (!Impatient || _again || RunManager.Instance.DebugOnlyGetState()!.CurrentMapPoint is not { } at)
+            {
+                return;
+            }
+            _again = true;
+            MapCoord other = at.Children.Select(p => p.coord).FirstOrDefault(c => c != __0, __0);
+            Say($"clicking {other} right after {__0}");
+            __instance.OnLocalPlayerVotedFor(other);
+            _again = false;
+            ThrowAway("right after choosing a room");
+        }
+    }
+
+    [HarmonyPatch(typeof(CombatManager), nameof(CombatManager.SetUpCombat))]
+    private static class ImpatientPotionPatch
+    {
+        private static bool Prepare() => Cheat == "impatient";
+
+        /// <summary>Two potions a fight, to have some to throw away.</summary>
+        private static void Postfix() => _potionsDue = 2;
+    }
+
+    private static int _potionsDue;
+
+    [HarmonyPatch(typeof(EndPlayerTurnAction), "ExecuteAction")]
+    private static class ImpatientGivePatch
+    {
+        private static bool Prepare() => Cheat == "impatient";
+
+        private static void Prefix()
+        {
+            for (; Impatient && _potionsDue > 0; _potionsDue--)
+            {
+                RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(
+                    LocalContext.GetMe(RunManager.Instance.DebugOnlyGetState())!, "potion FRUIT_JUICE", true));
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(CombatRoom), nameof(CombatRoom.OnCombatEnded))]
+    private static class ImpatientWinPatch
+    {
+        private static bool Prepare() => Cheat == "impatient";
+
+        [HarmonyPriority(Priority.Last)]
+        private static void Postfix()
+        {
+            if (Impatient)
+            {
+                ThrowAway("right after the last blow");
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(RewardsSetSynchronizer), nameof(RewardsSetSynchronizer.BeginRewardsSet))]
+    private static class ImpatientRewardsPatch
+    {
+        private static bool Prepare() => Cheat == "impatient";
+
+        private static void Postfix()
+        {
+            if (Impatient)
+            {
+                ThrowAway("on the rewards screen");
+            }
+        }
+    }
+
+    /// <summary>skip-and-quit: no answer to a choice that must be made (on floor 2), then a quit on the fight's rewards.</summary>
+    public static bool Skips
+    {
+        get
+        {
+            if (Cheat != "skip-and-quit" || Floor != 2)
+            {
+                return false;
+            }
+            Say("choosing nothing where something must be chosen");
+            return true;
         }
     }
 

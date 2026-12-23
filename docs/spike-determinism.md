@@ -1088,6 +1088,36 @@ list. The run now starts with a fixed set (`RankedUnlocks.cs`); the profile isn'
 The profile also had a say in the first act (the game first shows one the player hasn't seen), and the verifier took either.
 The seed alone now picks it.
 
+**One input, one roll (rules 5).** A second outside test found that the next room could be rerolled. The game enters it by
+itself after the choice on the map, from the last seed given out, and the verifier only checked that a path led there. Any
+input in between was another try: a choice taken back (which only games with several players can do), the same room
+again, another one. The enemies' turn after End Turn had the same hole. Now the verifier wants exactly one choice for each
+move and nothing after it, and no input in a fight outside the player's turn (`MoveRules.cs`). An honest player could also
+make such an input, with a second click while the first waited for its seed, so the game ignores those clicks
+(`Departure.cs`); that is why it needs a new version of the rules. Inputs count again once the next act
+is entered, or after the last act the Architect's room: whole runs found that the first version ignored the first click of
+a new act. The replay also waits for a fight's rewards before
+doing what the player did after the fight: a potion used on the rewards screen could come too early and fail an honest run. A
+move queued just after End Turn, which the game cancels but the recording keeps, no longer hangs the replay. Continue had
+the same mistake, and worse: it made that move in the next turn with another move's seed, so an honest run with a late
+click and then a quit in the same fight would fail. Both now leave such moves out (`RoomResume.CancelledByEndTurn`).
+
+**Quitting while the server was away could fail an honest run.** Moves whose seed requests never got through are sent at the
+main menu. The menu can check the server twice at the same time, and then each check sent them and noted their seeds, so
+Continue gave every later move the wrong one. The checks now run one after the other.
+
+**A click could overtake an action that waited for its seed.** A chest's relic (War Paint, which upgrades two random cards) was
+held for its seed when the player clicked Proceed. Leaving a chest is an input too, but doesn't wait in the queue, so the
+relic rolled from its seed, and the replay, which does things in order, didn't agree. Such clicks (chests, shops, rewards, events,
+rest sites) are now ignored until the action has its seed.
+
+**Choices before a rest site reached no log.** A rest site rolls nothing on entry, so moving there asks for no seed, and inputs
+still waiting for one were dropped with the move: mostly the card just picked from a fight's rewards. The recording had
+them, the server's log didn't. The move now asks for a seed if something is waiting.
+
+**A loss couldn't stay hidden, but it could stay unchecked.** A claimed win counts for nothing until it is checked, and nothing
+limited how long that took. See `MAX_ROOMS` and `CHECK_SECONDS` in `tools/seedserver.py`.
+
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
 

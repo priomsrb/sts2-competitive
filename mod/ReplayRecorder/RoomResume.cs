@@ -219,6 +219,11 @@ internal static class RoomResume
             if (e.eventType == CombatReplayEventType.GameAction && e.action != null
                 && !Automatic.Contains(e.action.GetType().Name.Replace("Net", "")))
             {
+                if (CancelledByEndTurn(quit.Replay.events, pos))
+                {
+                    Log.Info($"[{ReplayRecorderMod.Id}] continue: {e.action.GetType().Name} came after End Turn and was cancelled, so it isn't made again");
+                    continue;
+                }
                 _steps.Add(new Step(null, e.action));
             }
         }
@@ -264,6 +269,24 @@ internal static class RoomResume
     }
 
     private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+
+    /// <summary>
+    /// A fight's move queued behind End Turn (a card clicked a moment too late): recorded when it was queued, but the
+    /// game cancelled it when the turn ended. A move of the next turn always comes after ReadyToBeginEnemyTurn.
+    /// </summary>
+    public static bool CancelledByEndTurn(IReadOnlyList<CombatReplayEvent> events, int pos)
+    {
+        if (events[pos].action is not (NetPlayCardAction or NetEndPlayerTurnAction or NetUsePotionAction { enqueuedInCombat: true }
+            or NetDiscardPotionGameAction { wasEnqueuedInCombat: true } or MegaCrit.Sts2.Core.DevConsole.NetConsoleCmdGameAction { inCombat: true }))
+        {
+            return false;
+        }
+        static bool Marks(CombatReplayEvent e) => e.action is NetEndPlayerTurnAction or NetReadyToBeginEnemyTurnAction;
+        INetAction? before = events.Take(pos).LastOrDefault(Marks).action;
+        INetAction? next = events.Skip(pos + 1).FirstOrDefault(Marks).action;
+        return before is NetEndPlayerTurnAction && next is not NetEndPlayerTurnAction
+               && !(events[pos].action is NetEndPlayerTurnAction && next == null);
+    }
 
     /// <summary>How much of the room has been made again so far (for the bot, which can quit in the middle of it).</summary>
     public static int Made { get; private set; }
@@ -412,7 +435,7 @@ internal static class RoomResume
     private static async Task WaitIdle(RunManager rm, SceneTree tree, int playback, string what)
     {
         var start = DateTime.UtcNow;
-        while (!Idle(rm))
+        while (!Idle(rm) || Departure.RewardsDue)
         {
             if ((DateTime.UtcNow - start).TotalSeconds > 30)
             {

@@ -444,6 +444,10 @@ internal static class LogEventOptionPatch
 {
     private static void Prefix(EventSynchronizer __instance, int index)
     {
+        if (!Departure.Taken)
+        {
+            return;
+        }
         var options = __instance.GetLocalEvent().CurrentOptions;
         RunLog.AddInput("event", index, index < options.Count ? options[index].TextKey : "");
     }
@@ -454,6 +458,10 @@ internal static class LogRewardPatch
 {
     private static void Prefix(RewardsSetSynchronizer __instance, Reward reward)
     {
+        if (!Departure.Taken)
+        {
+            return;
+        }
         int index = -1;
         try
         {
@@ -470,7 +478,13 @@ internal static class LogRewardPatch
 [HarmonyPatch(typeof(RewardsSetSynchronizer), nameof(RewardsSetSynchronizer.SkipLocalRewardsSet))]
 internal static class LogRewardSkipPatch
 {
-    private static void Prefix() => RunLog.AddInput("rewardSkip", -1);
+    private static void Prefix()
+    {
+        if (Departure.Taken)
+        {
+            RunLog.AddInput("rewardSkip", -1);
+        }
+    }
 }
 
 [HarmonyPatch(typeof(RestSiteSynchronizer), nameof(RestSiteSynchronizer.ChooseLocalOption))]
@@ -478,6 +492,10 @@ internal static class LogRestOptionPatch
 {
     private static void Prefix(RestSiteSynchronizer __instance, int index)
     {
+        if (!Departure.Taken)
+        {
+            return;
+        }
         var options = __instance.GetLocalOptions();
         RunLog.AddInput("rest", index, index < options.Count ? options[index].GetType().Name : "");
     }
@@ -486,7 +504,13 @@ internal static class LogRestOptionPatch
 [HarmonyPatch(typeof(TreasureRoomRelicSynchronizer), nameof(TreasureRoomRelicSynchronizer.PickRelicLocally))]
 internal static class LogRelicPickPatch
 {
-    private static void Prefix(int? index) => RunLog.AddInput(index.HasValue ? "relic" : "relicNone", index ?? -1);
+    private static void Prefix(int? index)
+    {
+        if (Departure.Taken)
+        {
+            RunLog.AddInput(index.HasValue ? "relic" : "relicNone", index ?? -1);
+        }
+    }
 }
 
 /// <summary>Opening a treasure chest gives gold and sets up the relic choice through a local-only path.</summary>
@@ -507,6 +531,10 @@ internal static class LogShopPurchasePatch
 {
     private static void Prefix(MerchantInventory __instance, uint id)
     {
+        if (!Departure.Taken)
+        {
+            return;
+        }
         var entries = __instance.AllEntries.ToList();
         int index = entries.FindIndex(e => e.Id == id);
         if (index >= 0)

@@ -54,6 +54,7 @@ internal static class SegmentPlayback
 
     public static void Reset()
     {
+        Departure.Reset();
         NextRoomState = null;
         LastSave = null;
         SavedSeed = null;

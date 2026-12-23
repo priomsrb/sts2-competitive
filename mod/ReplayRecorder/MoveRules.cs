@@ -7,6 +7,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
@@ -44,7 +45,7 @@ internal static class MoveRules
     private static readonly HashSet<Type> PlayerActions = new()
     {
         typeof(NetDiscardPotionGameAction), typeof(NetEndPlayerTurnAction), typeof(NetMoveToMapCoordAction), typeof(NetPickRelicAction),
-        typeof(NetPlayCardAction), typeof(NetReadyToBeginEnemyTurnAction), typeof(NetUndoEndPlayerTurnAction), typeof(NetUsePotionAction),
+        typeof(NetPlayCardAction), typeof(NetReadyToBeginEnemyTurnAction), typeof(NetUsePotionAction),
         typeof(NetVoteForMapCoordAction), typeof(NetVoteToMoveToNextActAction),
     };
 
@@ -57,6 +58,162 @@ internal static class MoveRules
     {
         Broken.Clear();
         OpenedChests.Clear();
+        _chosenRoom = null;
+        _leftAct = false;
+        _choicesRecorded = _choicesTaken = 0;
+        _movedAfterLastChoice = false;
+        _excused = null;
+    }
+
+    // ---- Rerolls ----
+    // The next room, the next act and the enemy turn (with the next draw) are rolled by the game itself, from the last
+    // seed given out. Each must be that of the one input it follows from: a second input in between, however harmless,
+    // would be another try. Honest games before rules 5 could make one by a click at the right moment (Departure).
+
+    /// <summary>The room chosen on the map, once it is.</summary>
+    private static MapCoord? _chosenRoom;
+
+    private static bool _leftAct;
+
+    public static void OnActEntered() => _leftAct = false;
+
+    /// <summary>An input is about to take effect (and to ask for a seed, now or when something random comes).</summary>
+    public static void OnInput(string why)
+    {
+        if (!Checking || why.StartsWith("choice:", StringComparison.Ordinal))
+        {
+            return; // choices belong to the input they come from
+        }
+        if (InputSeeds.Rules >= 5 && (_chosenRoom != null || _leftAct))
+        {
+            Break($"made another input ({why}) after choosing the next {(_leftAct ? "act" : "room")}");
+        }
+        if (CombatManager.Instance.IsInProgress && !why.Contains("Console")
+            && LocalContext.GetMe(RunManager.Instance.DebugOnlyGetState())?.PlayerCombatState is { } mine
+            && (mine.Phase != PlayerTurnPhase.Play || CombatManager.Instance.EndingPlayerTurnPhaseOne || CombatManager.Instance.EndingPlayerTurnPhaseTwo))
+        {
+            Break($"made an input ({why}) in a fight outside the player's turn");
+        }
+    }
+
+    [HarmonyPatch(typeof(VoteForMapCoordAction), "ExecuteAction")]
+    private static class MapVotePatch
+    {
+        private static void Prefix(VoteForMapCoordAction __instance)
+        {
+            if (!Checking)
+            {
+                return;
+            }
+            if (Traverse.Create(__instance).Field("_destination").GetValue<MapVote?>() is not { } vote)
+            {
+                Break("took back a choice of room, which only games with several players can");
+                return;
+            }
+            if (CombatManager.Instance.IsInProgress)
+            {
+                Break($"chose the next room ({vote.coord}) in the middle of a fight");
+            }
+            if (_chosenRoom == vote.coord)
+            {
+                Break($"chose the next room ({vote.coord}) again");
+            }
+            _chosenRoom ??= vote.coord;
+        }
+    }
+
+    [HarmonyPatch(typeof(VoteToMoveToNextActAction), "ExecuteAction")]
+    private static class ActVotePatch
+    {
+        private static void Prefix(VoteToMoveToNextActAction __instance)
+        {
+            if (!Checking || RunManager.Instance.DebugOnlyGetState() is not { } state)
+            {
+                return;
+            }
+            if (__instance.CurrentActIndex != state.CurrentActIndex)
+            {
+                Break($"left act {__instance.CurrentActIndex + 1} while in act {state.CurrentActIndex + 1}");
+            }
+            if (_leftAct)
+            {
+                Break($"left act {state.CurrentActIndex + 1} twice");
+            }
+            _leftAct = true;
+        }
+    }
+
+    [HarmonyPatch(typeof(DiscardPotionGameAction), "ExecuteAction")]
+    private static class DiscardPatch
+    {
+        private static void Prefix(DiscardPotionGameAction __instance, Player ____player, uint ____potionSlotIndex)
+        {
+            if (!Checking)
+            {
+                return;
+            }
+            if (____potionSlotIndex >= ____player.PotionSlots.Count || ____player.PotionSlots[(int)____potionSlotIndex] == null)
+            {
+                Break($"threw away the potion in slot {____potionSlotIndex}, which is empty");
+            }
+            else if (CombatManager.Instance.IsInProgress != __instance.WasEnqueuedInCombat)
+            {
+                Break("threw away a potion when it can't be thrown away");
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(TreasureRoomRelicSynchronizer), nameof(TreasureRoomRelicSynchronizer.PickRelicLocally))]
+    private static class RelicPatch
+    {
+        private static void Prefix()
+        {
+            if (Checking && RunManager.Instance.DebugOnlyGetState()?.CurrentRoom is not TreasureRoom)
+            {
+                Break("chose or left a chest's relic where there is no chest");
+            }
+        }
+    }
+
+    // ---- The choice still open when the player quits ----
+
+    private static int _choicesRecorded, _choicesTaken;
+    private static bool _movedAfterLastChoice;
+
+    /// <summary>The empty choice let off because of the quit, and how often the game had saved by then.</summary>
+    private static (string what, int saves)? _excused;
+
+    /// <summary>
+    /// Quitting on a choice in the hand records it as empty; the continued room makes that choice again, and is checked
+    /// there. That is the room's last choice, with no move of the player's after it, and no save: after a save (the
+    /// fight was won), Continue goes on from there and never makes the choice again.
+    /// </summary>
+    private static bool LeftOpen(string what)
+    {
+        if (!ReplayCheck.QuitSegment || _choicesTaken < _choicesRecorded || _movedAfterLastChoice)
+        {
+            return false;
+        }
+        _excused = (what, SegmentPlayback.SavesSeen);
+        return true;
+    }
+
+    /// <summary>A replay took the answer to a choice from the recording.</summary>
+    public static void OnChoiceTaken()
+    {
+        if (Checking)
+        {
+            _choicesTaken++;
+        }
+    }
+
+    /// <summary>The room has been replayed to its end: did the game save after the choice left open?</summary>
+    public static void Finish()
+    {
+        if (_excused is { } open && SegmentPlayback.SavesSeen > open.saves)
+        {
+            Break(open.what);
+        }
     }
 
     public static void Break(string what)
@@ -69,8 +226,12 @@ internal static class MoveRules
         Broken.Add(what);
     }
 
-    public static void CheckEvents(CombatReplay replay)
+    public static void CheckEvents(CombatReplay replay, List<RunInput>? inputs)
     {
+        int last = replay.events.FindLastIndex(e => e.eventType == CombatReplayEventType.PlayerChoice);
+        _choicesRecorded = replay.events.Count(e => e.eventType == CombatReplayEventType.PlayerChoice);
+        _movedAfterLastChoice = replay.events.Skip(last + 1).Any(e => e.eventType == CombatReplayEventType.GameAction)
+                                || inputs?.Any(i => i.Pos > last) == true;
         foreach (CombatReplayEvent e in replay.events)
         {
             if (e.eventType == CombatReplayEventType.GameAction && e.action is { } action && !PlayerActions.Contains(action.GetType())
@@ -107,6 +268,10 @@ internal static class MoveRules
             if (CombatManager.Instance.IsInProgress)
             {
                 Break($"moved to {to} in the middle of a fight");
+            }
+            if (_chosenRoom != to)
+            {
+                Break($"moved to {to} without choosing it on the map{(_chosenRoom is { } other ? $" ({other} was chosen)" : "")}");
             }
             if (AllowBot)
             {
@@ -168,8 +333,13 @@ internal static class MoveRules
     {
         private static void Prefix(UsePotionAction __instance)
         {
-            if (!Checking || __instance.Player.GetPotionAtSlotIndex((int)__instance.PotionIndex) is not { } potion)
+            if (!Checking)
             {
+                return;
+            }
+            if (__instance.Player.GetPotionAtSlotIndex((int)__instance.PotionIndex) is not { } potion)
+            {
+                Break($"used the potion in slot {__instance.PotionIndex}, which is empty");
                 return;
             }
             if (potion.Usage == PotionUsage.Automatic || (potion.Usage == PotionUsage.CombatOnly && !__instance.WasEnqueuedInCombat)
@@ -280,9 +450,10 @@ internal static class MoveRules
             {
                 Observe(__result, chosen =>
                 {
-                    if (chosen == null && !ReplayCheck.QuitSegment)
+                    const string what = "skipped a card choice that can't be skipped";
+                    if (chosen == null && !LeftOpen(what))
                     {
-                        Break("skipped a card choice that can't be skipped");
+                        Break(what);
                     }
                 });
             }
@@ -298,9 +469,10 @@ internal static class MoveRules
             {
                 Observe(__result, chosen =>
                 {
-                    if (!chosen.Any() && !ReplayCheck.QuitSegment)
+                    const string what = "skipped a bundle choice that can't be skipped";
+                    if (!chosen.Any() && !LeftOpen(what))
                     {
-                        Break("skipped a bundle choice that can't be skipped");
+                        Break(what);
                     }
                 });
             }
@@ -343,16 +515,14 @@ internal static class MoveRules
         {
             Break($"{what}: chose {chosen.Count} cards of at most {offer.Max} ({names})");
         }
-        if (chosen.Count == 0 && (offer.Skippable || ReplayCheck.QuitSegment || CombatManager.Instance.IsOverOrEnding
-                                  || offer.Player?.Creature.IsDead == true))
+        if (chosen.Count == 0 && (offer.Skippable || CombatManager.Instance.IsOverOrEnding || offer.Player?.Creature.IsDead == true))
         {
-            // Cancelled, or nothing to choose any more. Quitting on a choice in the hand records it as empty, too; the
-            // continued room makes that choice again, and is checked there.
-            return;
+            return; // cancelled, or nothing to choose any more
         }
-        if (chosen.Count < Math.Min(offer.Min, Math.Min(now.Count, offer.AtStart.Count)))
+        string few = $"{what}: chose {chosen.Count} cards of at least {offer.Min} ({names})";
+        if (chosen.Count < Math.Min(offer.Min, Math.Min(now.Count, offer.AtStart.Count)) && !(chosen.Count == 0 && LeftOpen(few)))
         {
-            Break($"{what}: chose {chosen.Count} cards of at least {offer.Min} ({names})");
+            Break(few);
         }
     }
 }

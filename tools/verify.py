@@ -266,6 +266,10 @@ def main() -> int:
                         help="re-check only the replays that weren't ok in an earlier results file")
     parser.add_argument("--segments", action="store_true",
                         help="check whole-run room segments (segments/ folders) instead of per-fight replays")
+    parser.add_argument("--stop-at-failure", action="store_true",
+                        help="stop at the first replay that isn't ok: one is enough to fail a run")
+    parser.add_argument("--time-limit", type=float, metavar="SECONDS",
+                        help="stop when checking has taken this long in all; the replay it got to counts as failed")
     parser.add_argument("--simulate-crash", type=int, metavar="N",
                         help="testing: kill the game 1 s into the first attempt of fight N (1-based)")
     parser.add_argument("--seed-log", type=Path, metavar="JSONL",
@@ -305,8 +309,16 @@ def main() -> int:
 
     results = []
     t0 = time.monotonic()
+    spent = 0.0  # one check counts for its timeout at most: the computer may have been asleep
     try:
         for i, replay in enumerate(replays, 1):
+            if args.stop_at_failure and any(r.get("status") != "ok" for r in results):
+                print(f"stopped at the first failure, {len(replays) - i + 1} replay(s) unchecked", flush=True)
+                break
+            if args.time_limit is not None and spent > args.time_limit:
+                results.append({"file": f"{replay.parent.name}/{replay.name}", "path": str(replay.resolve()), "status": "out of time"})
+                print(f"checking took more than {args.time_limit:.0f} s, {len(replays) - i + 1} replay(s) unchecked", flush=True)
+                break
             name = f"{i:04d}"
             label = f"{replay.parent.name}/{replay.name}"
             attempts = []
@@ -317,6 +329,7 @@ def main() -> int:
                 job_results = verifier.check(replay, f"{name}-{attempt}", args.fight_timeout, kill_after)
                 # A whole-run first segment also yields a fresh-start result after its own.
                 result = job_results[0] if job_results else None
+                spent += min(time.monotonic() - a0, args.fight_timeout)
                 attempts.append({"attempt": attempt, "seconds": round(time.monotonic() - a0, 1),
                                  "outcome": result.get("status", "error") if result else "crashed"})
                 if result is not None:

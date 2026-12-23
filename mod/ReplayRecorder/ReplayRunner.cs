@@ -127,7 +127,9 @@ internal static class ReplayRunner
                             await Frame(tree);
                         }
                     }
-                    if (action.ActionType == GameActionType.CombatPlayPhaseOnly)
+                    // A move queued right after End Turn, before the enemies' turn: the game cancelled it, and does so again.
+                    bool tooLate = roundAtEndTurn.HasValue && RoomResume.CancelledByEndTurn(replay.events, pos);
+                    if (action.ActionType == GameActionType.CombatPlayPhaseOnly && !tooLate)
                     {
                         // After an end of turn, the next turn's actions must wait until the next round has begun
                         // (the enemy turn itself starts only after a later ReadyToBeginEnemyTurn event), and until
@@ -141,7 +143,9 @@ internal static class ReplayRunner
                         }
                         roundAtEndTurn = null;
                     }
-                    if (action is VoteForMapCoordAction or VoteToMoveToNextActAction && CombatManager.Instance.IsInProgress)
+                    bool afterFight = action is VoteForMapCoordAction or VoteToMoveToNextActAction or UsePotionAction or DiscardPotionGameAction
+                                      && action.ActionType is GameActionType.NonCombat or GameActionType.Any;
+                    if (afterFight && CombatManager.Instance.IsInProgress)
                     {
                         // The player leaves a fight only once it is won and saved. It can be won while a turn is still
                         // starting (Hellraiser plays a Strike as it is drawn); leaving before that finishes would give
@@ -153,6 +157,12 @@ internal static class ReplayRunner
                         {
                             await Frame(tree);
                         }
+                    }
+                    while (afterFight && Departure.RewardsDue)
+                    {
+                        // The rewards come from the seed of the fight's last move, so they are rolled before anything
+                        // done after it (a potion drunk on the rewards screen).
+                        await Frame(tree);
                     }
                     if (action is EndPlayerTurnAction)
                     {

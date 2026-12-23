@@ -293,6 +293,50 @@ class SeedServerTest(unittest.TestCase):
         lost, _ = self.finished_run(Account(), "loss", False)
         self.assertEqual(self.judge(lost, {"stateCheck": "run left here"})["status"], "verified", "given up in the menu")
 
+    def test_a_loss_cant_be_kept_from_being_checked(self):
+        """A run claimed as won counts for nothing until it is checked: what makes checking it endless fails it."""
+        def claim(rooms: list[str]) -> tuple[str, dict]:
+            run, segments = self.finished_run(Account(), "win", True)
+            for f in segments.iterdir():
+                f.unlink()
+            for i, room in enumerate([*rooms, "end"], 1):
+                (segments / f"{i:03}_{room}.mcr").write_bytes(b"x")
+                (segments / f"{i:03}_{room}.mcr.inputs.json").write_text(json.dumps(
+                    {"victory": True} if room == "end" else {"endReason": "cleanup", "seeds": [], "seedStart": -1, "inputs": []}))
+            verdict = self.judge(run)
+            return run, verdict | {"tries": self.tries}
+        run, many = claim([f"act1_floor{i // 9:02}" for i in range(seedserver.MAX_ROOMS + 1)])
+        self.assertEqual((many["status"], many["tries"]), ("failed", 0))
+        self.assertIn("301 rooms", many["reason"])
+        self.assertEqual(seedserver.Records(self.store).outcomes()[-1]["outcome"], "loss")
+        _, back = claim(["act1_floor00", "act1_floor02", "act1_floor01"])
+        self.assertEqual((back["status"], back["reason"], back["tries"]), ("failed", "the run's rooms aren't in order", 0))
+        _, act = claim(["act1_floor00", "act2_floor17", "act1_floor18"])
+        self.assertEqual((act["reason"], act["tries"]), ("the run's rooms aren't in order", 0))
+        # A seed the server never gave out: no replay needed.
+        run, segments = self.finished_run(Account(), "win", True)
+        (segments / "002_act1_floor01.mcr.inputs.json").write_text(json.dumps({"endReason": "room", "seeds": [4], "seedStart": -1, "inputs": []}))
+        self.assertIn("don't follow on", self.judge(run)["reason"])
+        self.assertEqual(self.tries, 0)
+        # The verifier ran out of time.
+        run, _ = self.finished_run(Account(), "win", True)
+        self.assertEqual(self.judge(run, {"status": "out of time"})["reason"], "checking the run took too long")
+        self.assertEqual([o["outcome"] for o in seedserver.Records(self.store).outcomes() if o["run"] == run], ["loss"])
+
+    def test_rooms_are_limited_as_they_are_sent(self):
+        a = Account()
+        run = self.register(a)[1]["run"]
+        x = base64.b64encode(b"x").decode()
+        send = lambda name: self.post(a, {"op": "segment", "run": run, "name": name, "files": {name: x}})[0]  # noqa: E731
+        self.assertEqual(send("001_act1_floor100.mcr"), 400)
+        self.assertEqual(send("001_act11_floor00.mcr"), 400)
+        folder = self.store.files / run / "segments"
+        folder.mkdir(parents=True)
+        for i in range(1, seedserver.MAX_ROOMS + 2):
+            (folder / f"{i:03}_act1_floor01.mcr").write_bytes(b"x")
+        self.assertEqual(send("400_act1_floor01.mcr"), 413)
+        self.assertEqual(send("401_end.mcr"), 200, "the end is always taken: it is what makes the run a loss")
+
     def test_settings_are_fixed_at_registration(self):
         a = Account()
         self.assertEqual(self.post(a, {"op": "register", "nonce": "c" * 32, "rules": seedserver.RULES})[0], 426)

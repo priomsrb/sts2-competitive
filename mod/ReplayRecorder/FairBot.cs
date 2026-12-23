@@ -382,6 +382,10 @@ internal sealed class RecordingSelector : ICardSelector
         await BotSaveQuit.OnAsked();
         var result = (await _inner.GetSelectedCards(opts, minSelect, maxSelect)).ToList();
         BotCheats.AddCard(result, opts, maxSelect);
+        if (minSelect > 0 && CombatManager.Instance.IsInProgress && BotCheats.Skips)
+        {
+            result.Clear();
+        }
         Player? player = LocalContext.GetMe(RunManager.Instance.DebugOnlyGetState());
         uint? id = SelectionTracking.ReservedChoiceId;
         string kind = SelectionTracking.Kind;

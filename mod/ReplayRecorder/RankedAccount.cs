@@ -414,6 +414,18 @@ internal static class ServerSaves
     /// </summary>
     public static Answer Check(out MegaCrit.Sts2.Core.Saves.SerializableRun? save, out string why)
     {
+        // One at a time: the menu can start a check while Continue makes another (or the first still waits for a server
+        // that is out of reach), and both would send the room's unsent inputs and note their seeds twice.
+        lock (Checking)
+        {
+            return CheckOnce(out save, out why);
+        }
+    }
+
+    private static readonly object Checking = new();
+
+    private static Answer CheckOnce(out MegaCrit.Sts2.Core.Saves.SerializableRun? save, out string why)
+    {
         save = null;
         // The account asked about: the player can switch profile while the answer is on its way.
         string folder = RankedAccount.Folder;
