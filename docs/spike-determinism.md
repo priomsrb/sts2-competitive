@@ -698,7 +698,8 @@ daily; custom with its modifiers) and version; any of them can be left open (all
 
 - `GET /leaderboard?ascension=10&mode=standard[&character=&version=&min_runs=10]`: the highest win rates among accounts
   with at least `min_runs` runs on that board (`MIN_RUNS` in `seedserver.py`, 10 for now: raise it as more people play),
-  and the longest streaks. Until 24 December win rates were ranked by a 95% lower bound instead.
+  and the longest streaks. With fewer than 10 players ranked by win rate, `fewerRuns` fills the list up to 10 with
+  players who have fewer runs; the page shows them below the ranked ones, without a number. Until 24 December win rates were ranked by a 95% lower bound instead.
 - `GET /profile?account=FP`: overall record, record and streaks per board, runs in progress or being verified, and
   the full history with links to each run's log, secret and verdict.
 

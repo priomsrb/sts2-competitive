@@ -454,6 +454,7 @@ def matches(cat: dict | None, board: dict) -> bool:
 # Daily runs are Mega Crit's own competition: everyone plays the same seed, which ranked play would change.
 RANKED_MODES = ("standard", "dread")
 MIN_RUNS = 10  # finished runs a player needs on a board to be ranked by win rate there; raise it as more people play
+FULL_BOARD = 10  # with fewer players ranked by win rate than this, players with fewer runs are listed below them
 
 
 class Records:
@@ -503,7 +504,8 @@ class Records:
 
     def board(self, board: dict, min_runs: int = MIN_RUNS, limit: int = 100, outcomes: list | None = None) -> dict:
         """The two rankings for one board: win rate among players with enough runs there, and longest streak. Of two
-        equal win rates the one over more runs is first; of two equal streaks, the one reached first."""
+        equal win rates the one over more runs is first; of two equal streaks, the one reached first. fewerRuns fills a
+        short win rate ranking up to FULL_BOARD with players who don't have enough runs yet; they have no rank."""
         outcomes = self.outcomes() if outcomes is None else outcomes
         by_account: dict[str, list] = {}
         for o in outcomes:
@@ -511,11 +513,13 @@ class Records:
                 by_account.setdefault(o["account"], []).append(o)
         names = dict(self.store.names)
         rows = [{"account": a, "name": names.get(a), **self.tally(runs)} for a, runs in by_account.items()]
-        win_rate = sorted((r for r in rows if r["runs"] >= min_runs), key=lambda r: (-r["wins"] / r["runs"], -r["runs"]))
+        by_rate = sorted(rows, key=lambda r: (-r["wins"] / r["runs"], -r["runs"]))
+        win_rate = [r for r in by_rate if r["runs"] >= min_runs]
+        fewer = [r for r in by_rate if r["runs"] < min_runs][:max(0, FULL_BOARD - len(win_rate))]
         streaks = sorted((r for r in rows if r["bestStreak"] > 0), key=lambda r: (-r["bestStreak"], r["bestStreakAt"]))
         return {"board": self.clean(board), "minRuns": min_runs, "players": len(rows), "runs": sum(r["runs"] for r in rows),
                 "versions": sorted({o["category"]["version"] for o in outcomes if o["category"] and o["category"]["version"]}),
-                "winRate": win_rate[:limit], "bestStreak": streaks[:limit]}
+                "winRate": win_rate[:limit], "fewerRuns": fewer[:limit], "bestStreak": streaks[:limit]}
 
     def view(self, account: str, board: dict, outcomes: list[dict]) -> dict:
         """One player on one board: their record and ranks there, and the same split by character and by ascension."""

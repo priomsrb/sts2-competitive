@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -428,6 +429,11 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual([r["account"] for r in a10["bestStreak"]][1:], [fa, seedserver.fingerprint(b.id)],
                          "of two equal streaks, the one reached first")
         self.assertEqual([r["runs"] for r in self.get("/leaderboard?ascension=10")[1]["winRate"]], [10], "ten runs to be ranked")
+        short = self.get("/leaderboard?ascension=10")[1]["fewerRuns"]
+        self.assertEqual([(r["wins"], r["runs"]) for r in short], [(3, 3), (6, 8)], "the rest fill a short board, best first")
+        for full, listed in ((2, 1), (1, 0)):
+            with mock.patch.object(seedserver, "FULL_BOARD", full):
+                self.assertEqual(len(self.get("/leaderboard?ascension=10")[1]["fewerRuns"]), listed, "only up to a full board")
         self.assertEqual(self.get("/leaderboard?min_runs=x")[0], 400)
         # A5: a's one A5 win plus the unproven abandon, which counts everywhere.
         a5 = {r["account"]: r for r in self.get("/leaderboard?ascension=5&min_runs=1")[1]["winRate"]}

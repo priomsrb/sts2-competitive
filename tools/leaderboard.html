@@ -78,6 +78,8 @@ a.row:hover, button.row:hover { background: var(--raise); }
 .row > i { font-style: normal; font-size: 21px; font-weight: 700; color: var(--soft); text-align: center; }
 .row:nth-of-type(1) > i { color: #ffd65c; font-size: 30px; } .row:nth-of-type(2) > i { color: #dfe6e8; font-size: 26px; }
 .row:nth-of-type(3) > i { color: #e8a06a; font-size: 24px; }
+.panel .row.unranked > i { color: var(--soft); font-size: 21px; }
+.panel h3 { margin: 18px 12px 6px; font-size: 16px; color: var(--soft); }
 .row img, .row .letter { width: 48px; height: 48px; object-fit: contain; }
 .letter { font-style: normal; display: grid; place-items: center; font-weight: 700; font-size: 24px; color: var(--gold); }
 .row b { display: block; font-size: 19px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -243,11 +245,11 @@ function showHeader(heading, intro, character) {
 }
 
 // ---- The leaderboard
-function ranking(title, hint, rows, none, value) {
+function ranking(title, hint, rows, none, value, fewer = [], fewerTitle = "") {
   const panel = el("section", { class: "panel" }, el("h2", { text: title }), el("p", { class: "soft", text: hint }));
-  if (!rows.length) { panel.append(el("p", { class: "empty", text: none })); return panel; }
-  const row = (r, i) => el("a", { class: "row", href: address({ account: r.account }) },
-    el("i", { text: i + 1 }), icon(r.character),
+  if (!rows.length && !fewer.length) { panel.append(el("p", { class: "empty", text: none })); return panel; }
+  const row = (r, i) => el("a", { class: i === null ? "row unranked" : "row", href: address({ account: r.account }) },
+    el("i", { text: i === null ? "–" : i + 1 }), icon(r.character),
     el("span", {}, el("b", { text: r.name || "Unnamed", title: r.name }), el("small", { text: r.account })),
     el("span", { class: "big" }, ...value(r)));
   panel.append(...rows.slice(0, SHORT).map(row));
@@ -256,15 +258,17 @@ function ranking(title, hint, rows, none, value) {
       click: () => more.replaceWith(...rows.slice(SHORT).map((r, i) => row(r, i + SHORT))) });
     panel.append(more);
   }
+  if (fewer.length) panel.append(el("h3", { text: fewerTitle }), ...fewer.map(r => row(r, null)));
   return panel;
 }
 
 function showBoard(d) {
   showHeader("Ranked leaderboard", `${boardName()}. ${count(d.players, "player")}, ${count(d.runs, "finished run")}.`, state.character);
   $("view").replaceChildren(el("div", { class: "two" },
-    ranking("Highest win rate", `Players with at least ${count(d.minRuns, "finished run")} here.`, d.winRate,
-      `Nobody has ${count(d.minRuns, "finished run")} here yet.`,
-      (r) => [el("b", { text: pct(r.winRate) }), el("small", { text: `${r.wins} of ${r.runs} won` })]),
+    ranking("Highest win rate", `Players need ${count(d.minRuns, "finished run")} here to be ranked.`, d.winRate,
+      "No finished runs here yet.",
+      (r) => [el("b", { text: pct(r.winRate) }), el("small", { text: `${r.wins} of ${r.runs} won` })],
+      d.fewerRuns, `Fewer than ${count(d.minRuns, "run")}`),
     ranking("Longest streak", "Wins in a row, counting only runs that match these filters.", d.bestStreak, "No wins here yet.",
       (r) => [el("b", { text: count(r.bestStreak, "win") }), r.currentStreak === r.bestStreak
         ? el("small", { class: "going", text: "Still going" }) : el("small", { text: day(r.bestStreakAt) })])));
