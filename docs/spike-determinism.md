@@ -995,6 +995,20 @@ Two failures were the test's own. The bot chose "Fight" again just after winning
 the test server refused connections when many games connected at once (its queue held 5; now 128).
 
 
+**Shops.** `eventsweep.py SHOP` buys cards, relics and potions and removes a card in one shop, quitting after each step
+and with the removal screen open. After each Continue it compares gold, stock, prices, deck, relics and potions with
+what they were. They matched every time, also with The Courier (`SHOP:COURIER` buys the
+replacements from the same slots, up to four times in a row), Membership Card, and relics that open a screen when bought (`SHOP:CAULDRON` stocks that one). Two fixes came out of it:
+
+- **A dead rewards screen.** Leaving some of Cauldron's potions and then quitting brought its screen back on Continue
+  with its rewards already dealt with, so it could be neither used nor closed. The replay now skips rewards through the
+  screen's own button.
+- **Refused purchases.** The shop silently refuses a purchase while another is still being carried out. The replay now
+  waits for the last one. (No test hit this.)
+
+Asking the server for the run to continue is now tried three times; one lost request used to be reported as "can't
+reach the server". The bot can't enchant with Kifuda (it confirms with no card picked), so that relic is untested.
+
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
 

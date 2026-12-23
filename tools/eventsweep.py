@@ -8,6 +8,10 @@ seed must have been used.
 
     python tools/eventsweep.py --game game-ref/v0.115.0/SlayTheSpire2.exe --out sweep [--jobs 4] [EVENT[:OPTION+OPTION] ...]
 
+SHOP (or SHOP:anything, for another seed; SHOP:COURIER with that relic, SHOP:relic for a shop selling
+that one, quitting with its screen open) buys each kind of item and removes a card in a
+shop instead, and checks that gold, stock, prices, deck, relics and potions are the same after each quit.
+
 EVENT:OPTION takes the options whose text key ends in OPTION instead of random ones. OUT/<event>/rolls.txt lists every
 random number drawn in the event with the seed and input it belongs to.
 """
@@ -74,6 +78,8 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
     seed = f"{name}.{attempt}"
     game_args = ["--bot-survive", f"--ranked-server={args.server}", f"--test-prefer-event={event}", "--log-rolls",
                  f"--bot-sweep-event={event}@{act}", *([f"--bot-event-options={options.replace('+', ',')}"] if options else [])]
+    test = [f"--test-shop-relic={options}"] if event == "SHOP" and len(options) > 1 and options != "COURIER" else []
+    game_args += test
     if not (args.reuse and (out / "work").exists()):
         subprocess.run([sys.executable, str(ROOT / "tools" / "botrun.py"), "--game", str(args.game),
                         "--out", str(out / "replays"), "--work", str(out / "work"), "--jobs", "1",
@@ -81,14 +87,16 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     logs = sorted((out / "work").glob("*/game.log"))
     log = logs[-1].read_text(encoding="utf-8", errors="replace") if logs else ""
-    seen = "test option chose " + event in log
+    seen = "test option chose " + event in log or (event == "SHOP" and "of SHOP" in log)
     if not seen and attempt < 3:
         return sweep(spec, act, args, attempt + 1)  # the act's Ancient, say, rules it out: another run
     (out / "rolls.txt").write_text(rolls_in_event(out / "work", log, event), encoding="utf-8")
     result = {
         "event": name, "act": act, "seen": seen,
-        "taken": re.findall(r"logged input: event -?\d+ \S*?\.options\.(\w+)", log[log.find("test option chose"):]),
+        "taken": re.findall(r"logged input: event -?\d+ \S*?\.options\.(\w+)", log[log.find("test option chose"):])
+                 or re.findall(r"bot: sweep: quitting after input \d+ \(([^)]*)\) of SHOP", log),
         "quits": len(re.findall(r"bot: sweep: quitting after input", log)) + len(re.findall(r"bot: save and quit \(mid-fight", log)),
+        "shopChanged": re.findall(r"bot: shop: after quitting \(([^)]*)\): CHANGED", log),
         "missed": len(re.findall(r"bot: sweep: MISSED", log)),
         "resumed": len(re.findall(r"continue: room resumed after", log)),
         # Quit after a fight the event started: the game saves then, and Continue goes back to the rewards.
@@ -102,7 +110,7 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
         return result
     subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py"), "--game", str(args.game), "--segments",
                     "--out", str(out / "verify.json"), "--work", str(out / "vwork"),
-                    "--seed-server", args.server, f"--game-arg=--test-prefer-event={event}",
+                    "--seed-server", args.server, f"--game-arg=--test-prefer-event={event}", *[f"--game-arg={a}" for a in test],
                     *map(str, replays)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         summary = json.loads((out / "verify.json").read_text(encoding="utf-8"))
@@ -118,7 +126,7 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
     result["quitRoomsChecked"] = sum(1 for r in rooms if "continued" in str(r.get("stateCheck")))
     result["bad"] = bad
     bad += [f"seeds: {json.dumps(a)[:200]}" for a in summary.get("seedAudit", {}).values() if a["unused"] or a["neverServed"]]
-    if result["missed"] or result["resumeErrors"] or result["botFailed"] or result["quits"] != result["resumed"] + result["afterFight"]:
+    if result["missed"] or result["shopChanged"] or result["resumeErrors"] or result["botFailed"] or result["quits"] != result["resumed"] + result["afterFight"]:
         bad.append("save and quit")
     result["verdict"] = "ok" if not bad else "FAILED"
     return result

@@ -55,9 +55,14 @@ internal static class FairBot
     {
         var commands = new List<string>();
         int hp = player.Creature.CurrentHp, max = player.Creature.MaxHp;
-        if (!CombatManager.Instance.IsInProgress && player.Gold < 300)
+        int gold = eventId == "SHOP" ? (BotShopTest.Courier ? 3000 : 1500) : 300;
+        if (!CombatManager.Instance.IsInProgress && player.Gold < gold)
         {
-            commands.Add($"gold {300 - player.Gold}");
+            commands.Add($"gold {gold - player.Gold}");
+        }
+        if (eventId == "SHOP" && MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("bot-event-options") == "COURIER" && player.Relics.All(r => r.Id.Entry != "THE_COURIER"))
+        {
+            commands.Add("relic add THE_COURIER"); // sold items are replaced by new ones
         }
         if (CombatManager.Instance.IsInProgress && WantsWound(eventId) && hp > max * 6 / 10)
         {

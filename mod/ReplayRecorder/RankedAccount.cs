@@ -391,6 +391,23 @@ internal static class ServerSaves
     /// <summary>What the server says about continuing.</summary>
     public enum Answer { Found, NoRun, Unreachable }
 
+    /// <summary>Asking only reads, so a request that got lost on the way is sent again before giving up.</summary>
+    private static JsonElement Load(string folder)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return RankedAccount.Post("load", new { op = "load" }, folder);
+            }
+            catch (System.Net.Http.HttpRequestException e) when (attempt < 3)
+            {
+                Log.Info($"[{ReplayRecorderMod.Id}] ranked: asking for the run again ({e.GetBaseException().Message})");
+                System.Threading.Thread.Sleep(300);
+            }
+        }
+    }
+
     /// <summary>
     /// Continue: the account's active run as the server has it. Blocks (up to about 25 s if the server is down), so
     /// the main menu calls it off the main thread.
@@ -409,7 +426,7 @@ internal static class ServerSaves
         }
         try
         {
-            JsonElement answer = RankedAccount.Post("load", new { op = "load" }, folder);
+            JsonElement answer = Load(folder);
             if (folder != RankedAccount.Folder)
             {
                 why = "the profile was switched";

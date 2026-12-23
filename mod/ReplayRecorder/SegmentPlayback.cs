@@ -112,6 +112,28 @@ internal static class SegmentPlayback
             }
             case "rewardSkip":
                 await WaitFor(tree, () => RunInputs.TopRewardsSet(rm.RewardsSetSynchronizer)!, s => s != null, "rewards to skip");
+                if (!ReplayCheck.Active)
+                {
+                    // Live: through the screen's button, which also closes it. Skipped directly, the screen stayed up
+                    // with its rewards already dealt with, and could be neither used nor closed.
+                    var shown = DateTime.UtcNow;
+                    bool closed = false;
+                    while (!closed && (DateTime.UtcNow - shown).TotalSeconds < 5)
+                    {
+                        if (MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance?.Peek() is MegaCrit.Sts2.Core.Nodes.Screens.NRewardsScreen screen
+                            && !Traverse.Create(screen).Field<bool>("_isTerminal").Value)
+                        {
+                            AccessTools.Method(screen.GetType(), "OnProceedButtonPressed").Invoke(screen, new object?[] { null });
+                            closed = true;
+                        }
+                        await Frame(tree);
+                    }
+                    if (closed)
+                    {
+                        break;
+                    }
+                    Log.Warn($"[{ReplayRecorderMod.Id}] no rewards screen to close; skipping its rewards directly");
+                }
                 rm.RewardsSetSynchronizer.SkipLocalRewardsSet();
                 break;
             case "rest":
@@ -155,6 +177,14 @@ internal static class SegmentPlayback
             case "shop":
             {
                 var inventory = await WaitFor(tree, () => RunInputs.LocalInventory()!, i => i != null, "shop inventory");
+                // The shop refuses, without a word, a purchase made while the last one is still being carried out (a
+                // relic that opens a screen, say).
+                var inFlight = HarmonyLib.Traverse.Create(inventory).Field<bool>("_purchaseInFlight");
+                var purchaseWait = DateTime.UtcNow;
+                while (inFlight.Value && (DateTime.UtcNow - purchaseWait).TotalSeconds < 10)
+                {
+                    await Frame(tree);
+                }
                 var entries = inventory.AllEntries.ToList();
                 if (input.Key == nameof(MerchantCardRemovalEntry))
                 {

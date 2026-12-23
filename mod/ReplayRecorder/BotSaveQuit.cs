@@ -69,10 +69,17 @@ internal static class BotSaveQuit
     /// <summary>The event under test was entered (its room, or a fight it started, is the current room).</summary>
     public static bool InSweepEvent()
     {
+        if (SweepsShop)
+        {
+            return RunManager.Instance.DebugOnlyGetState()?.CurrentRoom is MerchantRoom;
+        }
         var state = RunManager.Instance.DebugOnlyGetState();
         return Sweep is { } sweep && state != null
                && (state.CurrentRoom as EventRoom ?? state.BaseRoom as EventRoom)?.CanonicalEvent.Id.Entry == sweep.id;
     }
+
+    /// <summary>The sweep tests a shop, not an event (see <see cref="BotShopTest"/>, which decides when to quit).</summary>
+    public static bool SweepsShop => Sweep?.id == "SHOP";
 
     public static bool SweepEventSeen;
     private static bool _sweepFightQuit;
@@ -208,6 +215,11 @@ internal static class BotSaveQuit
     public static void OnInput(string kind)
     {
         var state = RunManager.Instance.DebugOnlyGetState();
+        if (SweepsShop)
+        {
+            SweepEventSeen |= InSweepEvent();
+            return;
+        }
         if (Sweep != null && !RoomResume.Busy && Interrupt == null && InSweepEvent())
         {
             Log.Warn($"[{ReplayRecorderMod.Id}] bot: sweep: MISSED a quit after {kind}");
@@ -463,6 +475,10 @@ internal static class BotRunLoopPatch
                         await Task.Delay(1000, c);
                     }
                 }
+                if (BotSaveQuit.SweepsShop && State.CurrentRoom is MerchantRoom)
+                {
+                    await BotShopTest.Play(random, () => Call(bot, "DrainOverlayScreensAsync", c, false), c);
+                }
                 // Quit partway through the room and continued: carry on from where it is now.
                 if (resumed && RoomResume.Resumed && State.CurrentRoom is TreasureRoom)
                 {
@@ -675,6 +691,7 @@ internal static class SweepMapPatch
         var me = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state)!;
         bool first = state.CurrentActIndex == 0 && state.VisitedMapCoords.Count == 0;
         var want = first ? MegaCrit.Sts2.Core.Map.MapPointType.RestSite
+            : BotSaveQuit.SweepsShop ? MegaCrit.Sts2.Core.Map.MapPointType.Shop
             : FairBot.WantsWound(sweep.id) && me.Creature.CurrentHp > me.Creature.MaxHp * 7 / 10 ? MegaCrit.Sts2.Core.Map.MapPointType.Monster
             : MegaCrit.Sts2.Core.Map.MapPointType.Unknown;
         var node = UiHelper.FindAll<NMapPoint>(mapScreen)
