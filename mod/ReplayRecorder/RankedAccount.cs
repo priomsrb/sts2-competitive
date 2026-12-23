@@ -115,6 +115,12 @@ internal static class RankedAccount
 
     public static int NextK;
 
+    /// <summary>The rules the server registered the run under (see <see cref="InputSeeds.Rules"/>); 1 if it doesn't say.</summary>
+    public static int Rules = 1;
+
+    public static void TakeRules(JsonElement answer) =>
+        Rules = answer.TryGetProperty("rules", out var r) ? r.GetInt32() : 1;
+
     /// <summary>
     /// A new ranked run: register it, and play the seed the server picked. Null if that failed, with
     /// <paramref name="activeRun"/> if the reason is another run in progress. Waits; call it off the main thread.
@@ -129,9 +135,13 @@ internal static class RankedAccount
         }
         try
         {
-            JsonElement answer = Post("register", new { op = "register", nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) });
+            JsonElement answer = Post("register", new
+            {
+                op = "register", nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), rules = InputSeeds.CurrentRules,
+            });
             Run = answer.GetProperty("run").GetString();
             NextK = 0;
+            TakeRules(answer);
             Log.Info($"[{ReplayRecorderMod.Id}] ranked: registered run {Run} for account {Fingerprint} " +
                      $"(secret commitment {answer.GetProperty("commitment").GetString()})");
             return Run;
@@ -153,6 +163,7 @@ internal static class RankedAccount
             JsonElement answer = Post("status", new { op = "status", run });
             Run = run;
             NextK = answer.GetProperty("next").GetInt32();
+            TakeRules(answer);
             Log.Info($"[{ReplayRecorderMod.Id}] ranked: resumed run {run} at seed {NextK}" +
                      (answer.GetProperty("active").GetBoolean() ? "" : " (the server says it is finished)"));
         }
@@ -296,6 +307,7 @@ internal static class ServerSaves
             JsonElement answer = RankedAccount.Post("load", new { op = "load" });
             save = JsonSerializer.Deserialize(answer.GetProperty("save").GetString()!,
                 MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
+            RankedAccount.TakeRules(answer);
             // The seed the save was written under (number k - 1), for Continue to resume from.
             int k = answer.GetProperty("k").GetInt32();
             LoadedSeed = answer.TryGetProperty("seedAtSave", out var s) && s.ValueKind == JsonValueKind.String

@@ -520,8 +520,8 @@ randomness. A client without S can't: nothing it holds says what the next input 
 
 ### What this doesn't cover yet
 
-- **What run start still fixes:** the map, each act's boss, the second boss and ancients. All of these are shown on
-  the map, so the player sees them anyway. Each act's set of events and fights is also still chosen at run start;
+- **What run start still fixes:** act 1's map, boss and Ancient, which the player sees at once. (Acts 2 and 3 were
+  fixed at run start too until part 17.) Each act's set of events and fights is also still chosen at run start;
   only their order is decided as you go. A memory reader can see which fights remain in an act, but not which one
   is next.
 - **The seed server** is a local prototype (part 9): no accounts, no network security, no rate limits.
@@ -881,6 +881,46 @@ Testing: `--test-ui-steps=SEC:STEP,...` and `--test-ui-screenshots=FOLDER` walk 
 `--outage-at K:SECONDS[:logged]` goes silent at seed K; the bot's quit point `waiting:N` quits while a seed is overdue.
 Four bot runs with 8 to 9 planned outages each and 14 quits during them all verified. The verifier now lets a card
 played just before a quit run before it counts unused seeds.
+
+## Part 17: later acts are decided on entering them
+
+The game fixes acts 2 and 3 at run start: each act's boss (both, in a double boss act) and Ancient are picked then, and each act's map
+is built from the run seed and the act's number. The client knows the run seed from the start, so a memory reader or
+a map tool could plan the whole run in act 1. Now (`ActRolls.cs`):
+
+- **Boss and Ancient** are rolled when the player enters the act, from the seed of the input that led there. The
+  values from run start stay in memory but mean nothing.
+- **Maps** of acts 2 and 3 are built from that seed too, as is a map rebuilt or changed later in those acts. Act 1
+  keeps the game's own rolls: the player sees them at once.
+- **Odds** are the game's. It shares some Ancients out among acts 2 and 3 at run start and doesn't save the deal, so
+  the deal is made again until it agrees with the Ancients already met. A simulation of 300,000 runs found no
+  difference from dealing once. New players still meet each unseen boss first, the game's own rule, so for them the
+  next boss can still be known ahead.
+- **The first seed given out for entering an act decides it.** The game's last save is after the boss fight, so
+  quitting on the new act's map goes back to the boss's rewards and enters the act again with a new seed. A bot run
+  got another Ancient that way (Pael, then Tezcatara), so a player could have quit until they liked the act. The game
+  finds the first seed in the server's list of seeds since the save; the verifier finds it from the recordings and the
+  server's log. Saving on act entry instead was tried and dropped: a quit during the fade-in still beat the save, and
+  the verifier couldn't tell which side of it a quit fell on.
+
+**Rules version.** A run keeps the rules it was registered under, so runs under way don't change. The server records
+the version (1 when missing, 2 from here on), gives it to the client with every Continue, and refuses to register a
+client that doesn't send the current one. The verifier takes it from the server's log, not from the recording.
+
+**The Architect.** The scene after a win picks its lines by the profile's win count, which the verifier doesn't know,
+and some versions have one more line to click. An Ironclad win on a profile with an earlier win failed its check on
+that last room. The verifier now shows a version with as many lines as were clicked.
+
+**A fight won while a turn starts.** Hellraiser plays a Strike as it is drawn, so a boss can die before the turn has
+finished starting. The verifier then made the next map move too early and the room failed (found at an Ascension 10
+double boss; older builds do the same). It now waits until the fight is over and saved.
+
+Tested with bot runs that save and quit around both act changes: two wins and an Ascension 10 loss, all verified,
+with every re-entered act the same as the first time. The run above that got a second Ancient now fails at that room.
+A real win from before this change still verifies under rules 1, and fails if the server's log calls it rules 2.
+
+Still fixed at run start: which three easy fights each act can open with, and which fights are in its pool; only their
+order is decided late.
 
 ## Next steps
 

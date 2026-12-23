@@ -496,3 +496,33 @@ internal static class CaptureRunSavePatch
         }
     }
 }
+
+/// <summary>
+/// The Architect's scene after a win picks its lines by how many wins the player's profile has, which the verifier
+/// doesn't know, and some versions have an extra line to click through. It is story only (it changes nothing in the
+/// run), so the verifier shows a version with as many lines as the player clicked.
+/// </summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Models.Events.TheArchitect), "LoadDialogue")]
+internal static class ArchitectDialoguePatch
+{
+    private static void Postfix(MegaCrit.Sts2.Core.Models.Events.TheArchitect __instance)
+    {
+        if (!ReplayCheck.Active || ReplayCheck.CurrentInputs is not { } inputs)
+        {
+            return;
+        }
+        int clicked = inputs.Count(i => i.Key.StartsWith("THE_ARCHITECT.dialogue.", StringComparison.Ordinal));
+        bool finished = inputs.Any(i => i.Key == "PROCEED");
+        bool Fits(int lines) => finished ? lines - 1 == clicked : lines - 1 >= clicked;
+        var dialogue = Traverse.Create(__instance).Property("Dialogue");
+        if (Fits(dialogue.GetValue<MegaCrit.Sts2.Core.Entities.Ancients.AncientDialogue>()?.Lines.Count ?? 1)
+            || !__instance.DialogueSet.CharacterDialogues.TryGetValue(__instance.Owner!.Character.Id.Entry, out var versions))
+        {
+            return;
+        }
+        if (versions.FirstOrDefault(d => Fits(d.Lines.Count)) is { } version)
+        {
+            dialogue.SetValue(version);
+        }
+    }
+}

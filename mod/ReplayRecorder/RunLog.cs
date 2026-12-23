@@ -166,7 +166,7 @@ internal static class RunLog
             {
                 endReason, inputs = Inputs,
                 seeds = InputSeeds.SegmentDraws, seedStart = InputSeeds.SegmentStartK, seedStartDraw = InputSeeds.SegmentStartDraw,
-                unsent = InputSeeds.Unsent,
+                unsent = InputSeeds.Unsent, rules = InputSeeds.Rules,
             }));
             var player = state?.Players.FirstOrDefault();
             var entry = new
@@ -516,6 +516,18 @@ internal static class RunInputs
         bool startDraw = root.TryGetProperty("seedStartDraw", out var d) && d.GetBoolean();
         var draws = root.TryGetProperty("seeds", out var a) ? a.EnumerateArray().Select(e => e.GetInt32()).ToList() : new List<int>();
         return (start, startDraw, draws);
+    }
+
+    /// <summary>The ranked rules a segment was played under (1 before recordings said).</summary>
+    public static int ReadRules(string mcrPath)
+    {
+        string path = mcrPath + ".inputs.json";
+        if (!File.Exists(path))
+        {
+            return 1;
+        }
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.TryGetProperty("rules", out var r) ? r.GetInt32() : 1;
     }
 
     public static string? ReadEndReason(string mcrPath)

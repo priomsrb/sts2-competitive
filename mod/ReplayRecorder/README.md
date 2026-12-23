@@ -84,6 +84,9 @@ and quits at those points on floor F and continues the run; `--bot-edit-save=N` 
 continuing (another tamper test). A quit segment passes when the continued run starts from exactly the last save it
 made.
 
+`--bot-ascension=N` plays the run at ascension N; `botrun.py --profile=FOLDER` starts from a copy of an APPDATA folder
+(on a blank profile the bosses come in the game's fixed new-player order).
+
 Ranked randomness prototype: `--ranked-secret=S` (on the bot and on the verifier) makes every player decision draw a
 fresh seed, `HMAC(S, runSeed|k)` for a per-run counter `k`, and reseeds the game's RNG streams from it. Segments record
 which `k` each input drew; checking with any other secret goes off course at the first input. With `--ranked-server=URL` instead, the game gets each seed from

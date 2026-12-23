@@ -711,6 +711,100 @@ internal static class InputSeeds
         return Enabled && CurrentK >= 0 ? new Rng(Mix(_current, $"{what}:{_subDraws++}")) : null;
     }
 
+    /// <summary>
+    /// A generator from the current seed for one thing only ever decided once per input, by name: it doesn't depend on
+    /// how many other picks the input has made. Ask <see cref="CanPick"/> first.
+    /// </summary>
+    public static Rng Named(string what) => NamedFrom(_current, what);
+
+    public static Rng NamedFrom(ulong seed, string what) => new(Mix(seed, what));
+
+    private const string EnterActInput = "VoteToMoveToNextActAction";
+
+    /// <summary>The act entry already asked for since the loaded save, by act index: entering it again keeps its seed.</summary>
+    private static readonly Dictionary<int, (int k, ulong seed)> ActSeeds = new();
+
+    /// <summary>
+    /// The seed that decides an act: the first one given out for entering it, however often the player quits and
+    /// enters it again. The game gets it from the server's list of seeds since the save; the verifier, from the run's
+    /// recordings and the server's log (a recording left out shows up as a seed that was never used).
+    /// </summary>
+    public static (int k, ulong seed) ActSeed(string runSeed, int actIndex)
+    {
+        if (ReplayCheck.Active)
+        {
+            return FirstActEntry(runSeed, actIndex) is { } first ? (first, Derive(runSeed, first)) : (CurrentK, _current);
+        }
+        if (!ActSeeds.TryGetValue(actIndex, out var decided))
+        {
+            ActSeeds[actIndex] = decided = (CurrentK, _current);
+        }
+        return decided;
+    }
+
+    private static void NoteActEntry(RunState state)
+    {
+        ActSeeds.Clear();
+        foreach (var (k, seed, input) in ServerSaves.LoadedSince)
+        {
+            if (input != null && input.Contains(EnterActInput, StringComparison.Ordinal))
+            {
+                ActSeeds[state.CurrentActIndex + 1] = (k, seed);
+                return;
+            }
+        }
+    }
+
+    private static int? FirstActEntry(string runSeed, int actIndex)
+    {
+        if (ReplayCheck.CurrentFile is not { } current)
+        {
+            return null;
+        }
+        foreach (string file in System.IO.Directory.GetFiles(System.IO.Path.GetDirectoryName(current)!, "*.mcr")
+                     .OrderBy(f => f, StringComparer.Ordinal))
+        {
+            foreach (int k in RunInputs.ReadSeeds(file).draws)
+            {
+                if (ExpectedInput(runSeed, k)?.Contains(EnterActInput, StringComparison.Ordinal) == true
+                    && ReplayCheck.ReadSnapshot(file).CurrentActIndex == actIndex - 1)
+                {
+                    return k;
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Which version of the ranked rules this run is played under. The server sets it when the run is registered, so a
+    /// run that started before a change finishes, and verifies, under the rules it started with.
+    /// 1: act maps, bosses and Ancients come from the run seed. 2: they're decided on entering the act (ActRolls).
+    /// </summary>
+    public static int Rules => ReplayCheck.Active ? _replayRules
+        : !string.IsNullOrEmpty(Server) ? RankedAccount.Rules : CurrentRules;
+
+    public const int CurrentRules = 2;
+
+    private static int _replayRules = 1;
+
+    private static Dictionary<string, int>? _serverRules;
+
+    /// <summary>
+    /// The verifier's word for a run's rules is the server's log (--ranked-rules=FILE, run seed to version). What the
+    /// recording says only counts without it (test runs played offline).
+    /// </summary>
+    private static int RulesFor(string runSeed, int recorded)
+    {
+        if (_serverRules == null)
+        {
+            _serverRules = CommandLineHelper.GetValue("ranked-rules") is { } file && System.IO.File.Exists(file)
+                ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(System.IO.File.ReadAllText(file)) ?? new()
+                : new();
+        }
+        return _serverRules.TryGetValue(runSeed, out int rules) ? rules : recorded;
+    }
+
     /// <summary>A seed for one pick made while the current input runs, like <see cref="Pick"/>.</summary>
     public static ulong? PickSeed(string what)
     {
@@ -841,6 +935,7 @@ internal static class InputSeeds
             RankedAccount.Resume(runSeed);
             var (k, seed) = ServerSaves.LoadedSeed;
             SetCurrent(k, k >= 0 ? seed : 0);
+            NoteActEntry(state);
         }
         else
         {
@@ -880,8 +975,13 @@ internal static class InputSeeds
     /// <summary>Set by the checker before a segment's replay starts; applied once its state is loaded.</summary>
     public static (int start, bool startDraw, List<int> draws) Pending = (-1, false, new());
 
+    /// <summary>The rules the segment about to be checked says it was played under.</summary>
+    public static int PendingRules = 1;
+
     public static void BeginPendingReplay(RunState state)
     {
+        _replayRules = RulesFor(state.Rng.StringSeed, PendingRules);
+        PendingRules = 1;
         var (start, startDraw, draws) = Pending;
         Pending = (-1, false, new());
         BeginReplay(state, start, startDraw, draws);
@@ -902,6 +1002,7 @@ internal static class InputSeeds
         ClearWaiting();
         DrawOrder.Clear();
         OwnStreams.Clear();
+        ActSeeds.Clear();
         _quietEntry = false;
         CurrentK = -1;
         _current = 0;

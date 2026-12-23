@@ -67,7 +67,7 @@ class SeedServerTest(unittest.TestCase):
             return e.code, json.loads(e.read())
 
     def register(self, account: Account):
-        return self.post(account, {"op": "register", "nonce": os.urandom(16).hex()})
+        return self.post(account, {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES})
 
     def test_honest_run(self):
         a = Account()
@@ -91,9 +91,25 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.get(f"/secret?run={run}"), (200, {"secret": secret}))
         self.assertEqual(self.get("/runs")[1][run]["result"], "loss")
 
+    def test_rules_version(self):
+        a, b = Account(), Account()
+        code, ans = self.post(a, {"op": "register", "nonce": os.urandom(16).hex(), "rules": 1})
+        self.assertEqual(code, 426, "an old mod, or a cheater asking for the old rules, can't start a run")
+        self.assertEqual(self.post(a, {"op": "register", "nonce": os.urandom(16).hex()})[0], 426)
+        _, reg = self.register(a)
+        self.assertEqual(reg["rules"], 2)
+        self.assertEqual(next(e for e in self.get(f"/log?run={reg['run']}")[1] if e["type"] == "register")["rules"], 2)
+        # A run registered before versions existed goes on under the old rules, after a server update too.
+        self.store._record({"type": "register", "run": "OLDRUN", "account": b.id, "nonce": "old"})
+        self.tearDown()
+        self.start()
+        self.assertEqual(self.post(b, {"op": "status", "run": "OLDRUN"})[1]["rules"], 1)
+        self.post(b, {"op": "save", "run": "OLDRUN", "k": 0, "save": "{}"})
+        self.assertEqual(self.post(b, {"op": "load"})[1]["rules"], 1)
+
     def test_forged_signature(self):
         a, b = Account(), Account()
-        code, ans = self.post(a, {"op": "register", "nonce": os.urandom(16).hex()}, signer=b)
+        code, ans = self.post(a, {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES}, signer=b)
         self.assertEqual(code, 401, ans)
 
     def test_tampered_body(self):
@@ -152,7 +168,7 @@ class SeedServerTest(unittest.TestCase):
 
     def test_replayed_registration(self):
         a = Account()
-        body = {"op": "register", "nonce": os.urandom(16).hex()}
+        body = {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES}
         _, reg = self.post(a, body)
         self.post(a, {"op": "finish", "run": reg["run"], "k": 0, "result": "loss"})
         self.assertEqual(self.post(a, body)[0], 409)
@@ -164,7 +180,7 @@ class SeedServerTest(unittest.TestCase):
             self.post(a, {"op": "seed", "run": reg["run"], "k": k, "input": "x"})
         self.tearDown()
         self.start()  # same log
-        self.assertEqual(self.post(a, {"op": "status", "run": reg["run"]}), (200, {"next": 2, "active": True}))
+        self.assertEqual(self.post(a, {"op": "status", "run": reg["run"]}), (200, {"next": 2, "active": True, "rules": 2}))
         self.assertEqual(self.post(a, {"op": "seed", "run": reg["run"], "k": 2, "input": "x"})[0], 200)
         self.assertEqual(self.get(f"/secret?run={reg['run']}", admin=True)[0], 200, "the verifier may look early")
 
@@ -179,7 +195,8 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.post(a, {"op": "save", "run": reg["run"], "k": 0, "save": "{}"})[0], 409, "older")
         # With the save comes the seed it was written under (number 0 here), the one the client was given.
         self.assertEqual(self.post(a, {"op": "load"}),
-                         (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}", "seedAtSave": given["seed"], "since": []}))
+                         (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}", "seedAtSave": given["seed"], "since": [],
+                                "rules": 2}))
         _, more = self.post(a, {"op": "seed", "run": reg["run"], "k": 1, "input": "card"})
         self.assertEqual(self.post(a, {"op": "load"})[1]["since"], [{"k": 1, "seed": more["seed"], "input": "card"}],
                          "seeds handed out after the save come back with their inputs, for resuming a fight")
@@ -240,7 +257,7 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual((verdict["status"], verdict["settings"]), ("abandoned", None))
         self.assertIn("every board", verdict["reason"])
         self.assertEqual(self.post(a, {"op": "abandon", "run": run})[0], 409, "already over")
-        self.assertEqual(self.post(a, {"op": "register", "nonce": "f" * 32})[0], 200, "a new run can start")
+        self.assertEqual(self.post(a, {"op": "register", "nonce": "f" * 32, "rules": seedserver.RULES})[0], 200, "a new run can start")
         self.server.shutdown()
         self.server.server_close()
         self.start()  # the log (and the verdict file) keep it

@@ -5,11 +5,13 @@ signed by it: header X-Account is the public key (SubjectPublicKeyInfo DER, base
 the raw body (SHA-256, DER, base64). Nobody without the private key can act for an account, so nobody can add runs
 or losses to someone else's record.
 
-    POST /register  {"op": "register", "nonce": "<random hex>"}
-    ->              {"run": "<run seed>", "commitment": "<sha256 of the run's secret>"}
+    POST /register  {"op": "register", "nonce": "<random hex>", "rules": <version>}
+    ->              {"run": "<run seed>", "commitment": "<sha256 of the run's secret>", "rules": <version>}
 
 The server picks the run's seed (so nobody can choose a seed whose map they already know) and the run's own secret,
 and publishes a hash of the secret. An account has at most one active run.
+The rules version (what is random when; InputSeeds.Rules in the mod) is fixed at registration: only the current one can
+start a run, and a run finishes and verifies under the one it started with (1 if its log doesn't say).
 
     POST /seed      {"op": "seed", "run": "<run seed>", "k": <number>, "input": "<the inputs since the last seed>"}
     ->              {"k": <number>, "seed": "<16 hex digits>"}
@@ -90,6 +92,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
+RULES = 2  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
 SEED_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # the game's seed alphabet (SeedHelper)
 
 
@@ -131,13 +134,14 @@ class Store:
     def _apply(self, e: dict):
         kind = e.get("type", "seed")
         if kind == "register":
-            self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None}
+            self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None,
+                                   "rules": e.get("rules", 1)}
             self.active[e["account"]] = e["run"]
             self.nonces.add(e["nonce"])
         elif kind == "name":
             self.names[fingerprint(e["account"])] = e["name"]
         elif kind == "seed":
-            r = self.runs.setdefault(e["run"], {"account": None, "next": 0, "result": None})
+            r = self.runs.setdefault(e["run"], {"account": None, "next": 0, "result": None, "rules": 1})
             r["next"] = max(r["next"], e["k"] + 1)
             r.setdefault("inputs", {})[e["k"]] = e.get("input", "")
         elif kind == "finish":
@@ -182,20 +186,24 @@ class Store:
                 nonce = str(body.get("nonce", ""))
                 if len(nonce) < 16 or nonce in self.nonces:
                     raise RequestError(409, "need a fresh nonce")
+                if body.get("rules", 1) != RULES:
+                    raise RequestError(426, f"new runs use ranked rules {RULES}: update the mod")
                 if account in self.active and self.runs[self.active[account]]["next"] == 0:
                     # Its answer was lost on the way, or it was never played: no seed is out yet, so it can start now.
                     run = self.active[account]
-                    return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()}
+                    return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest(),
+                            "rules": self.runs[run]["rules"]}
                 if account in self.active:
                     raise RequestError(409, f"this account already has an active run ({self.active[account]})")
                 while True:
                     run = "".join(secrets.choice(SEED_CHARS) for _ in range(12))
                     if run not in self.runs:
                         break
-                self._record({"type": "register", "run": run, "account": account, "nonce": nonce,
+                self._record({"type": "register", "run": run, "account": account, "nonce": nonce, "rules": RULES,
                               "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()})
                 self.lock.notify_all()
-                return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()}
+                return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest(),
+                        "rules": RULES}
             if op == "name":
                 name = " ".join(str(body.get("name", "")).split())
                 if not NAME.fullmatch(name):
@@ -234,12 +242,12 @@ class Store:
                         last = {"lastSegment": {"name": names[-1], "files": {
                             f.name: base64.b64encode(f.read_bytes()).decode()
                             for f in (folder / names[-1], folder / (names[-1] + ".inputs.json")) if f.exists()}}}
-                return {"run": run, **kept, "seedAtSave": seed, "since": since, **last}
+                return {"run": run, "rules": self.runs[run]["rules"], **kept, "seedAtSave": seed, "since": since, **last}
             if op == "status":
                 r = self.runs.get(run)
                 if r is None or r["account"] != account:
                     raise RequestError(404, "no such run for this account")
-                return {"next": r["next"], "active": r["result"] is None}
+                return {"next": r["next"], "active": r["result"] is None, "rules": r["rules"]}
             r = self._own_active_run(account, run)
             if op == "seed":
                 k = body.get("k")

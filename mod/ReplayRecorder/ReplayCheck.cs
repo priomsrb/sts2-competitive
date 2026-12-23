@@ -303,7 +303,7 @@ internal static class ReplayCheck
     /// After a room segment's events and inputs are played, the game should move on to the next room and reach exactly
     /// the state the next segment starts from.
     /// </summary>
-    private static SerializableRun ReadSnapshot(string file)
+    internal static SerializableRun ReadSnapshot(string file)
     {
         var reader = new PacketReader();
         reader.Reset(File.ReadAllBytes(file));
@@ -406,19 +406,27 @@ internal static class ReplayCheck
         return (diffs.Count == 0 ? (toEnd ? "matches end of run" : "matches next segment") : "diverged", diffs);
     }
 
+    /// <summary>The recording being checked.</summary>
+    internal static string? CurrentFile;
+
+    /// <summary>Its inputs.</summary>
+    internal static List<RunInput>? CurrentInputs;
+
     private static async Task<object> CheckOne(string folder, string file)
     {
+        CurrentFile = file;
         Matched = Mismatched = Unknown = 0;
         CountCancelsPatch.Cancelled = 0;
         ChaosProbe.MonsterFallbacks = 0;
         Divergences.Clear();
         SegmentPlayback.Reset();
         LeftoverOnlyMatches = 0;
-        List<RunInput>? inputs = RunInputs.ReadSidecar(file);
+        List<RunInput>? inputs = CurrentInputs = RunInputs.ReadSidecar(file);
         string? endReason = RunInputs.ReadEndReason(file);
         QuitSegment = endReason == "cleanup";
         InputSeeds.ClearForCheck();
         InputSeeds.Pending = RunInputs.ReadSeeds(file);
+        InputSeeds.PendingRules = RunInputs.ReadRules(file);
         int seedDrawsRecorded = InputSeeds.Pending.draws.Count;
         string stateCheck = inputs == null ? "not a segment" : "not checked";
         List<string> stateDiffs = new();

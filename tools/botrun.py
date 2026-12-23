@@ -26,6 +26,8 @@ def play(seed: str, game: Path, args: argparse.Namespace) -> bool:
     # A new folder per attempt; nothing is ever deleted.
     work = (args.work / f"{seed}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
     work.mkdir(parents=True)
+    if args.profile:
+        shutil.copytree(args.profile, work / "appdata")
     env = isolated_env(work)
     cmd = [str(game), "--headless", "--force-steam=off", "--mute", "--log-file", str(work / "game.log"), f"--bot-run={seed}",
            f"--bot-log={work / 'autoslay.log'}", *args.game_arg]
@@ -57,6 +59,8 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--work", type=Path, default=Path("bot-work"))
     parser.add_argument("--timeout", type=float, default=3600)
+    parser.add_argument("--profile", type=Path, help="start from a copy of this APPDATA folder (a new player's bosses "
+                        "come in a fixed order; one who has met them all gets random ones)")
     parser.add_argument("--jobs", type=int, default=4, help="bot runs to play at once (each has its own profile)")
     parser.add_argument("--game-arg", action="append", default=[], metavar="ARG")
     args = parser.parse_args()

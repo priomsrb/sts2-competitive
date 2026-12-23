@@ -129,6 +129,19 @@ internal static class ReplayRunner
                         }
                         roundAtEndTurn = null;
                     }
+                    if (action is VoteForMapCoordAction or VoteToMoveToNextActAction && CombatManager.Instance.IsInProgress)
+                    {
+                        // The player leaves a fight only once it is won and saved. It can be won while a turn is still
+                        // starting (Hellraiser plays a Strike as it is drawn); leaving before that finishes would give
+                        // the rest of it the next input's seed.
+                        int saves = SegmentPlayback.SavesSeen;
+                        var waitStart = DateTime.UtcNow;
+                        while ((CombatManager.Instance.IsInProgress || SegmentPlayback.SavesSeen == saves)
+                               && (DateTime.UtcNow - waitStart).TotalSeconds < 30)
+                        {
+                            await Frame(tree);
+                        }
+                    }
                     if (action is EndPlayerTurnAction)
                     {
                         roundAtEndTurn = CombatManager.Instance.DebugOnlyGetState()?.RoundNumber ?? 0;

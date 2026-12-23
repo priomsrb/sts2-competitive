@@ -13,8 +13,8 @@ namespace Sts2Competitive.ReplayRecorder;
 /// Ranked mode: what the game rolled at run start but doesn't show is decided only when it's used, from the seed of the
 /// input that leads there. The game lays out each act's events, normal fights and elites as lists at run start and
 /// takes them in order; here, just before the next one is taken, a random one of those not yet used is swapped into
-/// its place. Relics come from pre-shuffled bags; here, the bag is shuffled again before every pull. What the map
-/// shows (each act's boss, the second boss, the ancient) stays decided at run start.
+/// its place. Relics come from pre-shuffled bags; here, the bag is shuffled again before every pull. Each
+/// act's map, boss and Ancient are decided on entering it (<see cref="ActRolls"/>).
 /// <para>
 /// The game's own rules for the lists still hold: an act's first fights come from its weak fights, each list is dealt
 /// from a grab bag (every encounter once before any repeats), and a fight is not picked right after one that shares

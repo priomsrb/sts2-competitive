@@ -49,6 +49,20 @@ internal static class BotRun
     }
 }
 
+/// <summary>--bot-ascension=N: the bot's run is played at ascension N (the character select screen starts at 0 for it).</summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.StartRunLobby), "BeginRunForAllPlayers")]
+internal static class BotAscensionPatch
+{
+    [HarmonyPriority(Priority.First)]
+    private static void Prefix(MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.StartRunLobby __instance)
+    {
+        if (BotRun.Active && int.TryParse(CommandLineHelper.GetValue("bot-ascension"), out int ascension))
+        {
+            AccessTools.PropertySetter(__instance.GetType(), "Ascension").Invoke(__instance, new object[] { ascension });
+        }
+    }
+}
+
 [HarmonyPatch(typeof(NMainMenu), nameof(NMainMenu._Ready))]
 internal static class BotRunMainMenuPatch
 {
