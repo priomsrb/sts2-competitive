@@ -54,8 +54,12 @@ next to the account's fingerprint, the part nobody can fake.
     GET /                       -> the leaderboard page (tools/leaderboard.html)
     GET /runs                   -> every run: account fingerprint, seeds handed out, active or result, verdict
     GET /leaderboard?ascension=10&mode=standard[&character=..&version=..&min_runs=10]
-                                -> win-rate board (confidence-adjusted) and best-streak board for those runs
-    GET /profile?account=FP     -> one account's record, streaks per board, runs in progress, full history
+                                -> the highest win rates (of players with enough runs) and longest streaks on that board
+    GET /profile?account=FP     -> one account's record, streaks per board, runs in progress, full history; "view" is
+                                   the account on one board (same filters as /leaderboard): record, ranks, and the split by
+                                   character and by ascension
+    GET /players?q=TEXT         -> players whose name contains the text
+    GET /art/NAME               -> the page's pictures, from play/art (tools/gameart.py makes them; the page works without)
 
 A win counts once verified; every other finished run is a loss (abandoned, failed verification included). A run's
 board comes from the settings it was registered with. Runs from before those were sent use the settings verification
@@ -80,12 +84,12 @@ import sys
 import hashlib
 import hmac
 import json
-import math
 import secrets
 import shutil
 import struct
 import threading
 import time
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -129,6 +133,7 @@ class Store:
         self.names: dict[str, str] = {}  # account fingerprint -> display name
         self.saves = log.parent / (log.stem + "-saves")
         self.files = log.parent / (log.stem + "-runs")  # each run's uploaded recording and its verdict
+        self.verdicts: dict[str, tuple[int, dict]] = {}  # run -> its verdict file's time, and what it says
         self.on_finish = None  # called with a run's seed once it finishes
         if log.exists():
             for line in log.read_text(encoding="utf-8").splitlines():
@@ -337,8 +342,16 @@ class Store:
 
     def verdict(self, run: str) -> dict:
         path = self.files / run / "verdict.json"
-        if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            changed = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            changed = None
+        if changed is not None:
+            # The boards need every run's verdict: read each file once, and again only if it changes.
+            known = self.verdicts.get(run)
+            if known is None or known[0] != changed:
+                known = self.verdicts[run] = (changed, json.loads(path.read_text(encoding="utf-8")))
+            return dict(known[1])
         r = self.runs.get(run)
         if r is None:
             return {"status": "no such run"}
@@ -433,12 +446,7 @@ def matches(cat: dict | None, board: dict) -> bool:
     return all(v in (None, "") or str(cat.get(k)) == str(v) for k, v in board.items())
 
 
-def wilson_lower(wins: int, runs: int, z: float = 1.96) -> float:
-    """The lower end of the 95% confidence interval for the win rate: 3 wins in 3 runs doesn't top 60 in 100."""
-    if runs == 0:
-        return 0.0
-    p = wins / runs
-    return (p + z * z / (2 * runs) - z * math.sqrt(p * (1 - p) / runs + z * z / (4 * runs * runs))) / (1 + z * z / runs)
+MIN_RUNS = 10  # finished runs a player needs on a board to be ranked by win rate there; raise it as more people play
 
 
 class Records:
@@ -469,29 +477,74 @@ class Records:
 
     @staticmethod
     def tally(runs: list[dict]) -> dict:
+        """The record of these runs, oldest first. bestStreakAt is when the longest streak got that long (the first time)."""
         wins = sum(o["outcome"] == "win" for o in runs)
         best = current = 0
+        at = None
         for o in runs:
             current = current + 1 if o["outcome"] == "win" else 0
-            best = max(best, current)
+            if current > best:
+                best, at = current, o["at"]
+        played = Counter(o["category"]["character"] for o in runs if o["category"])
         return {"wins": wins, "losses": len(runs) - wins, "runs": len(runs),
-                "winRate": round(wins / len(runs), 4) if runs else None,
-                "adjustedWinRate": round(wilson_lower(wins, len(runs)), 4), "bestStreak": best, "currentStreak": current}
+                "winRate": round(wins / len(runs), 4) if runs else None, "bestStreak": best, "bestStreakAt": at,
+                "currentStreak": current, "character": played.most_common(1)[0][0] if played else None}
 
-    def board(self, board: dict, min_runs: int = 10, limit: int = 100) -> dict:
+    @staticmethod
+    def clean(board: dict) -> dict:
+        return {k: v for k, v in board.items() if v not in (None, "")}
+
+    def board(self, board: dict, min_runs: int = MIN_RUNS, limit: int = 100, outcomes: list | None = None) -> dict:
+        """The two rankings for one board: win rate among players with enough runs there, and longest streak. Of two
+        equal win rates the one over more runs is first; of two equal streaks, the one reached first."""
+        outcomes = self.outcomes() if outcomes is None else outcomes
         by_account: dict[str, list] = {}
-        for o in self.outcomes():
+        for o in outcomes:
             if matches(o["category"], board):
                 by_account.setdefault(o["account"], []).append(o)
         names = dict(self.store.names)
         rows = [{"account": a, "name": names.get(a), **self.tally(runs)} for a, runs in by_account.items()]
-        win_rate = sorted((r for r in rows if r["runs"] >= min_runs), key=lambda r: (-r["adjustedWinRate"], -r["runs"]))
-        streaks = sorted((r for r in rows if r["bestStreak"] > 0), key=lambda r: (-r["bestStreak"], -r["wins"]))
-        return {"board": {k: v for k, v in board.items() if v not in (None, "")}, "minRuns": min_runs,
+        win_rate = sorted((r for r in rows if r["runs"] >= min_runs), key=lambda r: (-r["wins"] / r["runs"], -r["runs"]))
+        streaks = sorted((r for r in rows if r["bestStreak"] > 0), key=lambda r: (-r["bestStreak"], r["bestStreakAt"]))
+        return {"board": self.clean(board), "minRuns": min_runs, "players": len(rows), "runs": sum(r["runs"] for r in rows),
+                "versions": sorted({o["category"]["version"] for o in outcomes if o["category"] and o["category"]["version"]}),
                 "winRate": win_rate[:limit], "bestStreak": streaks[:limit]}
 
-    def profile(self, account: str) -> dict:
-        runs = [o for o in self.outcomes() if o["account"] == account]
+    def view(self, account: str, board: dict, outcomes: list[dict]) -> dict:
+        """One player on one board: their record and ranks there, and the same split by character and by ascension."""
+        ranking = self.board(board, limit=len(outcomes), outcomes=outcomes)
+        mine = [o for o in outcomes if o["account"] == account]
+
+        def split(key: str) -> dict:
+            values = {o["category"][key] for o in mine if o["category"] and matches(o["category"], {**board, key: None})}
+            return {str(v): self.tally([o for o in mine if matches(o["category"], {**board, key: v})])
+                    for v in sorted(values, key=lambda v: (v is None, v))}
+
+        def rank(rows: list[dict]) -> int | None:
+            return next((i for i, r in enumerate(rows, 1) if r["account"] == account), None)
+
+        return {"board": self.clean(board), "minRuns": ranking["minRuns"], "versions": ranking["versions"],
+                "record": self.tally([o for o in mine if matches(o["category"], board)]),
+                "rank": {"winRate": rank(ranking["winRate"]), "bestStreak": rank(ranking["bestStreak"])},
+                "byCharacter": split("character"), "byAscension": split("ascension"),
+                "runs": [o["run"] for o in reversed(mine) if matches(o["category"], board)]}
+
+    def find(self, text: str, limit: int = 8) -> list[dict]:
+        """Players whose name contains the text, or whose fingerprint starts with it."""
+        text = text.strip().lower()
+        if not text:
+            return []
+        with self.store.lock:
+            names = dict(self.store.names)
+            accounts = {fingerprint(a) for a in {r["account"] for r in self.store.runs.values()} if a}
+        found = [(name.lower() != text, not name.lower().startswith(text), name.lower(), a)
+                 for a, name in names.items() if text in name.lower()]
+        found += [(True, True, "", a) for a in accounts - {f[3] for f in found} if a.startswith(text)]
+        return [{"account": f[3], "name": names.get(f[3])} for f in sorted(found)[:limit]]
+
+    def profile(self, account: str, board: dict) -> dict:
+        outcomes = self.outcomes()
+        runs = [o for o in outcomes if o["account"] == account]
         with self.store.lock:
             mine = [(run, r) for run, r in self.store.runs.items() if r["account"] and fingerprint(r["account"]) == account]
         active = [run for run, r in mine if r["result"] is None]
@@ -517,7 +570,7 @@ class Records:
                          if any(o["category"] and o["category"]["mode"] == "dread" for o in runs) else None,
                 "boards": {name: self.tally([o for o in runs if matches(o["category"], c)])
                            for name, c in sorted(boards.items())},
-                "inProgress": active, "beingVerified": pending,
+                "view": self.view(account, board, outcomes), "inProgress": active, "beingVerified": pending,
                 "history": [{**o, "log": f"/log?run={o['run']}", "secret": f"/secret?run={o['run']}",
                              "verdictUrl": f"/verdict?run={o['run']}"} for o in reversed(runs)]}
 
@@ -525,6 +578,8 @@ class Records:
 NAME = re.compile(r"[A-Za-z0-9_\-]([A-Za-z0-9 _\-]{1,18})[A-Za-z0-9_\-]")
 WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
 SEGMENT_NAME = re.compile(r"\d{3}_(act\d+_floor\d+|end)\.mcr")
+ART = Path(__file__).resolve().parent.parent / "play" / "art"  # the page's pictures (tools/gameart.py)
+ART_NAME = re.compile(r"[a-z\-]{1,40}\.webp")
 MAX_SEGMENT_BYTES = 16 * 1024 * 1024
 
 
@@ -775,12 +830,28 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
                 self.send_header("Content-Length", str(len(page)))
                 self.end_headers()
                 return self.wfile.write(page)
+            if url.path.startswith("/art/"):
+                name = url.path[len("/art/"):]
+                picture = ART / name
+                if not ART_NAME.fullmatch(name) or not picture.is_file():
+                    return self._send(404, {"error": "no such picture"})
+                data = picture.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/webp")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                return self.wfile.write(data)
+            board = {k: query.get(k, [""])[0] for k in ("character", "ascension", "mode", "version")}
             if url.path == "/leaderboard":
-                q = {k: v[0] for k, v in query.items()}
-                board = {k: q.get(k) for k in ("character", "ascension", "mode", "version")}
-                return self._send(200, Records(store).board(board, int(q.get("min_runs", 10))))
+                least = query.get("min_runs", [str(MIN_RUNS)])[0]
+                if not re.fullmatch(r"\d{1,6}", least):
+                    return self._send(400, {"error": "min_runs must be a number"})
+                return self._send(200, Records(store).board(board, int(least)))
             if url.path == "/profile":
-                return self._send(200, Records(store).profile(query.get("account", [""])[0]))
+                return self._send(200, Records(store).profile(query.get("account", [""])[0], board))
+            if url.path == "/players":
+                return self._send(200, Records(store).find(query.get("q", [""])[0]))
             if url.path == "/verdict":
                 return self._send(200, store.verdict(run))
             if url.path == "/log":

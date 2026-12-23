@@ -23,3 +23,8 @@ Known before: weak fights and each act's encounter pool are fixed at run start.
       option each. Read every option's code; then run, with `tools/eventsweep.py EVENT:OPTION`, the ones that roll
       something, open a screen, start a fight, lead to more choices or do something unusual. Simple ones ("lose HP, gain
       gold", "leave") need only reading.
+
+## Leaderboard site
+
+- [ ] Raise the runs needed to be ranked by win rate (`MIN_RUNS` in `tools/seedserver.py`, 10 for now) once enough people play.
+- [ ] Before hosting it publicly: ask Mega Crit about using their art, and serve the Kreon font ourselves instead of from Google.

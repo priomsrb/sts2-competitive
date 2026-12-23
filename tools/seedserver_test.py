@@ -424,10 +424,11 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual((rows[fa]["wins"], rows[fa]["losses"]), (6, 2))
         self.assertEqual((rows[fa]["bestStreak"], rows[fa]["currentStreak"]), (3, 1))
         self.assertEqual([r["bestStreak"] for r in a10["bestStreak"]], [9, 3, 3], "longest streak first (c, then a and b)")
-        # Win rate is confidence-adjusted (95% lower bound): c's 9 of 10 (0.60) beats b's 3 of 3 (0.44); with min_runs 10 only c qualifies.
-        order = [r["account"] for r in a10["winRate"]]
-        self.assertLess(order.index(seedserver.fingerprint(c.id)), order.index(seedserver.fingerprint(b.id)))
-        self.assertEqual([r["runs"] for r in self.get("/leaderboard?ascension=10&min_runs=10")[1]["winRate"]], [10])
+        self.assertEqual([r["winRate"] for r in a10["winRate"]], [1.0, 0.9, 0.75], "highest win rate first (b, c, a)")
+        self.assertEqual([r["account"] for r in a10["bestStreak"]][1:], [fa, seedserver.fingerprint(b.id)],
+                         "of two equal streaks, the one reached first")
+        self.assertEqual([r["runs"] for r in self.get("/leaderboard?ascension=10")[1]["winRate"]], [10], "ten runs to be ranked")
+        self.assertEqual(self.get("/leaderboard?min_runs=x")[0], 400)
         # A5: a's one A5 win plus the unproven abandon, which counts everywhere.
         a5 = {r["account"]: r for r in self.get("/leaderboard?ascension=5&min_runs=1")[1]["winRate"]}
         self.assertEqual((a5[fa]["wins"], a5[fa]["losses"]), (1, 1))
@@ -445,6 +446,31 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(c.id))[1]["last"], "loss")
         self.play(a, "win", "failed")
         self.assertEqual(self.get("/profile?account=" + fa)[1]["last"], "failed")
+
+    def test_one_player_on_one_board(self):
+        a, b = Account(), Account()
+        fa = seedserver.fingerprint(a.id)
+        self.post(a, {"op": "name", "name": "Silent Fan"})
+        for i in range(10):
+            self.play(a, "loss" if i == 4 else "win", "verified", character="SILENT")
+            self.play(b, "win", "verified", character="SILENT")
+            if i % 5 == 0:
+                self.play(a, "loss", "verified", character="DEFECT", ascension=3)
+        view = self.get(f"/profile?account={fa}&character=SILENT&ascension=10&mode=standard")[1]["view"]
+        self.assertEqual({k: view["record"][k] for k in ("wins", "losses", "bestStreak", "currentStreak", "winRate")},
+                         {"wins": 9, "losses": 1, "bestStreak": 5, "currentStreak": 5, "winRate": 0.9},
+                         "Defect losses don't break a Silent streak")
+        self.assertEqual(view["rank"], {"winRate": 2, "bestStreak": 2})
+        self.assertEqual((len(view["runs"]), list(view["byAscension"])), (10, ["10"]))
+        self.assertEqual({k: v["losses"] for k, v in self.get("/profile?account=" + fa)[1]["view"]["byCharacter"].items()},
+                         {"SILENT": 1, "DEFECT": 2})
+        defect = self.get(f"/profile?account={fa}&character=DEFECT")[1]["view"]
+        self.assertEqual(defect["rank"], {"winRate": None, "bestStreak": None}, "too few runs, and no win")
+        self.assertEqual(self.get("/players?q=silent")[1], [{"account": fa, "name": "Silent Fan"}])
+        self.assertEqual(self.get("/players?q=" + fa[:6])[1][0]["account"], fa)
+        self.assertEqual(self.get("/players?q=")[1], [])
+        for bad in ("/art/nothing.webp", "/art/../server/secret.txt", "/art/..%5Cserver%5Csecret.txt"):
+            self.assertEqual(self.get(bad)[0], 404)
 
     def test_dread_and_custom(self):
         a = Account()

@@ -696,15 +696,16 @@ badly, keeping the A10 streak. An abandoned run whose start was never sent count
 verification. A run being verified counts for nothing yet. Boards are split by character, ascension, mode (standard;
 daily; custom with its modifiers) and version; any of them can be left open (all characters at A10, say).
 
-- `GET /leaderboard?ascension=10&mode=standard[&character=&version=&min_runs=10]`: the win-rate board, ranked by the
-  95% lower bound of the win rate (Wilson) among accounts with at least `min_runs` runs, and the best-streak board.
+- `GET /leaderboard?ascension=10&mode=standard[&character=&version=&min_runs=10]`: the highest win rates among accounts
+  with at least `min_runs` runs on that board (`MIN_RUNS` in `seedserver.py`, 10 for now: raise it as more people play),
+  and the longest streaks. Until 24 December win rates were ranked by a 95% lower bound instead.
 - `GET /profile?account=FP`: overall record, record and streaks per board, runs in progress or being verified, and
   the full history with links to each run's log, secret and verdict.
 
 Dread mode arrived with v0.115.0 and is another mode on the same boards (part 19).
 
 **Results.** `seedserver_test.py`: 13 tests, including the record rules (a failed win is a loss; an unproven abandon
-breaks streaks on every board; runs being verified don't count; win-rate order follows the confidence bound). End to
+breaks streaks on every board; runs being verified don't count). End to
 end: a verified Defect win and a Necrobinder run abandoned on floor 4 (settings proven from its first room) show as
 1 win and 1 loss, on their own boards.
 
@@ -716,7 +717,14 @@ mode the main menu has a small panel at the bottom left: the name (filled in fro
 fingerprint, and a Leaderboard button that opens the player's profile page in the browser. A refused name says why
 ("that name is taken").
 
-**Page.** The server serves `tools/leaderboard.html` at `/`: filters for ascension (A10 by default), character, mode,
+**Page (rebuilt 24 December).** Portraits pick a character, buttons an ascension and mode; the board opens on ascension
+10. A player's page has the same filters, with their record and ranks for that choice and the split by character and by
+ascension. A streak counts only the runs the filters match, so losing with Ironclad doesn't end a Silent streak. The
+address holds the choice, so a view can be linked. The art comes from the game through `tools/gameart.py` into `play/art`
+and is never committed (Mega Crit's copyright: ask before hosting it publicly); without it, letters stand in.
+`tools/demoboard.py` makes up players to see the page full. The first version, below, had plain tables.
+
+**First page.** The server serves `tools/leaderboard.html` at `/`: filters for ascension (A10 by default), character, mode,
 version and the minimum runs; the win-rate board (with the confidence-adjusted rate it ranks by) and the streak board
 side by side; and each player's profile (record, current and best streak, per-board breakdown, full run history with
 links to each run's verdict, log and revealed secret). Player text only goes into the page as text.
