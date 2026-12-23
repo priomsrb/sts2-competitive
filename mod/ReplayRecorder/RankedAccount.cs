@@ -22,23 +22,102 @@ namespace Sts2Competitive.ReplayRecorder;
 /// </summary>
 internal static class RankedAccount
 {
-    private static ECDsa? _key;
+    private static readonly Dictionary<string, ECDsa> Keys = new();
+    private static readonly object FolderGate = new();
+    private static string? _folder;
 
-    public static string KeyPath => CommandLineHelperValue("ranked-key")
-        ?? Path.Combine(Godot.OS.GetUserDataDir(), "ranked", "account.pem");
+    // One spelling of each folder (the game gives forward slashes): senders and keys are looked up by it.
+    private static string Root => Path.GetFullPath(Path.Combine(Godot.OS.GetUserDataDir(), "ranked"));
 
-    private static string? CommandLineHelperValue(string name) => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue(name);
-
-    private static ECDsa Key
+    /// <summary>
+    /// Where the current game profile's ranked account lives: its key, its uploads, its ranked switch and the note that
+    /// its saved run is unranked. Each profile is its own account, with its own name, record and run. The folder is
+    /// outside the game's profile folder on purpose: deleting a profile must not wipe a bad record, so a new profile
+    /// in the same slot keeps the account.
+    /// </summary>
+    public static string Folder
     {
         get
         {
-            if (_key != null)
+            if (CommandLineHelperValue("ranked-key") is { } given)
             {
-                return _key;
+                return Path.GetDirectoryName(Path.GetFullPath(given))!;
+            }
+            lock (FolderGate)
+            {
+                return _folder ??= FindFolder();
+            }
+        }
+    }
+
+    /// <summary>Every account folder on this computer that has a key.</summary>
+    public static IEnumerable<string> AllFolders() => CommandLineHelperValue("ranked-key") != null || !Directory.Exists(Root)
+        ? new[] { Folder }
+        : Directory.GetFiles(Root, "account.pem", SearchOption.AllDirectories).Select(f => Path.GetDirectoryName(f)!).ToArray();
+
+    private static string FindFolder()
+    {
+        var saves = MegaCrit.Sts2.Core.Saves.SaveManager.Instance;
+        string player = MegaCrit.Sts2.Core.Saves.UserDataPathProvider.GetAccountScopedBasePath(null)["user://".Length..];
+        string folder = Path.Combine(Root, player.Replace('/', Path.DirectorySeparatorChar), $"profile{saves.CurrentProfileId}");
+        Directory.CreateDirectory(folder);
+        // Before accounts were per profile there was one for all of them: it goes to the profile in use. The key moves
+        // last, so a move cut short is finished next time.
+        if (!File.Exists(Path.Combine(Root, "account.pem")))
+        {
+            return folder;
+        }
+        try
+        {
+            if (Directory.Exists(Path.Combine(Root, "outbox")) && !Directory.Exists(Path.Combine(folder, "outbox")))
+            {
+                Directory.Move(Path.Combine(Root, "outbox"), Path.Combine(folder, "outbox"));
+            }
+            foreach (string name in new[] { "unranked-run", "ranked-off", "account.pem" })
+            {
+                if (File.Exists(Path.Combine(Root, name)) && !File.Exists(Path.Combine(folder, name)))
+                {
+                    File.Move(Path.Combine(Root, name), Path.Combine(folder, name));
+                }
+            }
+            Log.Info($"[{ReplayRecorderMod.Id}] ranked: the account now belongs to profile {saves.CurrentProfileId}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Never start a new account because of this: use the old folder until it can be moved.
+            Log.Error($"[{ReplayRecorderMod.Id}] ranked: can't move the account to its profile ({e.Message})");
+            return Root;
+        }
+        return folder;
+    }
+
+    /// <summary>The player switched (or the game first read) the profile: from here on it's another account.</summary>
+    public static void ProfileChanged()
+    {
+        lock (FolderGate)
+        {
+            _folder = null;
+        }
+        Run = null;
+        ServerSaves.Forget();
+        RankedMenu.Forget();
+        RankedProfile.Forget();
+    }
+
+    private static string? CommandLineHelperValue(string name) => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue(name);
+
+    private static ECDsa Key => KeyOf(Folder);
+
+    private static ECDsa KeyOf(string folder)
+    {
+        lock (Keys)
+        {
+            if (Keys.TryGetValue(folder, out ECDsa? known))
+            {
+                return known;
             }
             var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            string path = KeyPath;
+            string path = CommandLineHelperValue("ranked-key") ?? Path.Combine(folder, "account.pem");
             if (File.Exists(path))
             {
                 key.ImportFromPem(File.ReadAllText(path));
@@ -49,39 +128,44 @@ internal static class RankedAccount
                 File.WriteAllText(path, key.ExportPkcs8PrivateKeyPem());
                 Log.Info($"[{ReplayRecorderMod.Id}] ranked: made a new account key");
             }
-            _key = key;
-            Log.Info($"[{ReplayRecorderMod.Id}] ranked: account {Fingerprint}");
+            Keys[folder] = key;
+            Log.Info($"[{ReplayRecorderMod.Id}] ranked: account {FingerprintOf(key)}");
             return key;
         }
     }
 
-    public static string Id => Convert.ToBase64String(Key.ExportSubjectPublicKeyInfo());
-
     /// <summary>The short form shown next to a display name (the server shows the same).</summary>
-    public static string Fingerprint =>
-        Convert.ToHexString(SHA256.HashData(Key.ExportSubjectPublicKeyInfo()))[..12].ToLowerInvariant();
+    public static string Fingerprint => FingerprintOf(Key);
+
+    private static string FingerprintOf(ECDsa key) =>
+        Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo()))[..12].ToLowerInvariant();
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
 
-    private static HttpRequestMessage Signed(string op, object body) => Signed(op, JsonSerializer.SerializeToUtf8Bytes(body));
-
-    private static HttpRequestMessage Signed(string op, byte[] raw)
+    private static HttpRequestMessage Signed(string op, byte[] raw, string? folder)
     {
+        ECDsa key = KeyOf(folder ?? Folder);
+        string id;
+        byte[] signature;
+        lock (key)
+        {
+            id = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+            signature = key.SignData(raw, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        }
         var request = new HttpRequestMessage(HttpMethod.Post, RankedMode.Address!.TrimEnd('/') + "/" + op)
         {
             Content = new ByteArrayContent(raw),
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        request.Headers.Add("X-Account", Id);
-        request.Headers.Add("X-Signature", Convert.ToBase64String(
-            Key.SignData(raw, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
+        request.Headers.Add("X-Account", id);
+        request.Headers.Add("X-Signature", Convert.ToBase64String(signature));
         return request;
     }
 
     /// <summary>Send a signed request off the main thread. Throws with the server's message if it refuses.</summary>
-    public static async Task<JsonElement> PostAsync(string op, object body)
+    public static async Task<JsonElement> PostAsync(string op, object body, string? folder = null)
     {
-        using HttpRequestMessage request = Signed(op, body);
+        using HttpRequestMessage request = Signed(op, JsonSerializer.SerializeToUtf8Bytes(body), folder);
         using HttpResponseMessage response = await Http.SendAsync(request).ConfigureAwait(false);
         string text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         using JsonDocument doc = JsonDocument.Parse(text);
@@ -94,18 +178,19 @@ internal static class RankedAccount
     }
 
     /// <summary>Send an already-serialized body: the status code and the answer's text. Throws if the server can't be reached.</summary>
-    public static async Task<(int status, string text)> SendAsync(string op, byte[] raw, System.Threading.CancellationToken stop = default)
+    public static async Task<(int status, string text)> SendAsync(string op, byte[] raw, System.Threading.CancellationToken stop = default,
+        string? folder = null)
     {
-        using HttpRequestMessage request = Signed(op, raw);
+        using HttpRequestMessage request = Signed(op, raw, folder);
         using HttpResponseMessage response = await Http.SendAsync(request, stop).ConfigureAwait(false);
         return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(stop).ConfigureAwait(false));
     }
 
     /// <summary>The same, waiting for the answer: only at run start and Continue, which are loads anyway.</summary>
-    public static JsonElement Post(string op, object body)
+    public static JsonElement Post(string op, object body, string? folder = null)
     {
         // Run on the thread pool so the wait can't deadlock on the game's synchronization context.
-        return Task.Run(() => PostAsync(op, body)).GetAwaiter().GetResult();
+        return Task.Run(() => PostAsync(op, body, folder)).GetAwaiter().GetResult();
     }
 
     // ---- The ranked run in progress ----
@@ -205,6 +290,17 @@ internal static class RankedAccount
     }
 }
 
+[HarmonyPatch]
+internal static class ProfileChangedPatch
+{
+    private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new[]
+    {
+        nameof(MegaCrit.Sts2.Core.Saves.SaveManager.InitProfileId), nameof(MegaCrit.Sts2.Core.Saves.SaveManager.SwitchProfileId),
+    }.Select(name => (System.Reflection.MethodBase)AccessTools.Method(typeof(MegaCrit.Sts2.Core.Saves.SaveManager), name));
+
+    private static void Postfix() => RankedAccount.ProfileChanged();
+}
+
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class FinishRankedRunPatch
 {
@@ -295,6 +391,8 @@ internal static class ServerSaves
     public static Answer Check(out MegaCrit.Sts2.Core.Saves.SerializableRun? save, out string why)
     {
         save = null;
+        // The account asked about: the player can switch profile while the answer is on its way.
+        string folder = RankedAccount.Folder;
         // A save written just before (save and quit) must reach the server before it is read back: continuing from
         // an older copy would replay differently from the recording.
         if (!Outbox.Drain(TimeSpan.FromSeconds(15)))
@@ -304,7 +402,12 @@ internal static class ServerSaves
         }
         try
         {
-            JsonElement answer = RankedAccount.Post("load", new { op = "load" });
+            JsonElement answer = RankedAccount.Post("load", new { op = "load" }, folder);
+            if (folder != RankedAccount.Folder)
+            {
+                why = "the profile was switched";
+                return Answer.Unreachable;
+            }
             save = JsonSerializer.Deserialize(answer.GetProperty("save").GetString()!,
                 MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
             RankedAccount.TakeRules(answer);
@@ -321,7 +424,8 @@ internal static class ServerSaves
                 ? (seg.GetProperty("name").GetString()!, seg.GetProperty("files").EnumerateObject()
                     .ToDictionary(f => f.Name, f => Convert.FromBase64String(f.Value.GetString()!)))
                 : null;
-            SendUnsent(answer.GetProperty("run").GetString()!);
+            LoadedRun = answer.GetProperty("run").GetString()!;
+            SendUnsent(LoadedRun, folder);
             why = "";
             return Answer.Found;
         }
@@ -341,8 +445,9 @@ internal static class ServerSaves
     /// The room quit in may hold inputs whose seed requests never got through (quit during an outage). Their numbers are
     /// in its recording, so no other input may take them: ask for them now, before the run goes on.
     /// </summary>
-    private static void SendUnsent(string run)
+    private static void SendUnsent(string run, string folder)
     {
+        var (loaded, since) = (LoadedSeed, LoadedSince);
         if (LastSegment is not { } seg || !seg.files.TryGetValue(seg.name + ".inputs.json", out byte[]? json))
         {
             return;
@@ -354,14 +459,30 @@ internal static class ServerSaves
         }
         foreach (var (k, input) in unsent.EnumerateArray().Select(u => (u.GetProperty("K").GetInt32(), u.GetProperty("Input").GetString()!)))
         {
-            if (k != LoadedSeed.k + 1 + LoadedSince.Count)
+            if (k != loaded.k + 1 + since.Count)
             {
                 continue; // it had reached the server: its seed came with the save
             }
-            JsonElement answer = RankedAccount.Post("seed", new { op = "seed", run, k, input });
-            LoadedSince.Add((k, Convert.ToUInt64(answer.GetProperty("seed").GetString(), 16), input));
+            JsonElement answer = RankedAccount.Post("seed", new { op = "seed", run, k, input }, folder);
+            since.Add((k, Convert.ToUInt64(answer.GetProperty("seed").GetString(), 16), input));
             Log.Info($"[{ReplayRecorderMod.Id}] ranked: sent input {k}, made just before quitting");
         }
+    }
+
+    /// <summary>The run the values below are about.</summary>
+    public static string? LoadedRun;
+
+    /// <summary>The number of the last recording the server had of this run when it was loaded, or 0.</summary>
+    public static int LastSegmentNumber(string run) =>
+        run == LoadedRun && LastSegment is { } seg && int.TryParse(seg.name.Split('_')[0], out int n) ? n : 0;
+
+    public static void Forget()
+    {
+        Checked = null;
+        LoadedRun = null;
+        LoadedSeed = (-1, 0UL);
+        LoadedSince = new();
+        LastSegment = null;
     }
 
     /// <summary>The seed number and seed in effect when the server's save was written.</summary>

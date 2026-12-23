@@ -25,6 +25,17 @@ internal static class RankedProfile
     public static Data? Latest;
     public static bool Unreachable;
     private static bool _loading;
+    private static int _generation;
+
+    /// <summary>Another profile, another account: drop what is known and ignore answers on their way.</summary>
+    public static void Forget()
+    {
+        _generation++;
+        _loading = false;
+        Latest = null;
+        Unreachable = false;
+    }
+
     private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     public static Board? At(int ascension) => Latest?.Boards.FirstOrDefault(b => b.Ascension == ascension);
@@ -37,6 +48,7 @@ internal static class RankedProfile
             return;
         }
         _loading = true;
+        int generation = _generation;
         string url = RankedMode.Address!.TrimEnd('/') + "/profile?account=" + RankedAccount.Fingerprint;
         Task.Run(async () =>
         {
@@ -59,6 +71,10 @@ internal static class RankedProfile
             }
             Callable.From(() =>
             {
+                if (generation != _generation)
+                {
+                    return;
+                }
                 _loading = false;
                 Unreachable = data == null;
                 Latest = data ?? Latest;

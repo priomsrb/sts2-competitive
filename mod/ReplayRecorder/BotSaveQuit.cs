@@ -90,7 +90,107 @@ internal static class BotSaveQuit
     private static IEnumerable<string> Spec =>
         (CommandLineHelper.GetValue("bot-save-quit") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    public static bool Active => Spec.Any() || Sweep != null;
+    public static bool Active => Spec.Any() || Sweep != null || AtFloor("bot-switch-profile") != null || AtFloor("bot-delete-profile") != null;
+
+    private static int? AtFloor(string arg) => int.TryParse(CommandLineHelper.GetValue(arg), out int f) ? f : null;
+
+    private static bool _toured;
+
+    /// <summary>
+    /// --bot-switch-profile=F / --bot-delete-profile=F: after floor F, quit to the menu for <see cref="Tour"/> before
+    /// continuing.
+    /// </summary>
+    public static bool DueTour()
+    {
+        int floor = RunManager.Instance.DebugOnlyGetState()?.TotalFloor ?? -1;
+        return !_toured && (AtFloor("bot-switch-profile") ?? AtFloor("bot-delete-profile")) is { } at && floor >= at;
+    }
+
+    private static void Expect(bool ok, string what)
+    {
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: profiles: {(ok ? "ok" : "WRONG")}: {what}");
+        if (!ok)
+        {
+            throw new InvalidOperationException("bot: profiles: " + what);
+        }
+    }
+
+    private static async Task Until(Func<bool> done, string what)
+    {
+        var tree = (SceneTree)Engine.GetMainLoop();
+        var start = DateTime.UtcNow;
+        while (!done())
+        {
+            if ((DateTime.UtcNow - start).TotalSeconds > 40)
+            {
+                Expect(false, what);
+            }
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        Expect(true, what);
+    }
+
+    private static async Task Reload()
+    {
+        SaveManager.Instance.InitPrefsData();
+        SaveManager.Instance.InitProgressData();
+        SaveManager.Instance.SetFtuesEnabled(enabled: false); // the bot can't click through a new player's tutorials
+        NGame.Instance!.ReloadMainMenu();
+        await Task.Delay(1500);
+    }
+
+    private static async Task StartRun(bool ranked)
+    {
+        RankedMode.Choice = ranked;
+        await (Task)AccessTools.Method(typeof(AutoSlayer), "PlayMainMenuAsync").Invoke(FairBot.Bot, new object[] { CancellationToken.None })!;
+        await Until(() => RunManager.Instance.DebugOnlyGetState()?.CurrentRoom != null, ranked ? "ranked run started" : "unranked run started");
+        await Task.Delay(1500);
+    }
+
+    /// <summary>
+    /// On the main menu, with a ranked run saved on this profile. Switching: on profile 2, play an unranked run and leave
+    /// it, then start a ranked one and leave that too, and come back. Deleting: delete this profile; the run must come back
+    /// from the server.
+    /// </summary>
+    private static async Task Tour(string run)
+    {
+        _toured = true;
+        int home = SaveManager.Instance.CurrentProfileId;
+        string account = RankedAccount.Fingerprint;
+        await Task.Delay(1000);
+        if (AtFloor("bot-delete-profile") != null)
+        {
+            SaveManager.Instance.DeleteProfile(home);
+            await Reload();
+            Expect(RankedAccount.Fingerprint == account, "the deleted profile's slot keeps its account");
+            await Until(() => SaveManager.Instance.HasRunSave, "the run came back from the server");
+            await Task.Delay(1000);
+            return;
+        }
+        SaveManager.Instance.SwitchProfileId(2);
+        await Reload();
+        string other = RankedAccount.Fingerprint;
+        Expect(other != account, $"profile 2 has its own account ({account}, {other})");
+        Expect(!SaveManager.Instance.HasRunSave, "profile 2 has no run to continue");
+        await StartRun(ranked: false);
+        Expect(RankedMode.CasualRun && RankedAccount.Run == null, "the run on profile 2 is unranked");
+        await NGame.Instance!.ReturnToMainMenu();
+        await Task.Delay(1000);
+        Expect(RankedMode.SavedRunIsCasual, "profile 2's saved run is unranked");
+        SaveManager.Instance.SwitchProfileId(home);
+        await Reload();
+        Expect(!RankedMode.SavedRunIsCasual && RankedMode.Choice, "back home the saved run is still ranked, and so is the switch");
+        SaveManager.Instance.SwitchProfileId(2);
+        await Reload();
+        await StartRun(ranked: true);
+        Expect(RankedAccount.Run != null && RankedAccount.Run != run && !RankedMode.CasualRun, $"a second ranked run on profile 2 ({RankedAccount.Run})");
+        await NGame.Instance!.ReturnToMainMenu();
+        // Straight back, with profile 2's uploads and menu check possibly still on their way.
+        SaveManager.Instance.SwitchProfileId(home);
+        await Reload();
+        Expect(RankedAccount.Fingerprint == account && SaveManager.Instance.HasRunSave && !RankedMode.SavedRunIsCasual, "home again, with its own account and run");
+        await Until(() => !RankedMenu.Checking, "the menu's check is done");
+    }
 
     /// <summary>Cancels the bot's room step when a <c>room@</c> point is reached.</summary>
     public static CancellationTokenSource? Interrupt;
@@ -201,10 +301,15 @@ internal static class BotSaveQuit
         var tree = (SceneTree)Engine.GetMainLoop();
         var before = RunManager.Instance.DebugOnlyGetState();
         Log.Info($"[{ReplayRecorderMod.Id}] bot: save and quit ({why}, floor {before?.TotalFloor})");
+        bool tour = DueTour();
         await NGame.Instance!.ReturnToMainMenu();
         for (int i = 0; i < 10; i++)
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        if (tour)
+        {
+            await Tour(before!.Rng.StringSeed);
         }
         if (CommandLineHelper.GetValue("bot-edit-save-file") is { } fileEdit && int.TryParse(fileEdit, out int fileGold))
         {
@@ -228,6 +333,10 @@ internal static class BotSaveQuit
             throw new InvalidOperationException("bot: no run save to continue from");
         }
         SerializableRun save = read.SaveData;
+        if (tour)
+        {
+            Expect(save.SerializableRng.Seed == before!.Rng.StringSeed, "continuing the same run");
+        }
         if (CommandLineHelper.GetValue("bot-edit-save") is { } edit && int.TryParse(edit, out int extraGold))
         {
             // Tamper test: the save file is edited between quitting and continuing.
@@ -378,7 +487,7 @@ internal static class BotRunLoopPatch
                 await Call(bot, "AbandonRunAsync", ct);
                 return;
             }
-            if (BotSaveQuit.Due("map"))
+            if (BotSaveQuit.Due("map") || BotSaveQuit.DueTour())
             {
                 watchdog.Reset("Save and quit after room");
                 if (!await BotSaveQuit.QuitAndContinue("room done"))

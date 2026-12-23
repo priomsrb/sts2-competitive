@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -13,15 +14,14 @@ namespace Sts2Competitive.ReplayRecorder;
 /// Each is a file in <c>ranked/outbox</c> next to the account key, sent strictly in order: a failure to reach the
 /// server (or a server error) is retried with backoff, holding back everything after it; a refusal (4xx) is final,
 /// since sending it again can't change the answer. What is left at a quit or crash goes out on the next launch, before
-/// a new run is registered or a run continued.
+/// a new run is registered or a run continued. Each account (game profile) has its own outbox and sender: what one
+/// profile left behind is still sent, signed with its own key, while another is in use.
 /// </summary>
 internal static class Outbox
 {
     private static readonly object Gate = new();
-    private static Task _sender = Task.CompletedTask;
+    private static readonly Dictionary<string, Task> Senders = new();
     private static long _last;
-
-    public static string Folder => Path.Combine(Path.GetDirectoryName(RankedAccount.KeyPath)!, "outbox");
 
     public static int PendingCount
     {
@@ -29,25 +29,28 @@ internal static class Outbox
         {
             lock (Gate)
             {
-                return Pending().Length;
+                return Pending(RankedAccount.Folder).Length;
             }
         }
     }
 
-    private static string[] Pending() =>
-        Directory.Exists(Folder) ? Directory.GetFiles(Folder, "*.json").OrderBy(f => f, StringComparer.Ordinal).ToArray() : Array.Empty<string>();
+    private static string Box(string account) => Path.Combine(account, "outbox");
+
+    private static string[] Pending(string account) =>
+        Directory.Exists(Box(account)) ? Directory.GetFiles(Box(account), "*.json").OrderBy(f => f, StringComparer.Ordinal).ToArray() : Array.Empty<string>();
 
     /// <summary>Queue a signed request. <paramref name="replaces"/>: drop queued ones of the same op it makes stale.</summary>
     public static void Add(string op, object body, Func<JsonElement, bool>? replaces = null)
     {
         byte[] raw = JsonSerializer.SerializeToUtf8Bytes(body);
+        string account = RankedAccount.Folder;
         lock (Gate)
         {
-            Directory.CreateDirectory(Folder);
+            Directory.CreateDirectory(Box(account));
             if (replaces != null)
             {
                 // Not the head of the queue: it may be in flight.
-                foreach (string f in Pending().Skip(1).Where(f => f.EndsWith($".{op}.json", StringComparison.Ordinal)))
+                foreach (string f in Pending(account).Skip(1).Where(f => f.EndsWith($".{op}.json", StringComparison.Ordinal)))
                 {
                     using JsonDocument queued = JsonDocument.Parse(File.ReadAllBytes(f));
                     if (replaces(queued.RootElement))
@@ -56,18 +59,27 @@ internal static class Outbox
                     }
                 }
             }
-            long seq = Math.Max(_last + 1, Pending().Select(f => long.TryParse(Path.GetFileName(f).Split('.')[0], out long n) ? n + 1 : 0)
+            long seq = Math.Max(_last + 1, Pending(account).Select(f => long.TryParse(Path.GetFileName(f).Split('.')[0], out long n) ? n + 1 : 0)
                 .DefaultIfEmpty(0).Max());
             _last = seq;
-            string path = Path.Combine(Folder, $"{seq:D10}.{op}.json");
+            string path = Path.Combine(Box(account), $"{seq:D10}.{op}.json");
             File.WriteAllBytes(path + ".tmp", raw);
             File.Move(path + ".tmp", path);
         }
-        Kick();
+        Kick(account);
+    }
+
+    /// <summary>Send what any profile's account still has queued.</summary>
+    public static void KickAll()
+    {
+        foreach (string account in RankedAccount.AllFolders())
+        {
+            Kick(account);
+        }
     }
 
     /// <summary>Start sending, if anything is queued and nothing is sending.</summary>
-    public static void Kick()
+    private static void Kick(string account)
     {
         if (string.IsNullOrEmpty(RankedMode.Address))
         {
@@ -75,9 +87,9 @@ internal static class Outbox
         }
         lock (Gate)
         {
-            if (_sender.IsCompleted && Pending().Length > 0)
+            if ((!Senders.TryGetValue(account, out Task? sender) || sender.IsCompleted) && Pending(account).Length > 0)
             {
-                _sender = Task.Run(SendAll);
+                Senders[account] = Task.Run(() => SendAll(account));
             }
         }
     }
@@ -85,31 +97,32 @@ internal static class Outbox
     /// <summary>Wait until everything queued has been sent. False if that took longer than <paramref name="timeout"/>.</summary>
     public static bool Drain(TimeSpan timeout)
     {
-        Kick();
+        string account = RankedAccount.Folder;
+        Kick(account);
         var until = DateTime.UtcNow + timeout;
         while (true)
         {
             Task sender;
             lock (Gate)
             {
-                if (Pending().Length == 0)
+                if (Pending(account).Length == 0)
                 {
                     return true;
                 }
-                sender = _sender;
+                sender = Senders.GetValueOrDefault(account, Task.CompletedTask);
             }
             TimeSpan left = until - DateTime.UtcNow;
             if (left <= TimeSpan.Zero)
             {
-                Log.Warn($"[{ReplayRecorderMod.Id}] ranked: {Pending().Length} upload(s) still waiting for the server");
+                Log.Warn($"[{ReplayRecorderMod.Id}] ranked: {Pending(account).Length} upload(s) still waiting for the server");
                 return false;
             }
             sender.Wait(left < TimeSpan.FromMilliseconds(200) ? left : TimeSpan.FromMilliseconds(200));
-            Kick();
+            Kick(account);
         }
     }
 
-    private static async Task SendAll()
+    private static async Task SendAll(string account)
     {
         var backoff = TimeSpan.FromSeconds(0.5);
         while (true)
@@ -117,7 +130,7 @@ internal static class Outbox
             string? head;
             lock (Gate)
             {
-                head = Pending().FirstOrDefault();
+                head = Pending(account).FirstOrDefault();
             }
             if (head == null)
             {
@@ -136,7 +149,7 @@ internal static class Outbox
             (int status, string text) answer;
             try
             {
-                answer = await RankedAccount.SendAsync(op, raw).ConfigureAwait(false);
+                answer = await RankedAccount.SendAsync(op, raw, folder: account).ConfigureAwait(false);
             }
             catch (Exception e)
             {

@@ -13,8 +13,8 @@ namespace Sts2Competitive.ReplayRecorder;
 /// <summary>
 /// Whether the run being played is ranked. The player picks on the character select screen (the choice is remembered);
 /// it is fixed once the run starts. In an unranked run the mod stays out of the way: no seeds, uploads or recording,
-/// and Continue uses the local save. The game keeps one single-player save, so one marker file next to the account key
-/// says whether that save is an unranked run.
+/// and Continue uses the local save. The game keeps one single-player save per profile, so a marker file next to
+/// that profile's account key says whether that save is an unranked run.
 /// </summary>
 internal static class RankedMode
 {
@@ -27,7 +27,7 @@ internal static class RankedMode
     /// <summary>The run being played (or, on the main menu, the saved one) is unranked although a server is set.</summary>
     public static bool CasualRun;
 
-    private static string Folder => Path.GetDirectoryName(RankedAccount.KeyPath)!;
+    private static string Folder => RankedAccount.Folder;
     private static string Marker => Path.Combine(Folder, "unranked-run");
     private static string OffFile => Path.Combine(Folder, "ranked-off");
 
@@ -51,6 +51,9 @@ internal static class RankedMode
             Log.Info($"[{ReplayRecorderMod.Id}] ranked: this run is unranked");
         }
     }
+
+    /// <summary>The save on this profile is (again) its ranked run.</summary>
+    public static void SavedRunIsRanked() => SetFile(Marker, false);
 
     private static void SetFile(string path, bool present)
     {

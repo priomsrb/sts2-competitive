@@ -108,6 +108,14 @@ internal static class RunLog
         }
     }
 
+    /// <summary>
+    /// The number after the run's last recording, here or on the server (a continued run may have none here: the
+    /// profile was deleted, or it was played on another computer).
+    /// </summary>
+    private static int NextNumber(string runDir, string run) => 1 + Math.Max(ServerSaves.LastSegmentNumber(run),
+        Directory.GetFiles(runDir, "*.mcr").Select(f => int.TryParse(Path.GetFileName(f).Split('_')[0], out int n) ? n : 0)
+            .DefaultIfEmpty(0).Max());
+
     /// <summary>Writes the run's final state as <c>NNN_end.mcr</c>: what the last segment must lead to.</summary>
     public static void ArchiveEndState(SerializableRun finalState, bool victory)
     {
@@ -118,7 +126,7 @@ internal static class RunLog
         lock (Gate)
         {
             Directory.CreateDirectory(runDir);
-            int seq = Directory.GetFiles(runDir, "*.mcr").Length + 1;
+            int seq = NextNumber(runDir, state?.Rng.StringSeed ?? "");
             string target = Path.Combine(runDir, $"{seq:000}_end.mcr");
             var end = new CombatReplay
             {
@@ -157,7 +165,7 @@ internal static class RunLog
         lock (Gate)
         {
             Directory.CreateDirectory(runDir);
-            int seq = Directory.GetFiles(runDir, "*.mcr").Length + 1;
+            int seq = NextNumber(runDir, seed);
             string target = Path.Combine(runDir, $"{seq:000}_act{_segmentAct}_floor{_segmentFloor:00}.mcr");
             var writer = new PacketWriter();
             writer.Write(replay.Anonymized());

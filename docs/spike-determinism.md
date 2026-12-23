@@ -922,6 +922,24 @@ A real win from before this change still verifies under rules 1, and fails if th
 Still fixed at run start: which three easy fights each act can open with, and which fights are in its pool; only their
 order is decided late.
 
+## Part 18: each game profile has its own ranked account
+
+The account key, the upload queue, the ranked switch and the note that a saved run is unranked used to be shared by the
+game's three profiles. So a ranked run left on profile 1 could be continued as unranked after an unranked run on
+profile 2, and continuing it on another profile numbered its recordings from 1 again. Now each profile is an account
+of its own, in `ranked/<platform>/<player>/profileN`, with its own name, record, streak and run in progress.
+
+- **An existing account** moves to the profile in use when the update first runs. The others start new ones.
+- **Deleting a profile** doesn't touch its account: a new profile in the same slot keeps the name, record and run, so
+  the game offers no quick way to drop a bad record. A ranked run whose save is gone (a deleted profile, or an unranked
+  run that took its place) is fetched from the server when the menu opens, and its recordings go on from the server's
+  last number.
+- **Switching** drops what the menu knew, ignores answers still on their way for the other account, and keeps sending
+  each account's queued uploads with its own key.
+
+Tested with `--bot-switch-profile=F` (quit a ranked run, play unranked and then ranked on profile 2, come back and
+finish) and `--bot-delete-profile=F` (delete the profile mid-run, then continue), also with 60% of uploads failing.
+
 ## Next steps
 
 1. ~~Recorder mod~~ and ~~headless playback check~~: done (part 2).

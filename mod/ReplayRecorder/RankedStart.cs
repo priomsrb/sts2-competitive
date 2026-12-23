@@ -71,7 +71,7 @@ internal static class RegisterRankedRunPatch
                 bool again = !BotRun.Active && (other == null
                     ? await Ask("Can't start a ranked run", "The ranked server isn't answering.", "Try again", "Play unranked")
                     : await Ask("You have a ranked run in progress",
-                        "It isn't saved on this computer. Give it up to start a new one? It counts as a loss.",
+                        "Give it up to start a new one? It counts as a loss.",
                         "Take the loss", "Play unranked"));
                 if (!again)
                 {

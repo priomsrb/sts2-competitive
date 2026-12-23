@@ -34,6 +34,60 @@ internal static class RankedMenu
 
     public static bool Applies => ServerSaves.Active && SaveManager.Instance.HasRunSave;
 
+    public static bool Checking => _checking;
+
+    private static int _generation;
+
+    /// <summary>The profile changed: answers on their way are about another account.</summary>
+    public static void Forget()
+    {
+        _generation++;
+        _checking = false;
+    }
+
+    /// <summary>
+    /// The profile has no saved run, but its account may have one in progress on the server (the profile was deleted, or an
+    /// unranked run took the save's place). Get the save back so Continue works as usual.
+    /// </summary>
+    public static void Restore(NMainMenu menu)
+    {
+        if (_checking)
+        {
+            return;
+        }
+        _checking = true;
+        int generation = _generation;
+        Task.Run(() =>
+        {
+            ServerSaves.Answer answer = ServerSaves.Check(out var save, out _);
+            Callable.From(() =>
+            {
+                if (generation != _generation)
+                {
+                    return;
+                }
+                _checking = false;
+                if (answer != ServerSaves.Answer.Found || save == null || SaveManager.Instance.HasRunSave
+                    || MegaCrit.Sts2.Core.Runs.RunManager.Instance.IsInProgress || !GodotObject.IsInstanceValid(menu))
+                {
+                    return;
+                }
+                RankedMode.SavedRunIsRanked();
+                RankedAccount.Run = null;
+                Traverse.Create(SaveManager.Instance).Field("_runSaveManager")
+                    .GetValue<MegaCrit.Sts2.Core.Saves.Managers.RunSaveManager>().SaveRun(save, isMultiplayer: false)
+                    .ContinueWith(_ => Callable.From(() =>
+                    {
+                        if (generation == _generation && GodotObject.IsInstanceValid(menu))
+                        {
+                            Log.Info($"[{ReplayRecorderMod.Id}] ranked menu: got the run in progress back from the server");
+                            menu.RefreshButtons();
+                        }
+                    }).CallDeferred());
+            }).CallDeferred();
+        });
+    }
+
     /// <summary>Ask the server in the background, then refresh the menu with its answer.</summary>
     public static void StartCheck(NMainMenu menu)
     {
@@ -42,6 +96,7 @@ internal static class RankedMenu
             return;
         }
         _checking = true;
+        int generation = _generation;
         ServerSaves.Checked = null;
         Log.Info($"[{ReplayRecorderMod.Id}] ranked menu: checking the server for a run to continue");
         Task.Run(() =>
@@ -49,6 +104,10 @@ internal static class RankedMenu
             ServerSaves.Answer answer = ServerSaves.Check(out var save, out string why);
             Callable.From(() =>
             {
+                if (generation != _generation)
+                {
+                    return;
+                }
                 ServerSaves.Checked = (answer, save, why);
                 _checking = false;
                 Log.Info($"[{ReplayRecorderMod.Id}] ranked menu: server answered {answer}" + (why.Length > 0 ? $" ({why})" : ""));
@@ -123,6 +182,7 @@ internal static class RankedMenu
         {
             BuildCard(menu);
         }
+        Outbox.KickAll();
         RankedProfile.Load();
         LinkFocus(menu);
     }
@@ -236,7 +296,7 @@ internal static class RankedMenu
         {
             _nameEdit!.Text = RankedProfile.Latest?.Name ?? "";
             _nameEdit.GrabFocus();
-            SetStatus($"3 to 20 letters, digits, spaces, _ or -. Account {RankedAccount.Fingerprint}");
+            SetStatus($"3 to 20 letters, digits, spaces, _ or -. Each game profile has its own ranked name and record. Account {RankedAccount.Fingerprint}");
         }
         else
         {
@@ -389,6 +449,10 @@ internal static class RankedMenuPatch
         if (RankedMenu.Applies && ServerSaves.Checked == null)
         {
             RankedMenu.StartCheck(__instance);
+        }
+        else if (RankedMode.Available && !SaveManager.Instance.HasRunSave)
+        {
+            RankedMenu.Restore(__instance);
         }
     }
 
