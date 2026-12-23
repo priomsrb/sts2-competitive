@@ -1009,6 +1009,19 @@ replacements from the same slots, up to four times in a row), Membership Card, a
 Asking the server for the run to continue is now tried three times; one lost request used to be reported as "can't
 reach the server". The bot can't enchant with Kifuda (it confirms with no card picked), so that relic is untested.
 
+**Rest sites.** The two new options, Restore (Wuppy) and Evolve (Byrdpip), were each quit during their animation and
+again once done (`eventsweep.py REST:RESTORE REST:EVOLVE`). Continue finishes the option, once, and both runs verify.
+The relics came from the console, at 0 HP and ready to evolve.
+
+**Cheats, repeated on v0.115.0** with `tools/cheatcheck.py`, beside an honest run that passes:
+
+| Cheat | Result |
+|---|---|
+| Gold added to the save as it is loaded | caught |
+| Gold added to the save file on disk | ignored: the game continues from the server's save |
+| `gold 77` in the console | caught |
+| Starting a room over after quitting it | caught |
+
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
 

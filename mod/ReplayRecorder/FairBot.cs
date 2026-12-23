@@ -60,6 +60,10 @@ internal static class FairBot
         {
             commands.Add($"gold {gold - player.Gold}");
         }
+        if (eventId == "REST")
+        {
+            commands.AddRange(BotRestTest.Option == "EVOLVE" ? new[] { "relic add BYRDPIP", "card BYRD_SWOOP deck" } : new[] { "relic add WUPPY" });
+        }
         if (eventId == "SHOP" && MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("bot-event-options") == "COURIER" && player.Relics.All(r => r.Id.Entry != "THE_COURIER"))
         {
             commands.Add("relic add THE_COURIER"); // sold items are replaced by new ones

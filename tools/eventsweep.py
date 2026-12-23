@@ -12,6 +12,8 @@ SHOP (or SHOP:anything, for another seed; SHOP:COURIER with that relic, SHOP:rel
 that one, quitting with its screen open) buys each kind of item and removes a card in a
 shop instead, and checks that gold, stock, prices, deck, relics and potions are the same after each quit.
 
+REST:RESTORE and REST:EVOLVE take that rest site option, quitting while its animation plays and again after it.
+
 EVENT:OPTION takes the options whose text key ends in OPTION instead of random ones. OUT/<event>/rolls.txt lists every
 random number drawn in the event with the seed and input it belongs to.
 """
@@ -71,6 +73,16 @@ def rolls_in_event(work: Path, log: str, event: str) -> str:
     return "\n".join(out)
 
 
+def problems(summary: dict) -> list[str]:
+    """What verify.py's results hold against a run (its last room may be incomplete: the run was abandoned there)."""
+    rooms = [r for r in summary["results"] if isinstance(r, dict)]
+    last = max((r.get("file", "") for r in rooms), default="")
+    return [f"{r.get('file')}: {r.get('status')} {r.get('stateCheck') or ''} {str(r.get('stateDiffs') or r.get('error') or '')[:160]}"
+            for r in rooms
+            if r.get("status") != "ok" and not (r.get("file") == last and r.get("status") == "incomplete")] \
+        + [f"seeds: {json.dumps(a)[:200]}" for a in summary.get("seedAudit", {}).values() if a["unused"] or a["neverServed"]]
+
+
 def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> dict:
     event, _, options = spec.partition(":")
     name = event + ("-" + options.replace("+", "-") if options else "")
@@ -79,6 +91,7 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
     game_args = ["--bot-survive", f"--ranked-server={args.server}", f"--test-prefer-event={event}", "--log-rolls",
                  f"--bot-sweep-event={event}@{act}", *([f"--bot-event-options={options.replace('+', ',')}"] if options else [])]
     test = [f"--test-shop-relic={options}"] if event == "SHOP" and len(options) > 1 and options != "COURIER" else []
+    test += ["--test-rest-ready"] if event == "REST" else []
     game_args += test
     if not (args.reuse and (out / "work").exists()):
         subprocess.run([sys.executable, str(ROOT / "tools" / "botrun.py"), "--game", str(args.game),
@@ -87,16 +100,16 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     logs = sorted((out / "work").glob("*/game.log"))
     log = logs[-1].read_text(encoding="utf-8", errors="replace") if logs else ""
-    seen = "test option chose " + event in log or (event == "SHOP" and "of SHOP" in log)
+    seen = "test option chose " + event in log or (event in ("SHOP", "REST") and f"of {event}" in log)
     if not seen and attempt < 3:
         return sweep(spec, act, args, attempt + 1)  # the act's Ancient, say, rules it out: another run
     (out / "rolls.txt").write_text(rolls_in_event(out / "work", log, event), encoding="utf-8")
     result = {
         "event": name, "act": act, "seen": seen,
         "taken": re.findall(r"logged input: event -?\d+ \S*?\.options\.(\w+)", log[log.find("test option chose"):])
-                 or re.findall(r"bot: sweep: quitting after input \d+ \(([^)]*)\) of SHOP", log),
+                 or re.findall(r"bot: sweep: quitting after input \d+ \(([^)]*)\) of (?:SHOP|REST)", log),
         "quits": len(re.findall(r"bot: sweep: quitting after input", log)) + len(re.findall(r"bot: save and quit \(mid-fight", log)),
-        "shopChanged": re.findall(r"bot: shop: after quitting \(([^)]*)\): CHANGED", log),
+        "shopChanged": re.findall(r"bot: (?:shop|rest): after quitting \(([^)]*)\): CHANGED", log),
         "missed": len(re.findall(r"bot: sweep: MISSED", log)),
         "resumed": len(re.findall(r"continue: room resumed after", log)),
         # Quit after a fight the event started: the game saves then, and Continue goes back to the rewards.
@@ -119,13 +132,9 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
         result["verdict"] = "verifier wrote no results"
         return result
     rooms = [r for r in rooms if isinstance(r, dict)]
-    last = max((r.get("file", "") for r in rooms), default="")
-    bad = [f"{r.get('file')}: {r.get('status')} {r.get('stateCheck') or ''} {str(r.get('stateDiffs') or r.get('error') or '')[:160]}"
-           for r in rooms
-           if r.get("status") != "ok" and not (r.get("file") == last and r.get("status") == "incomplete")]
+    bad = problems(summary)
     result["quitRoomsChecked"] = sum(1 for r in rooms if "continued" in str(r.get("stateCheck")))
     result["bad"] = bad
-    bad += [f"seeds: {json.dumps(a)[:200]}" for a in summary.get("seedAudit", {}).values() if a["unused"] or a["neverServed"]]
     if result["missed"] or result["shopChanged"] or result["resumeErrors"] or result["botFailed"] or result["quits"] != result["resumed"] + result["afterFight"]:
         bad.append("save and quit")
     result["verdict"] = "ok" if not bad else "FAILED"

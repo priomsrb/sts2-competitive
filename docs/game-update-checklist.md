@@ -24,6 +24,9 @@ What to do when the game updates, and what to test. Add to it whenever an update
 
 ## 3. Test
 
+Read everything that changed, then run one of each kind plus anything unusual. Reading covers rare paths a bot never
+takes and shows what needs a test; only running shows whether quitting and replaying work.
+
 Everything runs headless and silent, in private profiles, against a server with 100 ms of lag. Independent parts can run
 at the same time; about 6 to 8 games at once worked.
 
@@ -34,11 +37,11 @@ at the same time; about 6 to 8 games at once worked.
 - [ ] **All other events, one option each:** the same command without event names.
 - [ ] **Shops:** `SHOP:A SHOP:B SHOP:COURIER`, and `SHOP:RELIC` for each shop relic marked "opens a screen". Also
       `FAKE_MERCHANT` and `FAKE_MERCHANT:FOUL`.
+- [ ] **Rest site options:** `REST:RESTORE REST:EVOLVE`, and any new option (see `BotRestTest.cs`).
 - [ ] **Whole runs:** `tools/botrun.py` against a seed server, then `tools/verify.py --segments --seed-server URL`:
       every character, standard and Dread, ascension 0 and 10, some with `--bot-save-quit`, at least one into act 3.
 - [ ] **Profiles:** `--bot-switch-profile=F` and `--bot-delete-profile=F`.
-- [ ] **Cheats are still caught:** `--bot-edit-save=N`, `--bot-direct-console=gold_77` and `--test-skip-resume` must
-      each fail verification.
+- [ ] **Cheats are still caught:** `python tools/cheatcheck.py --game EXE --out DIR` (2 minutes). It must exit with 0.
 - [ ] **Version check:** the new build in the old game copy must turn itself off, and say so in the menu.
 - [ ] **By hand:** the ranked switch, menu and messages with mouse and controller; one real run with a save and quit.
 
@@ -69,11 +72,9 @@ Check these first; each one has bitten us.
 
 Remove each line once it passes.
 
-- The new rest site options: Restore (from the Wuppy relic) and Evolve (from Byrdpip). No test run has used either.
 - Changed relics that open a screen (Astrolabe, Kaleidoscope, Massive Scroll, New Leaf, Pael's Growth, Royal Stamp,
   Scroll Boxes, Toy Box, Yummy Cookie): a few came up by
   chance in bot runs, but none has been tested with a quit while its screen is open.
 - Kifuda: the bot can't work its screen.
 - The older events: one option each, not all of them.
-- The cheat checks have not been repeated on this version.
 - A won run, a played (not bot) run, controller use, and the menu's "ranked is off" note on screen.

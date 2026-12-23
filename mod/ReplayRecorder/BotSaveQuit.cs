@@ -69,6 +69,10 @@ internal static class BotSaveQuit
     /// <summary>The event under test was entered (its room, or a fight it started, is the current room).</summary>
     public static bool InSweepEvent()
     {
+        if (SweepsRest)
+        {
+            return RunManager.Instance.DebugOnlyGetState() is { CurrentRoom: RestSiteRoom, VisitedMapCoords.Count: > 1 };
+        }
         if (SweepsShop)
         {
             return RunManager.Instance.DebugOnlyGetState()?.CurrentRoom is MerchantRoom;
@@ -80,6 +84,9 @@ internal static class BotSaveQuit
 
     /// <summary>The sweep tests a shop, not an event (see <see cref="BotShopTest"/>, which decides when to quit).</summary>
     public static bool SweepsShop => Sweep?.id == "SHOP";
+
+    /// <summary>The sweep tests a rest site option (see <see cref="BotRestTest"/>).</summary>
+    public static bool SweepsRest => Sweep?.id == "REST";
 
     public static bool SweepEventSeen;
     private static bool _sweepFightQuit;
@@ -215,7 +222,7 @@ internal static class BotSaveQuit
     public static void OnInput(string kind)
     {
         var state = RunManager.Instance.DebugOnlyGetState();
-        if (SweepsShop)
+        if (SweepsShop || SweepsRest)
         {
             SweepEventSeen |= InSweepEvent();
             return;
@@ -479,6 +486,10 @@ internal static class BotRunLoopPatch
                 {
                     await BotShopTest.Play(random, () => Call(bot, "DrainOverlayScreensAsync", c, false), c);
                 }
+                if (BotSaveQuit.SweepsRest && BotSaveQuit.InSweepEvent())
+                {
+                    await BotRestTest.Play(c);
+                }
                 // Quit partway through the room and continued: carry on from where it is now.
                 if (resumed && RoomResume.Resumed && State.CurrentRoom is TreasureRoom)
                 {
@@ -690,7 +701,7 @@ internal static class SweepMapPatch
         var state = RunManager.Instance.DebugOnlyGetState()!;
         var me = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state)!;
         bool first = state.CurrentActIndex == 0 && state.VisitedMapCoords.Count == 0;
-        var want = first ? MegaCrit.Sts2.Core.Map.MapPointType.RestSite
+        var want = first || BotSaveQuit.SweepsRest ? MegaCrit.Sts2.Core.Map.MapPointType.RestSite
             : BotSaveQuit.SweepsShop ? MegaCrit.Sts2.Core.Map.MapPointType.Shop
             : FairBot.WantsWound(sweep.id) && me.Creature.CurrentHp > me.Creature.MaxHp * 7 / 10 ? MegaCrit.Sts2.Core.Map.MapPointType.Monster
             : MegaCrit.Sts2.Core.Map.MapPointType.Unknown;
