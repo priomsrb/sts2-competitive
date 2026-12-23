@@ -1013,6 +1013,16 @@ reach the server". The bot can't enchant with Kifuda (it confirms with no card p
 again once done (`eventsweep.py REST:RESTORE REST:EVOLVE`). Continue finishes the option, once, and both runs verify.
 The relics came from the console, at 0 HP and ready to evolve.
 
+**Relics that open a screen.** The changed ones, quit with their screen open and then finished after Continue: Astrolabe
+and New Leaf (transform), Pael's Growth and Royal Stamp (enchant), Yummy Cookie (upgrade), Scroll Boxes (choose a
+bundle), Kaleidoscope and Toy Box (rewards, quit after each one). All verify. Royal Stamp was bought in a shop
+(`SHOP:ROYAL_STAMP`), the others came from the Ancient that opens act 1 or 2 (`ANCIENT:RELIC`), as did Golden Pearl and
+Large Capsule, which act at once. Massive Scroll is only offered in multiplayer.
+
+The first try failed verification because of the bot: its selector answered in the same instant, so the event ended,
+and saved, before the game had put the choice in the run's history. No player can do that through a screen, and relics
+that act at once pass.
+
 **Cheats, repeated on v0.115.0** with `tools/cheatcheck.py`, beside an honest run that passes:
 
 | Cheat | Result |

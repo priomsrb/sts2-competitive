@@ -150,3 +150,18 @@ internal static class ShopRelicPatch
         }
     }
 }
+
+/// <summary>An Ancient's relic has no real price: sell it at a shop relic's.</summary>
+[HarmonyPatch(typeof(RelicModel), nameof(RelicModel.MerchantCost), MethodType.Getter)]
+internal static class ShopRelicPricePatch
+{
+    private static bool Prepare() => ShopRelicPatch.Wanted != null;
+
+    private static void Postfix(RelicModel __instance, ref int __result)
+    {
+        if (__instance.Id.Entry == ShopRelicPatch.Wanted)
+        {
+            __result = 200;
+        }
+    }
+}

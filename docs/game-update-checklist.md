@@ -37,6 +37,8 @@ at the same time; about 6 to 8 games at once worked.
 - [ ] **All other events, one option each:** the same command without event names.
 - [ ] **Shops:** `SHOP:A SHOP:B SHOP:COURIER`, and `SHOP:RELIC` for each shop relic marked "opens a screen". Also
       `FAKE_MERCHANT` and `FAKE_MERCHANT:FOUL`.
+- [ ] **Ancients' relics:** `ANCIENT:RELIC` for each one marked "opens a screen", and one or two that act at once
+      (`GOLDEN_PEARL`). An Ancient's relic belongs here, not in the shop test.
 - [ ] **Rest site options:** `REST:RESTORE REST:EVOLVE`, and any new option (see `BotRestTest.cs`).
 - [ ] **Whole runs:** `tools/botrun.py` against a seed server, then `tools/verify.py --segments --seed-server URL`:
       every character, standard and Dread, ascension 0 and 10, some with `--bot-save-quit`, at least one into act 3.
@@ -59,6 +61,9 @@ Check these first; each one has bitten us.
 - **Leaving things behind:** closing a screen without taking everything.
 - **The bot doing what a player can't,** such as clicking a disabled button or buying behind the shop's back. Check this
   before calling a failure a mod bug.
+- **The bot answering in no time.** Its own card selector picks without opening a screen, so the quit comes after the
+  choice, not during it. Check in the log which screen was open (`bot: save and quit (..., screen ...)`).
+- **A new player's profile,** which bots start from: no Neow, and fewer Ancients.
 - **A failed bot run looks like a failed replay.** If the run never ended, the server keeps its secret and the first
   room diverges. Look for `Run failed` in the game's log first.
 
@@ -72,9 +77,6 @@ Check these first; each one has bitten us.
 
 Remove each line once it passes.
 
-- Changed relics that open a screen (Astrolabe, Kaleidoscope, Massive Scroll, New Leaf, Pael's Growth, Royal Stamp,
-  Scroll Boxes, Toy Box, Yummy Cookie): a few came up by
-  chance in bot runs, but none has been tested with a quit while its screen is open.
 - Kifuda: the bot can't work its screen.
 - The older events: one option each, not all of them.
 - A won run, a played (not bot) run, controller use, and the menu's "ranked is off" note on screen.

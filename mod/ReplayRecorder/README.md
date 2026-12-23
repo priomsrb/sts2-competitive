@@ -94,8 +94,8 @@ made.
 `--bot-switch-profile=F` and `--bot-delete-profile=F` test ranked accounts per game profile after floor F (part 18).
 
 `tools/eventsweep.py` tests save and quit after every input of each event, and lists which seed each of its random
-numbers came from (`rolls.txt`). `EVENT:OPTION` picks the option taken. `SHOP` and `REST:OPTION` do the same for shops
-and rest site options.
+numbers came from (`rolls.txt`). `EVENT:OPTION` picks the option taken. `SHOP`, `REST:OPTION` and `ANCIENT:RELIC` do the same for
+shops, rest site options and Ancients' relics.
 
 `tools/cheatcheck.py` plays runs that cheat and one that doesn't, and checks that only the cheats fail.
 

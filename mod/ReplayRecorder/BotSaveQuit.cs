@@ -78,6 +78,10 @@ internal static class BotSaveQuit
             return RunManager.Instance.DebugOnlyGetState()?.CurrentRoom is MerchantRoom;
         }
         var state = RunManager.Instance.DebugOnlyGetState();
+        if (Sweep is { id: "ANCIENT" } ancient)
+        {
+            return state?.CurrentRoom is EventRoom { CanonicalEvent: MegaCrit.Sts2.Core.Models.AncientEventModel } && state.CurrentActIndex == ancient.act - 1;
+        }
         return Sweep is { } sweep && state != null
                && (state.CurrentRoom as EventRoom ?? state.BaseRoom as EventRoom)?.CanonicalEvent.Id.Entry == sweep.id;
     }
@@ -326,7 +330,7 @@ internal static class BotSaveQuit
     {
         var tree = (SceneTree)Engine.GetMainLoop();
         var before = RunManager.Instance.DebugOnlyGetState();
-        Log.Info($"[{ReplayRecorderMod.Id}] bot: save and quit ({why}, floor {before?.TotalFloor})");
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: save and quit ({why}, floor {before?.TotalFloor}, screen {MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance?.Peek()?.GetType().Name ?? "none"})");
         bool tour = DueTour();
         await NGame.Instance!.ReturnToMainMenu();
         for (int i = 0; i < 10; i++)
@@ -699,6 +703,10 @@ internal static class SweepMapPatch
             return;
         }
         var state = RunManager.Instance.DebugOnlyGetState()!;
+        if (sweep.id == "ANCIENT" && state.CurrentActIndex == sweep.act - 1)
+        {
+            return; // the act opens with its Ancient
+        }
         var me = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state)!;
         bool first = state.CurrentActIndex == 0 && state.VisitedMapCoords.Count == 0;
         var want = first || BotSaveQuit.SweepsRest ? MegaCrit.Sts2.Core.Map.MapPointType.RestSite

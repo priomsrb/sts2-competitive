@@ -14,6 +14,8 @@ shop instead, and checks that gold, stock, prices, deck, relics and potions are 
 
 REST:RESTORE and REST:EVOLVE take that rest site option, quitting while its animation plays and again after it.
 
+ANCIENT:RELIC takes that relic from the Ancient that opens act 1 (those in NEOW below) or act 2 (all others).
+
 EVENT:OPTION takes the options whose text key ends in OPTION instead of random ones. OUT/<event>/rolls.txt lists every
 random number drawn in the event with the seed and input it belongs to.
 """
@@ -51,6 +53,8 @@ EVENTS: dict[str, str] = {
                         "RELIC_TRADER", "STONE_OF_ALL_TIME", "SYMBIOTE", "WELCOME_TO_WONGOS"]},
 }
 
+NEOW = {"NEW_LEAF", "KALEIDOSCOPE", "SCROLL_BOXES", "GOLDEN_PEARL", "LARGE_CAPSULE"}
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -85,6 +89,7 @@ def problems(summary: dict) -> list[str]:
 
 def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> dict:
     event, _, options = spec.partition(":")
+    act = "2" if event == "ANCIENT" and options not in NEOW else act
     name = event + ("-" + options.replace("+", "-") if options else "")
     out = args.out / (name + (f".{attempt}" if attempt else ""))
     seed = f"{name}.{attempt}"
@@ -92,6 +97,7 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
                  f"--bot-sweep-event={event}@{act}", *([f"--bot-event-options={options.replace('+', ',')}"] if options else [])]
     test = [f"--test-shop-relic={options}"] if event == "SHOP" and len(options) > 1 and options != "COURIER" else []
     test += ["--test-rest-ready"] if event == "REST" else []
+    test += [f"--test-ancient-relic={options}"] if event == "ANCIENT" else []
     game_args += test
     if not (args.reuse and (out / "work").exists()):
         subprocess.run([sys.executable, str(ROOT / "tools" / "botrun.py"), "--game", str(args.game),
@@ -100,14 +106,14 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     logs = sorted((out / "work").glob("*/game.log"))
     log = logs[-1].read_text(encoding="utf-8", errors="replace") if logs else ""
-    seen = "test option chose " + event in log or (event in ("SHOP", "REST") and f"of {event}" in log)
+    seen = "test option chose " + event in log or (event in ("SHOP", "REST", "ANCIENT") and f"of {event}" in log)
     if not seen and attempt < 3:
         return sweep(spec, act, args, attempt + 1)  # the act's Ancient, say, rules it out: another run
     (out / "rolls.txt").write_text(rolls_in_event(out / "work", log, event), encoding="utf-8")
     result = {
         "event": name, "act": act, "seen": seen,
         "taken": re.findall(r"logged input: event -?\d+ \S*?\.options\.(\w+)", log[log.find("test option chose"):])
-                 or re.findall(r"bot: sweep: quitting after input \d+ \(([^)]*)\) of (?:SHOP|REST)", log),
+                 or re.findall(r"bot: sweep: quitting after input \d+ \(([^)]*)\) of (?:SHOP|REST|ANCIENT)", log),
         "quits": len(re.findall(r"bot: sweep: quitting after input", log)) + len(re.findall(r"bot: save and quit \(mid-fight", log)),
         "shopChanged": re.findall(r"bot: (?:shop|rest): after quitting \(([^)]*)\): CHANGED", log),
         "missed": len(re.findall(r"bot: sweep: MISSED", log)),
