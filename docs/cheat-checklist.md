@@ -32,7 +32,7 @@ v0.115.0.
 | ✅ | Quitting after a start-of-fight choice (Gambling Chip) to redraw the hand | Same; found in a real run on 23 December, and open until then. Runs registered before the fix (rules 2) are still judged without it | Cheat check (`redraw`) |
 | ✅ | Giving up a bad run without a loss | An abandoned run is a loss at once; one run at a time per account | Server tests |
 | ✅ | Starting a run again until it looks good | Same: each start counts | Server tests |
-| 🟡 | Quitting after a won fight and going on differently: other rolls for a reward, or for the next room | Continue makes the same moves again with the same seeds. Until 23 December the normal game gave new ones. A changed game that skips this gets a warning, not a failure | Cheat check (`rewards-again`) |
+| ✅ | Quitting after a won fight and going on differently: other rolls for a reward, or for the next room | Continue makes the same moves again with the same seeds, and a run that doesn't fails (rules 4). Under rules 3 it is only a warning: some honest games still gave new seeds then | Cheat check (`rewards-again`) |
 
 ## Changing the run
 
@@ -87,13 +87,13 @@ The game trusts its own screens for these, so the verifier checks them itself.
 
 ## Warnings
 
-These never fail a run. The verdict lists them, the leaderboard and log page show "needs a look", and our own tests count
+A warning by itself never fails a run. The verdict lists them, the leaderboard and log page show "needs a look", and our own tests count
 them as failures (`tools/oddities.py`). They are for finding our bugs, and cheats nobody has thought of. Before real
 players compete, decide which ones should fail a run or hold it back until someone has looked.
 
 | Warning | What it could mean |
 |---|---|
-| Random numbers thrown away by a quit | The player saw an outcome and got another go at it |
+| Random numbers thrown away by a quit | The player saw an outcome and got another go at it. Also fails the run from rules 4 on |
 | The game reported a problem | Resuming a room stopped partway, or a move couldn't be recorded: most likely our bug |
 | A used random number was asked for again, for another move | A changed game trying moves out, or our bug |
 | Unlocks an earlier run had are missing | A made-up list of unlocks |

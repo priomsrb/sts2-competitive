@@ -1,7 +1,11 @@
 """Tests for tools/seedchain.py: python tools/seedchain_test.py"""
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from seedchain import follow
+from verify import audit_seeds
 
 
 def room(name, start, draws, end="next-room", saved=None):
@@ -54,8 +58,19 @@ class SeedChainTest(unittest.TestCase):
         first = room("001", -1, [0, 1])
         self.bad("weren't used again", 6, first, room("002", 1, [2, 3], "cleanup"), room("003", 1, [4, 5]))
         self.bad("weren't used again", 4, first, room("002", 1, [2, 3], "cleanup"), room("003", 1, []))
-        # After a save inside the room it is only noted (tools/oddities.py warns).
+        # After a save inside the room it is noted apart: verify.py fails it from rules 4 on.
         self.ok(6, first, room("002", 1, [2, 3], "cleanup", 2), room("003", 2, [4, 5]), thrown=1)
+
+    def test_rewards_taken_again_fail_from_rules_4_on(self):
+        rooms = [room("001", -1, [0, 1]), room("002", 1, [2, 3], "cleanup", 2), room("003", 2, [4, 5]), END]
+        for rules, count in ((3, 0), (4, 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                (segments := Path(tmp) / "RUN" / "segments").mkdir(parents=True)
+                for name, data in rooms:
+                    (segments / f"{name}.mcr.inputs.json").write_text(json.dumps(data), encoding="utf-8")
+                log = [{"type": "register", "run": "RUN", "rules": rules}, *({"type": "seed", "run": "RUN", "k": k} for k in range(6))]
+                (Path(tmp) / "log").write_text("\n".join(map(json.dumps, log)), encoding="utf-8")
+                self.assertEqual(len(audit_seeds(Path(tmp) / "log", [Path(tmp) / "RUN"])["RUN"]["problems"]), count)
 
     def test_the_replay_says_where_a_save_was(self):
         rooms = room("001", -1, [0, 1]), room("002", 1, [2, 3, 4], "cleanup", 4), room("003", 4, [5])

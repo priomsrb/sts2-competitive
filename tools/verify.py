@@ -224,8 +224,11 @@ def audit_seeds(seed_log: Path | None, replay_dirs: list[Path], server: str | No
                 used.add(data["seedStart"])
         if rules.get(run, 0) >= 3:
             replayed = {f.name.removesuffix(".mcr"): saves[f.resolve()] for f in seg_dir.glob("*.mcr") if f.resolve() in saves}
-            problems.setdefault(run, []).extend(
-                seedchain.follow(seedchain.read_rooms(seg_dir), len(served.get(run, ())), replayed)["problems"])
+            found = seedchain.follow(seedchain.read_rooms(seg_dir), len(served.get(run, ())), replayed)
+            problems.setdefault(run, []).extend(found["problems"])
+            if rules[run] >= 4:  # games under rules 3 didn't all make rewards again after a quit: a warning (oddities.py)
+                problems[run] += [f"{room}: seeds {seedchain.some(ks)} drawn between the save and the quit weren't used again"
+                                  for room, ks in found["thrownAway"]]
     report = {}
     for run, used in used_by_run.items():
         got = served.get(run, set())

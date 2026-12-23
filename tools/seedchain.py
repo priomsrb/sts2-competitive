@@ -30,7 +30,8 @@ def follow(rooms: list[tuple[str, dict]], given: int | None = None, saves: dict[
 
     `saves` is the replay's word for the seed in effect at each room's last save made inside it (None: it made none);
     without it the recording's own is taken. Returns {"used": how many seeds the run accounts for, "problems": reasons
-    to fail, "thrownAway": [(room, seeds)] drawn after a save inside a room and not used again after the quit}.
+    to fail, "thrownAway": [(room, seeds)] drawn after a save inside a room and not used again after the quit};
+    verify.py fails those too from rules 4 on.
     """
     problems: list[str] = []
     thrown: list[tuple[str, list[int]]] = []

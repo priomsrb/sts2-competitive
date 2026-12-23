@@ -1078,6 +1078,8 @@ the last one ended, or at the save a quit went back to (the replay says which, n
 number; and after a quit the same seeds come again first. It applies to runs under rules 3 and later. Over the recordings
 kept from earlier tests it passed every honest run under those rules, and flagged each cheat that hides or picks seeds.
 
+Seeds drawn after a won fight's save and not used again after a quit now fail a run too, from rules 4 on.
+
 Quitting again while Continue is still playing a room back used to leave a recording of only part of it, and the next
 Continue lost the rest. That recording is no longer kept, so the first one is played back again.
 
