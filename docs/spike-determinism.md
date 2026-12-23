@@ -701,7 +701,7 @@ daily; custom with its modifiers) and version; any of them can be left open (all
 - `GET /profile?account=FP`: overall record, record and streaks per board, runs in progress or being verified, and
   the full history with links to each run's log, secret and verdict.
 
-"Dread mode" isn't in this game version (v0.111.1); when it arrives it becomes another mode on the same boards.
+Dread mode arrived with v0.115.0 and is another mode on the same boards (part 19).
 
 **Results.** `seedserver_test.py`: 13 tests, including the record rules (a failed win is a loss; an unproven abandon
 breaks streaks on every board; runs being verified don't count; win-rate order follows the confidence bound). End to
@@ -939,6 +939,49 @@ of its own, in `ranked/<platform>/<player>/profileN`, with its own name, record,
 
 Tested with `--bot-switch-profile=F` (quit a ranked run, play unranked and then ranked on profile 2, come back and
 finish) and `--bot-delete-profile=F` (delete the profile mid-run, then continue), also with 60% of uploads failing.
+
+## Part 19: game version v0.115.0 (public beta) and moving to the next one
+
+The mod is now built for the beta, v0.115.0 (commit 5b7e59a8). Earlier parts describe v0.111.1; commit `5f12221` is the
+last build for it.
+
+**What the update broke.** The build found the renamed code; starting the game found one hook whose method now returns
+something else (`RunManager.OnEnded`). Test runs found that the game's bot now takes shop items without going through
+the shop, so its purchases weren't recorded. A player's clicks were; they are now logged where the purchase happens,
+because the game can refuse a click. Custom games are now a flag on another mode, no longer a mode.
+
+**Randomness.** Every changed or new use was read (`tools/gamediff.py`). All of it draws from streams that are reseeded
+on every input, the new `NonCombatGeneration` included, and nothing new is rolled before the player could act on it.
+Dread's dominions are not random: they follow the act's boss, which we roll on entering the act.
+
+**Dread** is a mode of its own on the boards and in the menu's record (always Ascension 10). Blitz is never ranked.
+
+**All of the mod or none of it.** The mod only runs on the version it was built against, with every hook in place
+(`Compatibility.cs`). Otherwise it takes its hooks out, the game plays as usual, and the main menu says ranked play is
+off. If the game is so different that the mod can't load at all, the game reports that itself.
+
+**Several versions on one server.** Each run is registered with its game version. The server takes `--verify-game` once
+per version, verifies each run with its own version, and refuses new runs on versions it has no copy of.
+
+**Results.** Eight bot runs verified: standard and Dread, Ascension 0 to 10, two of them with the new character, one
+Dread run into act 3 with a save and quit, one profile switch and one deleted profile; every seed used exactly once. Save and quit passed in 4 of the 5 new events and all 4 changed ones tried. Thermae
+Nonupeipe was not reached (it needs a wounded player; the test bot isn't). 17 server tests pass.
+
+**Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
+with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
+
+### Moving to a new game version
+
+1. Let Steam update, then copy the game to `game-ref/vNEW` without its `mods` folder and add `steam_appid.txt`.
+2. Decompile `sts2.dll` into `decompiled/sts2-vNEW` and run
+   `python tools/gamediff.py decompiled/sts2-OLD decompiled/sts2-vNEW`. Read every entry: is it rolled before the player
+   sees it or could act on it?
+3. Change `GameDir` in `ReplayRecorder.csproj`, build, and start the game once: the log must say `loaded; patched N
+   method(s)` with no hook errors.
+4. Add new events to `tools/eventsweep.py`. Run bots with their own server in both modes, with save and quit, and the
+   sweep for new and changed events. Every run must verify.
+5. Install the build in the new copy and start the server with `--verify-game` for the new version, and for the old one
+   while its runs are still open.
 
 ## Next steps
 

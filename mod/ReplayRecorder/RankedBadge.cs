@@ -95,7 +95,7 @@ internal static class RankedBadge
             Look.Waiting => ("Online ranked run", "Waiting for the ranked server. Your run is safe and carries on when it answers."),
             _ => ("Online ranked run", "This is an online ranked run. The result counts on your record, and abandoning it is a loss."),
         };
-        object tip = new HoverTip(new LocString("main_menu_ui", "GENERIC_POPUP.confirm"), text) { Id = "sts2competitive.ranked" };
+        object tip = new HoverTip(new LocString("main_menu_ui", "GENERIC_POPUP.confirm"), text);
         AccessTools.Property(typeof(HoverTip), nameof(HoverTip.Title)).SetValue(tip, title);
         Traverse.Create(_badge).Field("_hoverTip").SetValue(tip);
     }

@@ -229,7 +229,7 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "pending")
         self.assertEqual(self.post(a, {**seg, "name": "003_end.mcr"})[0], 409, "nothing is added after the end")
         # No end state was sent, so the verifier fails the run without starting the game.
-        v = seedserver.Verifier(self.store, self.url, Path("no-game.exe"), [])
+        v = seedserver.Verifier(self.store, self.url, {"v0.111.1": Path("no-game.exe")}, [])
         v.verify(run)
         verdict = self.get("/verdict?run=" + run)[1]
         self.assertEqual((verdict["status"], verdict["reason"]), ("failed", "the run's end state was never sent"))
@@ -252,7 +252,7 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.get("/runs")[1][run]["result"], "loss")
         self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "pending", "its settings are checked first")
         # Nothing was uploaded: its settings can't be proven, so it counts as a loss on every board.
-        seedserver.Verifier(self.store, self.url, Path("no-game.exe"), []).verify(run)
+        seedserver.Verifier(self.store, self.url, {"v0.111.1": Path("no-game.exe")}, []).verify(run)
         verdict = self.get("/verdict?run=" + run)[1]
         self.assertEqual((verdict["status"], verdict["settings"]), ("abandoned", None))
         self.assertIn("every board", verdict["reason"])
@@ -264,7 +264,7 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.get("/verdict?run=" + run)[1]["status"], "abandoned")
 
     def play(self, account: Account, result: str, verdict: str | None, ascension: int | None = 10,
-             character: str = "IRONCLAD", abandon: bool = False) -> str:
+             character: str = "IRONCLAD", abandon: bool = False, **more) -> str:
         """A finished run with the given verdict (as the verifier would write it), or none yet."""
         _, reg = self.register(account)
         run = reg["run"]
@@ -275,7 +275,7 @@ class SeedServerTest(unittest.TestCase):
             self.post(account, {"op": "finish", "run": run, "k": 0, "result": result})
         if verdict:
             settings = None if ascension is None else {"seed": run, "character": character, "ascension": ascension,
-                                                       "gameMode": "Standard", "modifiers": [], "version": "v0.111.1"}
+                                                       "gameMode": "Standard", "modifiers": [], "version": "v0.111.1", **more}
             folder = self.store.files / run
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "verdict.json").write_text(json.dumps({"status": verdict, "settings": settings}))
@@ -326,6 +326,33 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(c.id))[1]["last"], "loss")
         self.play(a, "win", "failed")
         self.assertEqual(self.get("/profile?account=" + fa)[1]["last"], "failed")
+
+    def test_dread_and_custom(self):
+        a = Account()
+        fa = seedserver.fingerprint(a.id)
+        self.assertIsNone(self.get("/profile?account=" + fa)[1]["dread"])
+        self.play(a, "win", "verified")
+        self.play(a, "win", "verified", gameMode="Dread", character="FOOL")
+        self.play(a, "win", "verified", gameMode="Dread")
+        self.play(a, "loss", "verified", custom=True)  # a custom game: standard but for the flag
+        self.play(a, "win", "verified", gameMode="Blitz", ascension=5)
+        profile = self.get("/profile?account=" + fa)[1]
+        self.assertEqual((profile["dread"]["wins"], profile["dread"]["losses"], profile["dread"]["currentStreak"]), (2, 0, 2))
+        self.assertEqual({k: (v["wins"], v["losses"]) for k, v in profile["byAscension"].items()}, {"10": (1, 0)})
+        self.assertEqual(self.get("/leaderboard?mode=dread")[1]["bestStreak"][0]["bestStreak"], 2)
+
+    def test_game_versions(self):
+        self.store.versions = {"v0.111.1", "v0.115.0"}
+        body = {"op": "register", "nonce": "a" * 32, "rules": seedserver.RULES}
+        self.assertEqual(self.post(Account(), {**body, "version": "v0.116.0"})[0], 426)
+        run = self.post(Account(), {**body, "version": "v0.115.0"})[1]["run"]
+        old = self.post(Account(), {**body, "nonce": "b" * 32})[1]["run"]
+        self.server.shutdown()
+        self.server.server_close()
+        self.start()  # the log keeps each run's version
+        self.assertEqual([self.store.runs[r]["version"] for r in (run, old)], ["v0.115.0", "v0.111.1"])
+        verifier = seedserver.Verifier(self.store, self.url, {"v0.111.1": Path("no-game.exe")}, [])
+        self.assertIn("no copy of game version v0.115.0", verifier.run_verifier(run, Path("."), Path("no-out"), Path("."))[1])
 
     def test_names(self):
         a, b = Account(), Account()

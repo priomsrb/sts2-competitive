@@ -6,7 +6,7 @@ during a fight the event starts; each Continue must play the room back to where 
 the event is left, then verified (verify.py --segments): every room must replay, and every quit room must have resumed
 with the quit room's seeds.
 
-    python tools/eventsweep.py --game game-ref/v0.111.1-ondemand/SlayTheSpire2.exe --out sweep [--jobs 3] [EVENT ...]
+    python tools/eventsweep.py --game game-ref/v0.115.0/SlayTheSpire2.exe --out sweep [--jobs 3] [EVENT ...]
 """
 from __future__ import annotations
 
@@ -27,18 +27,19 @@ EVENTS: dict[str, str] = {
                         "UNREST_SITE", "WELLSPRING", "WHISPERING_HOLLOW", "WOOD_CARVINGS"]},
     # Underdocks (act 1)
     **{e: "1U" for e in ["ABYSSAL_BATHS", "DROWNING_BEACON", "ENDLESS_CONVEYOR", "PUNCH_OFF", "SPIRALING_WHIRLPOOL",
-                         "SUNKEN_TREASURY", "DOORS_OF_LIGHT_AND_DARK", "TRASH_HEAP", "WATERLOGGED_SCRIPTORIUM"]},
+                         "SUNKEN_TREASURY", "DOORS_OF_LIGHT_AND_DARK", "TRASH_HEAP", "WATERFALL_OF_OBVIOUS_SECRETS",
+                         "WATERLOGGED_SCRIPTORIUM", "WUPPY_IN_TROUBLE"]},
     # Hive (act 2)
     **{e: "2" for e in ["AMALGAMATOR", "BUGSLAYER", "COLORFUL_PHILOSOPHERS", "COLOSSAL_FLOWER",
                         "FIELD_OF_MAN_SIZED_HOLES", "INFESTED_AUTOMATON", "LOST_WISP", "SPIRIT_GRAFTER",
                         "THE_LANTERN_KEY", "ZEN_WEAVER"]},
     # Glory (act 3)
     **{e: "3" for e in ["BATTLEWORN_DUMMY", "GRAVE_OF_THE_FORGOTTEN", "HUNGRY_FOR_MUSHROOMS", "REFLECTIONS",
-                        "ROUND_TEA_PARTY", "TRIAL", "TINKER_TIME"]},
+                        "ROUND_TEA_PARTY", "SHRINE_OF_THE_WARLORD", "THERMAE_NONUPEIPE", "TRIAL", "TINKER_TIME"]},
     # Shared (War Historian Repy is never allowed)
     **{e: "1" for e in ["BRAIN_LEECH", "ROOM_FULL_OF_CHEESE", "SELF_HELP_BOOK", "SLIPPERY_BRIDGE", "TEA_MASTER",
                         "THE_FUTURE_OF_POTIONS", "THE_LEGENDS_WERE_TRUE", "THIS_OR_THAT"]},
-    **{e: "2" for e in ["CRYSTAL_SPHERE", "DOLL_ROOM", "FAKE_MERCHANT", "POTION_COURIER", "RANWID_THE_ELDER",
+    **{e: "2" for e in ["CRYSTAL_SPHERE", "DOLL_ROOM", "FAKE_MERCHANT", "MUSEUM_OF_TORTURE", "POTION_COURIER", "RANWID_THE_ELDER",
                         "RELIC_TRADER", "STONE_OF_ALL_TIME", "SYMBIOTE", "WELCOME_TO_WONGOS"]},
 }
 
@@ -48,7 +49,7 @@ verify_lock = threading.Lock()  # one verifier at a time
 
 def sweep(event: str, act: str, args: argparse.Namespace) -> dict:
     out = args.out / event
-    seed = f"SWEEP-{event}"
+    seed = f"SWEEP-{event}{args.suffix}"
     game_args = ["--bot-survive", "--bot-rich", f"--ranked-secret={args.secret}", f"--test-prefer-event={event}",
                  f"--bot-sweep-event={event}@{act}"]
     if not (args.reuse and (out / "work").exists()):
@@ -100,6 +101,7 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--jobs", type=int, default=3)
     p.add_argument("--timeout", type=float, default=480, help="seconds per bot run (a sweep run takes about one minute)")
+    p.add_argument("--suffix", default="", help="added to each seed: another run, when an event never came up")
     p.add_argument("--reuse", action="store_true", help="keep bot runs already in OUT; only verify them again")
     p.add_argument("--secret", default="event-sweep")
     args = p.parse_args()

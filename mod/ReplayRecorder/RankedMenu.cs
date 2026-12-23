@@ -267,7 +267,7 @@ internal static class RankedMenu
         RankedProfile.Board? board = p?.Main;
         _rows!.Visible = board != null;
         _board!.Text = p == null ? (RankedProfile.Unreachable ? "Can't reach the ranked server" : "Loading your record…")
-            : (board != null ? $"Ranked, ascension {board.Ascension}" : "No finished ranked runs yet")
+            : (board != null ? $"Ranked, {board.Name}" : "No finished ranked runs yet")
               + (RankedProfile.Unreachable ? " (offline)" : "");
         if (board != null)
         {

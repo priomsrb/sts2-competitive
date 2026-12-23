@@ -22,7 +22,7 @@ internal static class RankedMode
     public static string? Address => CommandLineHelper.GetValue("ranked-server");
 
     /// <summary>There is a ranked server to play on (false in the verifier).</summary>
-    public static bool Available => !string.IsNullOrEmpty(Address) && !ReplayCheck.Active;
+    public static bool Available => !string.IsNullOrEmpty(Address) && !ReplayCheck.Active && Compatibility.Problem == null;
 
     /// <summary>The run being played (or, on the main menu, the saved one) is unranked although a server is set.</summary>
     public static bool CasualRun;

@@ -5,7 +5,7 @@ signed by it: header X-Account is the public key (SubjectPublicKeyInfo DER, base
 the raw body (SHA-256, DER, base64). Nobody without the private key can act for an account, so nobody can add runs
 or losses to someone else's record.
 
-    POST /register  {"op": "register", "nonce": "<random hex>", "rules": <version>}
+    POST /register  {"op": "register", "nonce": "<random hex>", "rules": <version>, "version": "<game version>"}
     ->              {"run": "<run seed>", "commitment": "<sha256 of the run's secret>", "rules": <version>}
 
 The server picks the run's seed (so nobody can choose a seed whose map they already know) and the run's own secret,
@@ -66,7 +66,7 @@ proven counts as a loss on every board.
 Everything is kept in the log file, so restarting the server keeps it.
 
     python tools/seedserver.py (--secret MASTER | --secret-file FILE) [--port 8770] [--log seeds.jsonl] [--admin-token T] [--delay-ms N]
-                               [--verify-game game-ref/v0.111.1/SlayTheSpire2.exe [--verify-arg=ARG ...]]
+                               [--verify-game game-ref/v0.115.0/SlayTheSpire2.exe [--verify-arg=ARG ...]]
 """
 import argparse
 import base64
@@ -92,6 +92,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
+FIRST_VERSION = "v0.111.1"  # the game version of runs registered before clients sent theirs
 RULES = 2  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
 SEED_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # the game's seed alphabet (SeedHelper)
 
@@ -116,6 +117,7 @@ class Store:
         self.master = master
         self.log = log
         self.lock = threading.Condition()
+        self.versions: set[str] | None = None  # game versions new runs may be played on; None for any
         self.runs: dict[str, dict] = {}
         self.active: dict[str, str] = {}  # account -> its active run
         self.nonces: set[str] = set()
@@ -135,13 +137,13 @@ class Store:
         kind = e.get("type", "seed")
         if kind == "register":
             self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None,
-                                   "rules": e.get("rules", 1)}
+                                   "rules": e.get("rules", 1), "version": e.get("version", FIRST_VERSION)}
             self.active[e["account"]] = e["run"]
             self.nonces.add(e["nonce"])
         elif kind == "name":
             self.names[fingerprint(e["account"])] = e["name"]
         elif kind == "seed":
-            r = self.runs.setdefault(e["run"], {"account": None, "next": 0, "result": None, "rules": 1})
+            r = self.runs.setdefault(e["run"], {"account": None, "next": 0, "result": None, "rules": 1, "version": FIRST_VERSION})
             r["next"] = max(r["next"], e["k"] + 1)
             r.setdefault("inputs", {})[e["k"]] = e.get("input", "")
         elif kind == "finish":
@@ -188,6 +190,9 @@ class Store:
                     raise RequestError(409, "need a fresh nonce")
                 if body.get("rules", 1) != RULES:
                     raise RequestError(426, f"new runs use ranked rules {RULES}: update the mod")
+                version = body.get("version", FIRST_VERSION)
+                if self.versions is not None and version not in self.versions:
+                    raise RequestError(426, f"no ranked runs on game version {str(version)[:20]}, only on {', '.join(sorted(self.versions))}")
                 if account in self.active and self.runs[self.active[account]]["next"] == 0:
                     # Its answer was lost on the way, or it was never played: no seed is out yet, so it can start now.
                     run = self.active[account]
@@ -199,7 +204,7 @@ class Store:
                     run = "".join(secrets.choice(SEED_CHARS) for _ in range(12))
                     if run not in self.runs:
                         break
-                self._record({"type": "register", "run": run, "account": account, "nonce": nonce, "rules": RULES,
+                self._record({"type": "register", "run": run, "account": account, "nonce": nonce, "rules": RULES, "version": version,
                               "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest()})
                 self.lock.notify_all()
                 return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest(),
@@ -349,10 +354,11 @@ class Store:
 
 def category(settings: dict) -> dict:
     """The board a run counts on: character, ascension, mode and game version. Standard runs with no modifiers are
-    "standard"; daily runs "daily"; anything else "custom" plus its modifiers."""
+    "standard"; daily runs "daily", Dread runs "dread", Blitz runs "blitz"; custom games, or any with modifiers, "custom" plus
+    those. Since v0.113 a custom game is a flag on one of the other modes."""
     mods = settings.get("modifiers") or []
     mode = str(settings.get("gameMode", "")).lower()
-    if mode == "custom" or (mods and mode != "daily"):
+    if settings.get("custom") or mode == "custom" or (mods and mode != "daily"):
         mode = "custom" + (":" + "+".join(mods) if mods else "")
     return {"character": settings.get("character"), "ascension": settings.get("ascension"), "mode": mode,
             "version": settings.get("version")}
@@ -443,6 +449,8 @@ class Records:
         return {"account": account, "name": self.store.names.get(account), "overall": self.tally(runs), "last": last,
                 "byAscension": {str(a): self.tally([o for o in runs if matches(o["category"], {
                     "ascension": a, "mode": "standard"})]) for a in ascensions},
+                "dread": self.tally([o for o in runs if matches(o["category"], {"mode": "dread"})])
+                         if any(o["category"] and o["category"]["mode"] == "dread" for o in runs) else None,
                 "boards": {name: self.tally([o for o in runs if matches(o["category"], c)])
                            for name, c in sorted(boards.items())},
                 "inProgress": active, "beingVerified": pending,
@@ -456,11 +464,12 @@ MAX_SEGMENT_BYTES = 16 * 1024 * 1024
 
 
 class Verifier(threading.Thread):
-    """Verifies finished runs one at a time, in the background, with tools/verify.py and the pinned game."""
+    """Verifies finished runs one at a time, in the background, with tools/verify.py and the pinned copy of the game
+    version each was played on."""
 
-    def __init__(self, store: Store, server_url: str, game: Path, game_args: list[str]):
+    def __init__(self, store: Store, server_url: str, games: dict[str, Path], game_args: list[str]):
         super().__init__(daemon=True)
-        self.store, self.server_url, self.game, self.game_args = store, server_url, game, game_args
+        self.store, self.server_url, self.games, self.game_args = store, server_url, games, game_args
         self.jobs: queue.Queue[str] = queue.Queue()
         store.on_finish = self.jobs.put
         for run, r in list(store.runs.items()):  # finished before a restart and never verified
@@ -484,7 +493,10 @@ class Verifier(threading.Thread):
               flush=True)
 
     def run_verifier(self, run: str, replay_dir: Path, out: Path, work: Path) -> tuple[dict | None, str]:
-        args = [sys.executable, str(Path(__file__).with_name("verify.py")), "--game", str(self.game), "--segments",
+        version = self.store.runs[run]["version"]
+        if (game := self.games.get(version)) is None:
+            return None, f"no copy of game version {version} to verify with"
+        args = [sys.executable, str(Path(__file__).with_name("verify.py")), "--game", str(game), "--segments",
                 "--out", str(out), "--work", str(work), "--seed-server", self.server_url,
                 *[f"--game-arg={a}" for a in self.game_args], str(replay_dir)]
         proc = subprocess.run(args, capture_output=True, text=True)
@@ -685,20 +697,24 @@ def main():
     p.add_argument("--outage-at", action="append", default=[], metavar="K:SECONDS[:logged]",
                    help="testing: the first time a run asks for seed K, answer nothing for this long; with :logged that "
                         "request is still logged, so only its answer is lost")
-    p.add_argument("--verify-game", type=Path, help="pinned game exe with ReplayRecorder: verify finished runs with it")
+    p.add_argument("--verify-game", type=Path, action="append", default=[],
+                   help="pinned game exe with ReplayRecorder: verify finished runs of its version with it, and only allow "
+                        "new runs on such a version; once per game version")
     p.add_argument("--verify-arg", action="append", default=[], metavar="ARG", help="extra game argument for verifying")
     args = p.parse_args()
     if args.secret_file:
         args.secret = args.secret_file.read_text(encoding="utf-8").strip()
     args.log = args.log.resolve()  # the verifier's game runs from its own folder, so every path it gets is absolute
+    games = {json.loads(g.with_name("release_info.json").read_text(encoding="utf-8"))["version"]: g.resolve() for g in args.verify_game}
     store = Store(args.secret, args.log)
     outages = {int(o[0]): (float(o[1]), o[2:] == ["logged"]) for o in (a.split(":") for a in args.outage_at)}
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,
                                                                    args.fail_uploads, args.drop_seeds, outages))
-    if args.verify_game:
-        Verifier(store, f"http://127.0.0.1:{args.port}", args.verify_game.resolve(), args.verify_arg).start()
+    if games:
+        store.versions = set(games)
+        Verifier(store, f"http://127.0.0.1:{args.port}", games, args.verify_arg).start()
     print(f"seed server on http://127.0.0.1:{args.port}, log {args.log}"
-          + (f", verifying finished runs with {args.verify_game}" if args.verify_game else ""), flush=True)
+          + (f", verifying finished runs of {', '.join(sorted(games))}" if games else ""), flush=True)
     server.serve_forever()
 
 

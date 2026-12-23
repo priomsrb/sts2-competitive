@@ -453,29 +453,23 @@ internal static class LogChestOpenPatch
     private static void Prefix() => RunLog.AddInput("chest", -1);
 }
 
-[HarmonyPatch(typeof(MerchantEntry), nameof(MerchantEntry.OnTryPurchaseWrapper))]
+/// <summary>
+/// Buying anything in a shop, the card removal service included; the card picked for removal goes through the choice sync
+/// and is recorded with the replay's events. Lord's Parasol, which takes everything on entering, doesn't come this way:
+/// that isn't an input. Logged where the purchase happens, not on the click: the game refuses a click while another
+/// purchase is under way or the player is leaving, and a replay must not buy those.
+/// </summary>
+[HarmonyPatch(typeof(MerchantInventory), nameof(MerchantInventory.TryPurchaseEntryWithIdUnsynchronized))]
 internal static class LogShopPurchasePatch
 {
-    private static void Prefix(MerchantEntry __instance, MerchantInventory? inventory)
+    private static void Prefix(MerchantInventory __instance, uint id)
     {
-        MerchantInventory? inv = inventory ?? RunInputs.LocalInventory();
-        int index = inv?.AllEntries.ToList().IndexOf(__instance) ?? -1;
-        RunLog.AddInput("shop", index, __instance.GetType().Name);
-    }
-}
-
-/// <summary>
-/// The card-removal service has its own purchase method (it hides the base one rather than overriding it), so it needs
-/// its own patch. The card picked for removal goes through the choice sync and is recorded with the replay's events.
-/// </summary>
-[HarmonyPatch(typeof(MerchantCardRemovalEntry), nameof(MerchantCardRemovalEntry.OnTryPurchaseWrapper))]
-internal static class LogShopCardRemovalPatch
-{
-    private static void Prefix(MerchantCardRemovalEntry __instance, MerchantInventory? inventory)
-    {
-        MerchantInventory? inv = inventory ?? RunInputs.LocalInventory();
-        int index = inv?.AllEntries.ToList().IndexOf(__instance) ?? -1;
-        RunLog.AddInput("shop", index, nameof(MerchantCardRemovalEntry));
+        var entries = __instance.AllEntries.ToList();
+        int index = entries.FindIndex(e => e.Id == id);
+        if (index >= 0)
+        {
+            RunLog.AddInput("shop", index, entries[index].GetType().Name);
+        }
     }
 }
 
@@ -552,7 +546,7 @@ internal static class RunInputs
     public static MerchantInventory? LocalInventory()
     {
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
-        return (state?.CurrentRoom as MerchantRoom)?.GetLocalInventory();
+        return state?.CurrentRoom is MerchantRoom ? RunManager.Instance.MerchantSynchronizer.GetLocalInventory() : null;
     }
 }
 
@@ -566,7 +560,7 @@ internal static class NoteFightStartPatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class SegmentOnRunEndPatch
 {
-    private static void Postfix(RunManager __instance, bool isVictory, SerializableRun __result)
+    private static void Postfix(RunManager __instance, bool isVictory, MegaCrit.Sts2.Core.Entities.Save.PostRunProgressUpdateResult __result)
     {
         try
         {
@@ -574,7 +568,7 @@ internal static class SegmentOnRunEndPatch
             if (RunLog.Enabled && writer is { IsEnabled: true } && !RunLog.SegmentClosed && RunLog.CurrentReplay(writer) is { } replay)
             {
                 RunLog.ArchiveSegment(replay, isVictory ? "victory" : "defeat");
-                RunLog.ArchiveEndState(__result, isVictory);
+                RunLog.ArchiveEndState(__result.run, isVictory);
                 RunLog.SegmentClosed = true;
             }
         }

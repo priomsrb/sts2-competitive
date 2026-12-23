@@ -5,11 +5,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.AutoSlay;
+using MegaCrit.Sts2.Core.AutoSlay.Helpers;
 using MegaCrit.Sts2.Core.AutoSlay.Handlers.Rooms;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
@@ -109,7 +112,7 @@ internal static class FairBot
             }
             int turn = pcs.TurnNumber;
             // The game's bot watchdog counts from the room's start; a long fight is still progress.
-            AutoSlayer.CurrentWatchdog?.Reset($"fight turn {turn}");
+            Watchdog.Current?.Reset($"fight turn {turn}");
             Log.Info($"[{ReplayRecorderMod.Id}] bot: floor {rm.DebugOnlyGetState()?.TotalFloor} turn {turn} hand: " +
                      string.Join(", ", PileType.Hand.GetPile(player).Cards.Select(c => c.Id.Entry)));
             var tried = new HashSet<CardModel>();
@@ -252,6 +255,33 @@ internal static class FairCombatPatch
     }
 }
 
+/// <summary>The game's bot takes shop items behind the shop's back; make it buy them the way a player's click does.</summary>
+[HarmonyPatch]
+internal static class BotShopPurchasePatch
+{
+    private static bool _throughShop;
+
+    [HarmonyPatch(typeof(MerchantInventory), nameof(MerchantInventory.TryPurchaseEntryWithIdUnsynchronized))]
+    [HarmonyPrefix]
+    private static void Entering() => _throughShop = true;
+
+    [HarmonyPatch(typeof(MerchantInventory), nameof(MerchantInventory.TryPurchaseEntryWithIdUnsynchronized))]
+    [HarmonyFinalizer]
+    private static void Left() => _throughShop = false;
+
+    [HarmonyPatch(typeof(MerchantEntry), nameof(MerchantEntry.OnTryPurchaseUnsynchronized))]
+    [HarmonyPrefix]
+    private static bool Purchase(MerchantEntry __instance, bool ignoreCost, ref Task<bool> __result)
+    {
+        if (!BotRun.Active || _throughShop || ignoreCost) // free: Lord's Parasol, which isn't the player's doing
+        {
+            return true;
+        }
+        __result = MegaCrit.Sts2.Core.Runs.RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(__instance);
+        return false;
+    }
+}
+
 [HarmonyPatch(typeof(EventRoomHandler), "HandleEventCombat")]
 internal static class FairEventCombatPatch
 {
@@ -271,15 +301,30 @@ internal static class FairEventCombatPatch
 /// recording. Install it as a local-only selector instead (the game still reserves a choice id) and sync each answer
 /// the way the selection screen would.
 /// </summary>
-[HarmonyPatch(typeof(CardSelectCmd), nameof(CardSelectCmd.UseSelector))]
+[HarmonyPatch(typeof(CardSelectorStack), nameof(CardSelectorStack.GetSelector))]
 internal static class RecordBotSelectionsPatch
 {
-    private static void Prefix(ref ICardSelector selector, ref bool localOnly)
+    /// <summary>The bot's own selector, if one is set and its answers should be recorded.</summary>
+    public static ICardSelector? BotSelector => BotRun.Active && BotRun.KeepInteractive
+        ? AccessTools.StaticFieldRefAccess<ICardSelector?>(typeof(CardSelectorStack), "_testSelector") : null;
+
+    private static void Postfix(ref ICardSelector? __result)
     {
-        if (BotRun.Active && BotRun.KeepInteractive && selector is not RecordingSelector)
+        if (__result != null && __result == BotSelector)
         {
-            selector = new RecordingSelector(selector);
-            localOnly = true;
+            __result = null;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(CardSelectorStack), nameof(CardSelectorStack.LocalSelector), MethodType.Getter)]
+internal static class RecordBotLocalSelectionsPatch
+{
+    private static void Postfix(ref ICardSelector? __result)
+    {
+        if (__result == null && RecordBotSelectionsPatch.BotSelector is { } bot)
+        {
+            __result = new RecordingSelector(bot);
         }
     }
 }

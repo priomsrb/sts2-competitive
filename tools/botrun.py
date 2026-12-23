@@ -1,6 +1,6 @@
 """Play test runs with the game's AutoSlay bot in a private profile and collect the recorder's output.
 
-    python tools/botrun.py --game game-ref/v0.111.1/SlayTheSpire2.exe --out bot-replays SEED [SEED ...]
+    python tools/botrun.py --game game-ref/v0.115.0/SlayTheSpire2.exe --out bot-replays SEED [SEED ...]
 
 Each seed plays one whole run (the character is picked from the seed) in a headless game with its own user folder,
 so the player's saves are never touched. The recorder's archive is copied to OUT/<seed folder>/.

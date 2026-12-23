@@ -160,14 +160,14 @@ internal static class SegmentPlayback
                 {
                     var removal = inventory.CardRemovalEntry
                                   ?? throw new InvalidOperationException("shop has no card removal entry");
-                    TaskHelper.RunSafely(removal.OnTryPurchaseWrapper(inventory));
+                    TaskHelper.RunSafely(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(removal));
                     break;
                 }
                 if (input.Index < 0 || input.Index >= entries.Count || entries[input.Index].GetType().Name != input.Key)
                 {
                     throw new InvalidOperationException($"shop entry {input.Index} ({input.Key}) not found");
                 }
-                TaskHelper.RunSafely(entries[input.Index].OnTryPurchaseWrapper(inventory));
+                TaskHelper.RunSafely(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entries[input.Index]));
                 break;
             }
             case "sphereTool":
@@ -471,11 +471,11 @@ internal static class LocalContextIsMePatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class CaptureEndStatePatch
 {
-    private static void Postfix(SerializableRun __result)
+    private static void Postfix(MegaCrit.Sts2.Core.Entities.Save.PostRunProgressUpdateResult __result)
     {
         if (ReplayCheck.Active && SegmentPlayback.NextRoomState == null && ReplayRunner.PlaybackStarted)
         {
-            SegmentPlayback.NextRoomState = SegmentPlayback.Copy(__result);
+            SegmentPlayback.NextRoomState = SegmentPlayback.Copy(__result.run);
         }
     }
 }

@@ -206,6 +206,9 @@ internal static class RankedAccount
     public static void TakeRules(JsonElement answer) =>
         Rules = answer.TryGetProperty("rules", out var r) ? r.GetInt32() : 1;
 
+    /// <summary>The server turned the last registration down because of this mod or game version.</summary>
+    public static bool NeedsUpdate;
+
     /// <summary>
     /// A new ranked run: register it, and play the seed the server picked. Null if that failed, with
     /// <paramref name="activeRun"/> if the reason is another run in progress. Waits; call it off the main thread.
@@ -223,6 +226,7 @@ internal static class RankedAccount
             JsonElement answer = Post("register", new
             {
                 op = "register", nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), rules = InputSeeds.CurrentRules,
+                version = Compatibility.BuiltFor,
             });
             Run = answer.GetProperty("run").GetString();
             NextK = 0;
@@ -235,6 +239,7 @@ internal static class RankedAccount
         {
             var active = System.Text.RegularExpressions.Regex.Match(e.Message, @"^409: .*active run \((\w+)\)");
             activeRun = active.Success ? active.Groups[1].Value : null;
+            NeedsUpdate = e.Message.StartsWith("426");
             Log.Error($"[{ReplayRecorderMod.Id}] ranked: could not register a run ({e.Message})");
             return null;
         }
@@ -304,8 +309,10 @@ internal static class ProfileChangedPatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class FinishRankedRunPatch
 {
-    private static void Prefix()
+    /// <param name="__state">The run had already ended: the game ignores a second end, and so does this.</param>
+    private static void Prefix(RunManager __instance, out bool __state)
     {
+        __state = __instance.HasRunEnded;
         if (!string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active)
         {
             if (RunManager.Instance.IsAbandoned)
@@ -318,9 +325,9 @@ internal static class FinishRankedRunPatch
 
     // After the recorder archives (and queues the upload of) the last segment and the end state.
     [HarmonyPriority(Priority.Last)]
-    private static void Postfix(RunManager __instance, bool isVictory)
+    private static void Postfix(RunManager __instance, bool isVictory, bool __state)
     {
-        if (!string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active)
+        if (!__state && !string.IsNullOrEmpty(InputSeeds.Server) && !ReplayCheck.Active)
         {
             if (__instance.IsAbandoned && RankedAccount.Run is { } run)
             {

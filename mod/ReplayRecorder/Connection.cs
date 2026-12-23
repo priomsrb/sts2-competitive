@@ -139,7 +139,7 @@ internal static class Connection
             return;
         }
         BotSaveQuit.OnWaiting(waited);
-        Notice.Prepare();
+        Notice.Create();
         if (waited == TimeSpan.Zero)
         {
             if (_popup != null)
@@ -266,7 +266,7 @@ internal static class Connection
         private static CanvasLayer? _layer;
         private static ColorRect? _shade;
 
-        public static void Prepare()
+        public static void Create() // not "Prepare": Harmony calls methods of that name
         {
             if (_layer != null || NGame.Instance == null)
             {

@@ -11,8 +11,12 @@ many real combats back and check for checksum divergences. It doesn't change gam
 dotnet build -c Release -p:InstallToGame=true
 ```
 
-This copies `ReplayRecorder.dll` and `ReplayRecorder.json` to `<game>\mods\ReplayRecorder\`. Pass
-`-p:GameDir="..."` if the game isn't in `E:\SteamLibrary\steamapps\common\Slay the Spire 2`.
+It builds against the pinned copy of the game in `game-ref/v0.115.0` (pass `-p:GameDir="..."` for another one) and
+copies `ReplayRecorder.dll` and `ReplayRecorder.json` to that copy's `mods\ReplayRecorder\`.
+
+The build only runs on the game version it was built against. On any other, or if a hook doesn't fit, the mod takes
+itself out: the game plays as if it weren't there and the main menu says ranked play is off (`Compatibility.cs`).
+To move to a new game version, follow part 19 of `docs/spike-determinism.md`.
 
 The first time the game sees a mod it shows a mods warning. Mods load only after you accept it and
 restart the game.
@@ -56,7 +60,7 @@ In watch mode a job file may also name a single `.mcr` file; its results go next
 process if the game dies or hangs:
 
 ```
-python tools/verify.py --game game-ref\v0.111.1\SlayTheSpire2.exe --out results.json C:\path\to\replays
+python tools/verify.py --game game-ref\v0.115.0\SlayTheSpire2.exe --out results.json C:\path\to\replays
 ```
 
 ## Whole-run segments
@@ -84,7 +88,7 @@ and quits at those points on floor F and continues the run; `--bot-edit-save=N` 
 continuing (another tamper test). A quit segment passes when the continued run starts from exactly the last save it
 made.
 
-`--bot-ascension=N` plays the run at ascension N; `botrun.py --profile=FOLDER` starts from a copy of an APPDATA folder
+`--bot-ascension=N` plays the run at ascension N; `--bot-mode=dread` (or `blitz`) picks the mode; `botrun.py --profile=FOLDER` starts from a copy of an APPDATA folder
 (on a blank profile the bosses come in the game's fixed new-player order).
 
 `--bot-switch-profile=F` and `--bot-delete-profile=F` test ranked accounts per game profile after floor F (part 18).

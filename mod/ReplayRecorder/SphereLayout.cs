@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Extensions;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent;
 using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereItems;
@@ -98,7 +99,7 @@ internal static class SphereLayout
 
         // Rarities first: shuffle them among the card prizes whose top row nobody has seen.
         var rarities = openRarity.Select(it => RarityOf(it)).ToList();
-        rng.Shuffle(rarities);
+        rarities.UnstableShuffle(rng);
         for (int i = 0; i < openRarity.Count; i++)
         {
             RarityOf(openRarity[i]) = rarities[i];

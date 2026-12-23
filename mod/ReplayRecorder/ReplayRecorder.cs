@@ -36,7 +36,10 @@ public static class ReplayRecorderMod
         // In check mode, block saves and cloud sync from the start, before the main menu.
         ReplayCheck.ActivateIfRequested();
         var harmony = new Harmony("sts2-competitive." + Id);
-        harmony.PatchAll(typeof(ReplayRecorderMod).Assembly);
+        if (!Compatibility.PatchAll(harmony))
+        {
+            return;
+        }
         Log.Info($"[{Id}] loaded; patched {harmony.GetPatchedMethods().Count()} method(s)");
         if (RunStateProperty == null)
         {

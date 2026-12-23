@@ -51,15 +51,18 @@ internal static class FreshStart
                 character = sp.CharacterId?.Entry,
                 ascension = recorded.Ascension,
                 gameMode = recorded.GameMode.ToString(),
+                custom = recorded.IsCustomGame,
+                rotating = sp.ExtraFields.IsPlayingRotatingCharacter, // Dread's "every character in turn" streak
                 modifiers = recorded.Modifiers.Select(m => m.Id?.Entry).OrderBy(m => m, StringComparer.Ordinal).ToList(),
                 daily = recorded.DailyTime?.ToString("O"),
                 version = replay.version,
             };
             var character = ModelDb.GetById<CharacterModel>(sp.CharacterId!);
             Player player = Player.CreateForNewRun(character, UnlockState.FromSerializable(sp.UnlockState), 1uL);
+            player.ExtraFields.IsPlayingRotatingCharacter = sp.ExtraFields.IsPlayingRotatingCharacter;
             var acts = recorded.Acts.Select(a => ModelDb.GetById<ActModel>(a.Id!).ToMutable()).ToList();
             var modifiers = recorded.Modifiers.Select(ModifierModel.FromSerializable).ToList();
-            RunState state = RunState.CreateForNewRun(new[] { player }, acts, modifiers, recorded.GameMode, recorded.Ascension,
+            RunState state = RunState.CreateForNewRun(new[] { player }, acts, modifiers, recorded.GameMode, recorded.IsCustomGame, recorded.Ascension,
                 recorded.SerializableRng.Seed!);
             RunManager.Instance.SetUpNewSingleplayer(state, false, recorded.DailyTime);
             // A run without Neow starts with a map move: an input, which drew the seed the first segment starts with.

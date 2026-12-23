@@ -12,6 +12,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
+using MegaCrit.Sts2.Core.Nodes.Screens.Dread;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
@@ -41,7 +42,8 @@ internal static class RegisterRankedRunPatch
         }
         if (!_registering)
         {
-            if (!RankedMode.Choice)
+            // Blitz has no map to choose rooms on, so the ranked rules don't cover it yet.
+            if (!RankedMode.Choice || __instance.GameMode == GameMode.Blitz)
             {
                 RankedMode.Begin(ranked: false);
                 return true;
@@ -69,7 +71,9 @@ internal static class RegisterRankedRunPatch
                     return;
                 }
                 bool again = !BotRun.Active && (other == null
-                    ? await Ask("Can't start a ranked run", "The ranked server isn't answering.", "Try again", "Play unranked")
+                    ? await Ask("Can't start a ranked run", RankedAccount.NeedsUpdate
+                        ? "The ranked server doesn't take runs from this version of the game or the ranked mod."
+                        : "The ranked server isn't answering.", "Try again", "Play unranked")
                     : await Ask("You have a ranked run in progress",
                         "Give it up to start a new one? It counts as a loss.",
                         "Take the loss", "Play unranked"));
@@ -117,7 +121,7 @@ internal static class RegisterRankedRunPatch
     }
 }
 
-/// <summary>The ranked switch on the single-player character select screen.</summary>
+/// <summary>The ranked switch on the single-player character select screens (standard and Dread).</summary>
 internal static class RankedSwitch
 {
     private static Control? _panel;
@@ -126,7 +130,7 @@ internal static class RankedSwitch
     private static TextureRect? _trophy;
     private static Line2D? _strike;
 
-    public static void Show(NCharacterSelectScreen screen, bool singleplayer)
+    public static void Show(Control screen, bool singleplayer)
     {
         if (_panel != null && GodotObject.IsInstanceValid(_panel) && _panel.GetParent() == screen)
         {
@@ -220,6 +224,18 @@ internal static class NoRankedSwitchInMultiplayerPatch
     private static void Prefix(NCharacterSelectScreen __instance) => RankedSwitch.Show(__instance, singleplayer: false);
 }
 
+[HarmonyPatch(typeof(NDreadScreen), nameof(NDreadScreen.InitializeSingleplayer))]
+internal static class RankedSwitchInDreadPatch
+{
+    private static void Postfix(NDreadScreen __instance) => RankedSwitch.Show(__instance, singleplayer: true);
+}
+
+[HarmonyPatch(typeof(NDreadScreen), "AfterInitialized")]
+internal static class NoRankedSwitchInMultiplayerDreadPatch
+{
+    private static void Prefix(NDreadScreen __instance) => RankedSwitch.Show(__instance, singleplayer: false);
+}
+
 /// <summary>Abandoning a ranked run says what it costs.</summary>
 [HarmonyPatch(typeof(NAbandonRunConfirmPopup), nameof(NAbandonRunConfirmPopup._Ready))]
 internal static class AbandonWarningPatch
@@ -233,11 +249,13 @@ internal static class AbandonWarningPatch
         {
             return;
         }
-        int? ascension = ____mainMenuNode == null ? RunManager.Instance.DebugOnlyGetState()?.AscensionLevel
-            : Save(____mainMenuNode)?.SaveData?.Ascension;
-        int streak = ascension is { } a ? RankedProfile.At(a)?.Streak ?? 0 : 0;
+        RunState? playing = ____mainMenuNode == null ? RunManager.Instance.DebugOnlyGetState() : null;
+        SerializableRun? saved = ____mainMenuNode == null ? null : Save(____mainMenuNode)?.SaveData;
+        bool dread = (playing?.GameMode ?? saved?.GameMode) == GameMode.Dread;
+        int? ascension = playing?.AscensionLevel ?? saved?.Ascension;
+        int streak = ascension is { } a ? RankedProfile.At(a, dread)?.Streak ?? 0 : 0;
         ____verticalPopup.SetText("Abandon ranked run?", streak > 0
-            ? $"This counts as a loss and ends your ascension {ascension} win streak of {streak}."
+            ? $"This counts as a loss and ends your {(dread ? "Dread" : $"ascension {ascension}")} win streak of {streak}."
             : "This counts as a loss on your ranked record.");
         ____verticalPopup.YesButton.SetText("Take the loss");
         ____verticalPopup.NoButton.SetText("Keep playing");

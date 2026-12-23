@@ -4,7 +4,7 @@ Starts the pinned game copy in ReplayRecorder's watch mode, sends it one replay 
 dies or stops responding. A fight whose first attempt crashes is retried once in a fresh process; a second crash is
 reported as "crashed". Writes the combined results as JSON and prints a summary.
 
-    python tools/verify.py --game game-ref/v0.111.1/SlayTheSpire2.exe --out results.json REPLAY_DIR [REPLAY_DIR ...]
+    python tools/verify.py --game game-ref/v0.115.0/SlayTheSpire2.exe --out results.json REPLAY_DIR [REPLAY_DIR ...]
 
 Each REPLAY_DIR holds run folders (<seed>/NNN_actA_floorFF.mcr), like the recorder's replays/archive folder.
 """
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,10 @@ def isolated_env(work: Path) -> dict:
     appdata = work / "appdata"
     appdata.mkdir(parents=True, exist_ok=True)
     Verifier._seed_settings(appdata)
+    # Silent even when the mod, which handles --mute, is off or fails to load (a new game version).
+    for settings in (appdata / "SlayTheSpire2").glob("*/*/settings.save"):
+        text = settings.read_text(encoding="utf-8")
+        settings.write_text(re.sub(r'("volume_master":\s*)[\d.]+', r"\g<1>0", text), encoding="utf-8")
     return {**os.environ, "APPDATA": str(appdata)}
 
 

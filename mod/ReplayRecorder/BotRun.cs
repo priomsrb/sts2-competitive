@@ -45,7 +45,8 @@ internal static class BotRun
             Engine.TimeScale = scale;
         }
         Log.Info($"[{ReplayRecorderMod.Id}] bot run: seed {seed}, interactive execution {KeepInteractive}");
-        bot.Start(seed, CommandLineHelper.GetValue("bot-log"));
+        // --bot-mode=dread plays a Dread run.
+        bot.Start(seed, CommandLineHelper.GetValue("bot-mode"), CommandLineHelper.GetValue("bot-log"));
     }
 }
 

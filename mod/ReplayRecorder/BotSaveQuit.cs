@@ -8,6 +8,9 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Timeline;
 using MegaCrit.Sts2.Core.Timeline.Epochs;
 using MegaCrit.Sts2.Core.AutoSlay;
+using MegaCrit.Sts2.Core.AutoSlay.Launchers;
+using MegaCrit.Sts2.Core.AutoSlay.Navigation;
+using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.AutoSlay.Handlers.Screens;
 using MegaCrit.Sts2.Core.AutoSlay.Helpers;
 using MegaCrit.Sts2.Core.Combat;
@@ -142,7 +145,7 @@ internal static class BotSaveQuit
     private static async Task StartRun(bool ranked)
     {
         RankedMode.Choice = ranked;
-        await (Task)AccessTools.Method(typeof(AutoSlayer), "PlayMainMenuAsync").Invoke(FairBot.Bot, new object[] { CancellationToken.None })!;
+        await (Task)AccessTools.Method(typeof(AutoSlayer), "PlayMainMenuAsync").Invoke(FairBot.Bot, new object[] { RunLaunchers.For(AutoSlayMode.Standard), CancellationToken.None })!;
         await Until(() => RunManager.Instance.DebugOnlyGetState()?.CurrentRoom != null, ranked ? "ranked run started" : "unranked run started");
         await Task.Delay(1500);
     }
@@ -351,13 +354,6 @@ internal static class BotSaveQuit
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }
-        // Leaving the run cleared the card-choice selector stack, so the bot would stall at its next choice.
-        if (FairBot.Bot is { } bot)
-        {
-            var t = Traverse.Create(bot);
-            var random = t.Field("_random").GetValue<Rng>();
-            t.Field("_cardSelectorScope").SetValue(CardSelectCmd.UseSelector(new AutoSlayCardSelector(random)));
-        }
         var resumeStart = DateTime.UtcNow;
         while (RoomResume.Busy && (DateTime.UtcNow - resumeStart).TotalSeconds < 120)
         {
@@ -389,6 +385,11 @@ internal static class BotRunLoopPatch
     private static Task Call(AutoSlayer bot, string name, params object[] args) =>
         (Task)AccessTools.Method(typeof(AutoSlayer), name).Invoke(bot, args)!;
 
+    private static AutoSlayMode Mode => AutoSlayModes.Parse(CommandLineHelper.GetValue("bot-mode"));
+
+    /// <summary>Where the room being played is: the bot's steps stop waiting once the run has moved on.</summary>
+    private static RunPosition _at;
+
     private static RunState State => RunManager.Instance.DebugOnlyGetState()!;
 
     private static async Task Play(AutoSlayer bot, string seed, CancellationToken ct)
@@ -399,12 +400,8 @@ internal static class BotRunLoopPatch
         NGame.Instance!.DebugSeedOverride = seed;
         SaveManager.Instance.PrefsSave.FastMode = FastModeType.Fast;
         SaveManager.Instance.SetFtuesEnabled(enabled: false);
-        SaveManager.Instance.MarkFtueAsComplete("ascension_singleplayer_ftue");
-        // As the bot's own loop does: unlock the other characters so the seed picks among all five.
-        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Silent1Epoch>(), EpochState.Revealed);
-        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Regent1Epoch>(), EpochState.Revealed);
-        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Defect1Epoch>(), EpochState.Revealed);
-        SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Necrobinder1Epoch>(), EpochState.Revealed);
+        // As the bot's own loop does: unlock the characters (and Dread) so the seed picks among all of them.
+        AutoSlayUnlocks.Apply(SaveManager.Instance.Progress, Mode);
         if ((CommandLineHelper.GetValue("bot-sweep-event") ?? "").EndsWith("@1U", StringComparison.OrdinalIgnoreCase))
         {
             // Event sweep in the Underdocks: unlocked and not yet seen, it is the first act for sure.
@@ -420,19 +417,19 @@ internal static class BotRunLoopPatch
         }
         var random = new Rng(StringHelper.GetDeterministicHashCode(seed));
         t.Field("_random").SetValue(random);
-        t.Field("_cardSelectorScope").SetValue(CardSelectCmd.UseSelector(new AutoSlayCardSelector(random)));
-        var watchdog = new Watchdog();
-        t.Field("_watchdog").SetValue(watchdog);
-        Traverse.Create(typeof(AutoSlayer)).Property("CurrentWatchdog").SetValue(watchdog);
+        t.Field("_cardSelectorScope").SetValue(CardSelectorStack.SetTestSelector(new AutoSlayCardSelector(random)));
+        var watchdog = new Watchdog(AutoSlayLog.Info, AutoSlayLog.Error);
+        t.Field("_watchdogScope").SetValue(Watchdog.Use(watchdog));
         watchdog.Reset("Playing main menu");
-        await Call(bot, "PlayMainMenuAsync", ct);
+        await Call(bot, "PlayMainMenuAsync", RunLaunchers.For(Mode), ct);
         await WaitHelper.Until(() => RunManager.Instance.DebugOnlyGetState() != null, ct, AutoSlayConfig.runStateTimeout, "Run state not initialized");
         await WaitHelper.Until(() => State.CurrentRoom != null && State.CurrentRoom.RoomType != RoomType.Unassigned, ct, AutoSlayConfig.nodeWaitTimeout, "Room type not assigned");
-        var mapHandler = t.Field("_mapHandler").GetValue<MapScreenHandler>();
-        while (State.TotalFloor < 49)
+        var mapHandler = new MapScreenHandler();
+        while (State.TotalFloor < AutoSlayConfig.maxFloor)
         {
             ct.ThrowIfCancellationRequested();
             RoomType roomType = State.CurrentRoom!.RoomType;
+            _at = RunPosition.Of(State);
             watchdog.Reset($"Entering {roomType} room (Act {State.CurrentActIndex + 1}, Floor {State.ActFloor})");
             AutoSlayLog.Info($"Entering {roomType} room (floor {State.TotalFloor})");
             bool fight = roomType is RoomType.Monster or RoomType.Elite or RoomType.Boss;
@@ -460,12 +457,12 @@ internal static class BotRunLoopPatch
             }
             else
             {
-                await Call(bot, "WaitForRewardsScreenAsync", ct);
+                await Call(bot, "WaitForRewardsScreenAsync", State, _at, ct);
                 if (BotSaveQuit.Due("rewards"))
                 {
                     watchdog.Reset("Save and quit on rewards");
                     await BotSaveQuit.QuitAndContinue("rewards screen");
-                    await Call(bot, "WaitForRewardsScreenAsync", ct);
+                    await Call(bot, "WaitForRewardsScreenAsync", State, _at, ct);
                 }
             }
             if (fight)
@@ -473,7 +470,7 @@ internal static class BotRunLoopPatch
                 // A taken@ point quits partway through the rewards; Continue comes back to the rewards screen.
                 while (await Guarded(c => FinishRoom(bot, roomType, c), ct))
                 {
-                    await Call(bot, "WaitForRewardsScreenAsync", ct);
+                    await Call(bot, "WaitForRewardsScreenAsync", State, _at, ct);
                 }
             }
             else if (await Guarded(c => FinishRoom(bot, roomType, c), ct))
@@ -582,7 +579,7 @@ internal static class BotRunLoopPatch
             return false;
         }
         BotSaveQuit.Interrupted = false;
-        Traverse.Create(typeof(AutoSlayer)).Property("CurrentWatchdog").GetValue<Watchdog>()?.Reset("Save and quit mid-room");
+        Watchdog.Current?.Reset("Save and quit mid-room");
         await BotSaveQuit.QuitAndContinue("mid-room");
         return true;
     }
@@ -612,11 +609,11 @@ internal static class BotRunLoopPatch
         await Call(bot, "DrainOverlayScreensAsync", ct, false);
         if (roomType == RoomType.RestSite)
         {
-            await Call(bot, "ClickRestSiteProceedIfNeeded", ct);
+            await Call(bot, "ClickRestSiteProceedIfNeeded", State, _at, ct);
         }
         if (roomType == RoomType.Event)
         {
-            await Call(bot, "ClickEventProceedIfNeeded", ct);
+            await Call(bot, "ClickEventProceedIfNeeded", State, _at, ct);
         }
     }
 }

@@ -13,10 +13,16 @@
     <Nullable>enable</Nullable>
     <AssemblyName>ReplayRecorder</AssemblyName>
     <RootNamespace>Sts2Competitive.ReplayRecorder</RootNamespace>
-    <GameDir Condition="'$(GameDir)' == ''">E:\SteamLibrary\steamapps\common\Slay the Spire 2</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)..\..\game-ref\v0.115.0</GameDir>
     <GameDataDir>$(GameDir)\data_sts2_windows_x86_64</GameDataDir>
+    <!-- The mod only runs on the game version it was built against (Compatibility.cs). -->
+    <GameVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(GameDir)\release_info.json')), 'v[0-9.]+').Value)</GameVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="GameVersion" Value="$(GameVersion)" />
+  </ItemGroup>
 
   <!-- Compile against the game's own assemblies; never copy them into the output. -->
   <ItemGroup>
