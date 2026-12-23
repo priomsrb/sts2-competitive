@@ -107,8 +107,8 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(code, 426, "an old mod, or a cheater asking for the old rules, can't start a run")
         self.assertEqual(self.post(a, {"op": "register", "nonce": os.urandom(16).hex()})[0], 426)
         _, reg = self.register(a)
-        self.assertEqual(reg["rules"], 2)
-        self.assertEqual(next(e for e in self.get(f"/log?run={reg['run']}")[1] if e["type"] == "register")["rules"], 2)
+        self.assertEqual(reg["rules"], seedserver.RULES)
+        self.assertEqual(next(e for e in self.get(f"/log?run={reg['run']}")[1] if e["type"] == "register")["rules"], seedserver.RULES)
         # A run registered before versions existed goes on under the old rules, after a server update too.
         self.store._record({"type": "register", "run": "OLDRUN", "account": b.id, "nonce": "old"})
         self.tearDown()
@@ -190,7 +190,7 @@ class SeedServerTest(unittest.TestCase):
             self.post(a, {"op": "seed", "run": reg["run"], "k": k, "input": "x"})
         self.tearDown()
         self.start()  # same log
-        self.assertEqual(self.post(a, {"op": "status", "run": reg["run"]}), (200, {"next": 2, "active": True, "rules": 2}))
+        self.assertEqual(self.post(a, {"op": "status", "run": reg["run"]}), (200, {"next": 2, "active": True, "rules": seedserver.RULES}))
         self.assertEqual(self.post(a, {"op": "seed", "run": reg["run"], "k": 2, "input": "x"})[0], 200)
         self.assertEqual(self.get(f"/secret?run={reg['run']}", admin=True)[0], 200, "the verifier may look early")
 
@@ -206,7 +206,7 @@ class SeedServerTest(unittest.TestCase):
         # With the save comes the seed it was written under (number 0 here), the one the client was given.
         self.assertEqual(self.post(a, {"op": "load"}),
                          (200, {"run": reg["run"], "k": 1, "save": "{\"gold\": 99}", "seedAtSave": given["seed"], "since": [],
-                                "rules": 2}))
+                                "rules": seedserver.RULES}))
         _, more = self.post(a, {"op": "seed", "run": reg["run"], "k": 1, "input": "card"})
         self.assertEqual(self.post(a, {"op": "load"})[1]["since"], [{"k": 1, "seed": more["seed"], "input": "card"}],
                          "seeds handed out after the save come back with their inputs, for resuming a fight")

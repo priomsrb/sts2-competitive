@@ -319,7 +319,7 @@ internal static class ReplayCheck
         var reader = new PacketReader();
         reader.Reset(File.ReadAllBytes(file));
         CombatReplay replay = reader.Read<CombatReplay>();
-        if (!RoomResume.Resumable(replay, RunInputs.ReadEndReason(file), RunInputs.ReadSidecar(file)?.Count))
+        if (!RoomResume.Resumable(replay, RunInputs.ReadEndReason(file), RunInputs.ReadSidecar(file)?.Count, choiceAlone: InputSeeds.Rules >= 3))
         {
             return null;
         }

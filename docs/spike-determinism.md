@@ -1038,6 +1038,10 @@ full list is in the [cheat checklist](cheat-checklist.md). The replay alone now 
 verifier checks that each move is one the game's screens allow (`MoveRules.cs`), and a run's character, ascension and
 mode are fixed when it is registered.
 
+**A fight quit after only a choice started over.** Gambling Chip asks for cards before the player's first move, and only
+moves counted as something to resume, for the game and the verifier alike: quitting then gave a new draw, as often as
+one liked. A choice now counts (rules 3), and a quit with a second choice still open hands that screen back.
+
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
 

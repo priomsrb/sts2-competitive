@@ -59,6 +59,11 @@ internal static class RoomResume
     /// <summary>A resume may still start or is under way: the bot waits for it.</summary>
     public static bool Busy => _candidate != null || Running;
 
+    /// <summary>
+    /// A choice came up that wasn't answered before the quit: the room is back where it was left, with that screen open.
+    /// </summary>
+    private static bool _asking;
+
     private static bool _enqueuing;
     private static bool _answered;
 
@@ -67,11 +72,13 @@ internal static class RoomResume
 
     /// <summary>
     /// A quit room that can be resumed: one quit before it was left (the run's last recording, closed by the quit), with
-    /// something in it to make again. The verifier uses the same test.
+    /// something in it to make again. The verifier uses the same test. A choice is enough: Gambling Chip and the like ask
+    /// for one at the start of a turn, before any move (<paramref name="choiceAlone"/>: false for runs from before rules 3,
+    /// which started the fight over then).
     /// </summary>
-    public static bool Resumable(CombatReplay replay, string? endReason, int? inputs) =>
+    public static bool Resumable(CombatReplay replay, string? endReason, int? inputs, bool choiceAlone = true) =>
         endReason == "cleanup" && inputs != null
-        && (inputs > 0 || replay.events.Any(e => e.eventType == CombatReplayEventType.GameAction && e.action != null
+        && (inputs > 0 || (choiceAlone && replay.events.Any(e => e.eventType == CombatReplayEventType.PlayerChoice)) || replay.events.Any(e => e.eventType == CombatReplayEventType.GameAction && e.action != null
                                                  && !Automatic.Contains(e.action.GetType().Name.Replace("Net", ""))));
 
     private static CombatReplay ReadReplay(byte[] bytes)
@@ -236,6 +243,7 @@ internal static class RoomResume
         Log.Info($"[{ReplayRecorderMod.Id}] continue: resuming {quit.Name}: {_steps.Count(x => x.Input != null)} inputs, " +
                  $"{_steps.Count(x => x.Action != null)} moves, {Choices.Count} choices, {Seeds.Count} seeds");
         _candidate = null;
+        _asking = false;
         Running = true;
         _ = PlayAsync();
     }
@@ -321,7 +329,7 @@ internal static class RoomResume
                 }
             }
             var idleStart = DateTime.UtcNow;
-            while ((CombatManager.Instance.IsInProgress ? !Ready(rm, null) : !Idle(rm))
+            while (!_asking && (CombatManager.Instance.IsInProgress ? !Ready(rm, roundAtEndTurn) : !Idle(rm))
                    && (DateTime.UtcNow - idleStart).TotalSeconds < 30)
             {
                 await Frame(tree);
@@ -415,6 +423,9 @@ internal static class RoomResume
         return true;
     }
 
+    /// <summary>The game is about to ask the player for a choice.</summary>
+    public static void OnAsked() => _asking |= Running;
+
     /// <summary>While resuming, choices come from the recording instead of the screen.</summary>
     public static bool AnswersChoices => Running && Choices.Count > 0;
 
@@ -488,6 +499,10 @@ internal static class ResumeChoicesNotLocalPatch
         if (RoomResume.AnswersChoices)
         {
             __result = false;
+        }
+        else if (__result)
+        {
+            RoomResume.OnAsked();
         }
     }
 }

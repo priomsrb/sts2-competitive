@@ -38,6 +38,8 @@ CASES: dict[str, tuple] = {
     "edit-save-file": ("adds 100 gold to the save file on disk", ["--bot-edit-save-file=100"]),
     "console": ("types 'gold 77' into the console in the second fight", ["--bot-direct-console=gold_77"]),
     "skip-resume": ("starts a room over after quitting it midway", ["--test-skip-resume"]),
+    "redraw": ("starts a fight over after seeing its Gambling Chip draw",
+               ["--test-skip-resume", "--bot-relics=GAMBLING_CHIP", "--bot-save-quit=chosen:1,chosen:2"], "didn't resume where it was quit"),
     "one-act": ("starts a run that ends after act 1", ["--test-cheat=one-act"], "no new run has the acts"),
     "map-jump": ("goes to a room no path leads to", ["--test-cheat=map-jump"], "which no path leads to"),
     "reward-twice": ("takes the same gold reward twice", ["--test-cheat=reward-twice"], "twice"),
@@ -130,7 +132,8 @@ def check(name: str, args: argparse.Namespace) -> dict:
     allow = [] if name in ("map-jump", "recorded-console") else ["--allow-bot"]
     subprocess.run([sys.executable, str(ROOT / "tools" / "botrun.py"), "--game", str(args.game), "--out", str(out / "replays"),
                     "--work", str(out / "work"), "--jobs", "1", "--timeout", str(args.timeout),
-                    *[f"--game-arg={a}" for a in [*survive, f"--ranked-server={args.server}", QUITS, "--bot-abandon-at=5", *extra]],
+                    *[f"--game-arg={a}" for a in [*survive, f"--ranked-server={args.server}",
+                                                *([] if any("bot-save-quit" in a for a in extra) else [QUITS]), "--bot-abandon-at=5", *extra]],
                     f"CHEAT-{name}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log = "".join(f.read_text(encoding="utf-8", errors="replace") for f in sorted((out / "work").glob("*/game.log")))
     result = {"case": name, "cheated": len(re.findall(r"tamper test: ", log)), "quits": len(re.findall(r"bot: save and quit \(", log)),

@@ -40,8 +40,10 @@ namespace Sts2Competitive.ReplayRecorder;
 /// <item><c>room@F</c> or <c>room@F:N</c>: in a room that isn't a fight (event, rest site, shop, treasure), right after
 /// its Nth input (default 1: the first option, purchase or tile), before the room is done.</item>
 /// <item><c>waiting:N</c>: up to N times, while a seed has been overdue for 1.5 seconds (the server is out of reach).</item>
+/// <item><c>chosen:N</c>: just after the bot's Nth card choice in a fight, before its next move (start-of-turn choices).</item>
+/// <item><c>asking:N</c>: while the Nth is still open.</item>
 /// </list>
-/// Each point quits once.
+/// Each point quits once. <c>--bot-relics=A,B</c> gives the bot relics after the first room (a recorded console command).
 /// <para>
 /// <c>--bot-sweep-event=ID@ACT</c> tests one event (ACT <c>1U</c>: act 1 in the Underdocks): the bot jumps to act ACT (a recorded <c>act</c> console command),
 /// heads for "?" rooms, and (with <c>--test-prefer-event=ID</c>) gets the event at the first chance. In it, it saves
@@ -291,6 +293,75 @@ internal static class BotSaveQuit
             Interrupted = true;
             CancellationTokenSource cts = Interrupt;
             Callable.From(() => cts.Cancel()).CallDeferred();
+        }
+    }
+
+    private static int _choices;
+    private static bool _relicsGiven;
+
+    private static bool DueChoice(string kind)
+    {
+        if (Interrupt == null || Interrupted || !CombatManager.Instance.IsInProgress || !Spec.Contains($"{kind}:{_choices}") || !Done.Add($"{kind}:{_choices}"))
+        {
+            return false;
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: quitting at choice {_choices} ({kind})");
+        Interrupted = true;
+        return true;
+    }
+
+    private static async Task QuitSoon()
+    {
+        CancellationTokenSource cts = Interrupt!;
+        await Task.Delay(1000); // the choice's seed arrives and its cards are drawn
+        cts.Cancel();
+    }
+
+    /// <summary>The bot is asked for cards. Like a player, it can't answer until the room is resumed.</summary>
+    public static async Task OnAsked()
+    {
+        if (RoomResume.Running)
+        {
+            var start = DateTime.UtcNow;
+            var tree = (SceneTree)Engine.GetMainLoop();
+            while (RoomResume.Running)
+            {
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
+            Log.Info($"[{ReplayRecorderMod.Id}] bot: the open choice was handed back after {(DateTime.UtcNow - start).TotalMilliseconds:0} ms");
+        }
+        if (CombatManager.Instance.IsInProgress)
+        {
+            _choices++;
+        }
+        if (DueChoice("asking"))
+        {
+            _ = QuitSoon();
+            await Task.Delay(Timeout.Infinite); // the screen stays open until the quit
+        }
+    }
+
+    public static void OnChosen()
+    {
+        if (DueChoice("chosen"))
+        {
+            _ = QuitSoon();
+        }
+    }
+
+    public static async Task GiveRelics(CancellationToken ct)
+    {
+        var state = RunManager.Instance.DebugOnlyGetState()!;
+        if (_relicsGiven || state.VisitedMapCoords.Count == 0 || CommandLineHelper.GetValue("bot-relics") is not { } relics)
+        {
+            return;
+        }
+        _relicsGiven = true;
+        foreach (string relic in relics.Split(','))
+        {
+            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(
+                MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state)!, $"relic {relic}", false));
+            await Task.Delay(1000, ct);
         }
     }
 
@@ -616,6 +687,7 @@ internal static class BotRunLoopPatch
                     await FairBot.MeetSweepEventCondition(RunManager.Instance, MegaCrit.Sts2.Core.Context.LocalContext.GetMe(State)!, sweep.id, ct);
                 }
             }
+            await BotSaveQuit.GiveRelics(ct);
             watchdog.Reset("Navigating map");
             if (!(NMapScreen.Instance?.IsVisibleInTree() ?? false))
             {

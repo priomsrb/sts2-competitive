@@ -147,7 +147,7 @@ internal static class FairBot
             }
             await Idle(ct);
             var pcs = player.PlayerCombatState;
-            if (!CombatManager.Instance.IsInProgress || pcs == null || pcs.Phase != PlayerTurnPhase.Play || pcs.TurnNumber <= lastTurn)
+            if (BotSaveQuit.Interrupted || !CombatManager.Instance.IsInProgress || pcs == null || pcs.Phase != PlayerTurnPhase.Play || pcs.TurnNumber <= lastTurn)
             {
                 await Task.Delay(30, ct);
                 continue;
@@ -379,6 +379,7 @@ internal sealed class RecordingSelector : ICardSelector
     public async Task<IEnumerable<CardModel>> GetSelectedCards(IEnumerable<CardModel> options, int minSelect, int maxSelect)
     {
         var opts = options.ToList();
+        await BotSaveQuit.OnAsked();
         var result = (await _inner.GetSelectedCards(opts, minSelect, maxSelect)).ToList();
         BotCheats.AddCard(result, opts, maxSelect);
         Player? player = LocalContext.GetMe(RunManager.Instance.DebugOnlyGetState());
@@ -400,6 +401,7 @@ internal sealed class RecordingSelector : ICardSelector
         };
         RunManager.Instance.PlayerChoiceSynchronizer.SyncLocalChoice(player, id.Value, r);
         SelectionTracking.ReservedChoiceId = null;
+        BotSaveQuit.OnChosen();
         return result;
     }
 

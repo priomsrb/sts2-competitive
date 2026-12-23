@@ -39,6 +39,9 @@ at the same time; about 6 to 8 games at once worked.
       `FAKE_MERCHANT` and `FAKE_MERCHANT:FOUL`.
 - [ ] **Ancients' relics:** `ANCIENT:RELIC` for each one marked "opens a screen", and one or two that act at once
       (`GOLDEN_PEARL`). An Ancient's relic belongs here, not in the shop test.
+- [ ] **Start-of-turn choices:** relics and powers that ask for cards before the player can move. Play each with
+      `botrun.py --game-arg=--bot-relics=A,B --game-arg=--bot-save-quit=chosen:1,asking:3`: Gambling Chip, Toasty Mittens,
+      Toolbox, Choices Paradox, and any new one.
 - [ ] **Rest site options:** `REST:RESTORE REST:EVOLVE`, and any new option (see `BotRestTest.cs`).
 - [ ] **Whole runs:** `tools/botrun.py` against a seed server, then `tools/verify.py --segments --allow-bot --seed-server URL`:
       every character, standard and Dread, ascension 0 and 10, some with `--bot-save-quit`, at least one into act 3.

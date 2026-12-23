@@ -780,11 +780,12 @@ internal static class InputSeeds
     /// Which version of the ranked rules this run is played under. The server sets it when the run is registered, so a
     /// run that started before a change finishes, and verifies, under the rules it started with.
     /// 1: act maps, bosses and Ancients come from the run seed. 2: they're decided on entering the act (ActRolls).
+    /// 3: a fight quit after a choice alone (Gambling Chip, say) is resumed too, not started over (RoomResume).
     /// </summary>
     public static int Rules => ReplayCheck.Active ? _replayRules
         : !string.IsNullOrEmpty(Server) ? RankedAccount.Rules : CurrentRules;
 
-    public const int CurrentRules = 2;
+    public const int CurrentRules = 3;
 
     private static int _replayRules = 1;
 

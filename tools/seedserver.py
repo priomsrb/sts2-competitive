@@ -95,7 +95,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 FIRST_VERSION = "v0.111.1"  # the game version of runs registered before clients sent theirs
-RULES = 2  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
+RULES = 3  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
 SEED_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # the game's seed alphabet (SeedHelper)
 
 

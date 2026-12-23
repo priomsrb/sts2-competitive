@@ -27,6 +27,7 @@ v0.115.0.
 | | Cheat | What stops it | Tested |
 |---|---|---|---|
 | ✅ | Save and quit to replay a room with better luck | Continue picks up where the room was quit, with the same seeds | Cheat check (`skip-resume`); event sweep, shops, rest sites |
+| ✅ | Quitting after a start-of-fight choice (Gambling Chip) to redraw the hand | Same; found in a real run on 23 December, and open until then. Runs registered before the fix (rules 2) are still judged without it | Cheat check (`redraw`) |
 | ✅ | Giving up a bad run without a loss | An abandoned run is a loss at once; one run at a time per account | Server tests |
 | ✅ | Starting a run again until it looks good | Same: each start counts | Server tests |
 | ❌ | Taking a fight's rewards again after a quit, with a changed game | Not checked yet. The offers stay the same; only what a reward rolls when taken can change | By hand: works |

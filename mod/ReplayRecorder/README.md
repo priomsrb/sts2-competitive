@@ -88,6 +88,9 @@ and quits at those points on floor F and continues the run; `--bot-edit-save=N` 
 continuing (another tamper test). A quit segment passes when the continued run starts from exactly the last save it
 made.
 
+`--bot-relics=A,B` gives the bot relics after the first room, and `--bot-save-quit=chosen:N` or `asking:N` quits right after,
+or during, its Nth card choice in a fight.
+
 `--bot-ascension=N` plays the run at ascension N; `--bot-mode=dread` (or `blitz`) picks the mode; `botrun.py --profile=FOLDER` starts from a copy of an APPDATA folder
 (on a blank profile the bosses come in the game's fixed new-player order).
 
