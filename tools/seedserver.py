@@ -61,7 +61,8 @@ A win counts once verified; every other finished run is a loss (abandoned, faile
 board comes from the settings it was registered with. Runs from before those were sent use the settings verification
 proved; if it can't, they count as a loss on every board.
 
-    GET /verdict?run=SEED       -> the verification's outcome: verified, failed (with the rooms), pending, verifying
+    GET /verdict?run=SEED       -> the verification's outcome: verified, failed (with the rooms), pending, verifying,
+                                   and "warnings": what is odd about the run without failing it (tools/oddities.py)
     GET /log?run=SEED           -> one run's log (registration, seeds with their inputs, finish)
     GET /secret?run=SEED        -> {"secret": ...} once the run is finished, or at any time with X-Admin: <token>
 
@@ -87,6 +88,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import oddities
 from urllib.parse import parse_qs, urlparse
 
 from cryptography.exceptions import InvalidSignature
@@ -148,6 +151,8 @@ class Store:
             r = self.runs.setdefault(e["run"], {"account": None, "next": 0, "result": None, "rules": 1, "version": FIRST_VERSION})
             r["next"] = max(r["next"], e["k"] + 1)
             r.setdefault("inputs", {})[e["k"]] = e.get("input", "")
+        elif kind == "refused":
+            self.runs[e["run"]].setdefault("refused", []).append(f"input {e['k']} was asked for again as \"{e['input']}\"")
         elif kind == "finish":
             r = self.runs[e["run"]]
             r["result"] = e["result"]
@@ -267,6 +272,8 @@ class Store:
                     # a timeout). The same input gets the same seed again; it learns nothing it wasn't already given.
                     # A different input for a used k is refused: its seed is out, so the input can't change now.
                     if r["inputs"][k] != str(body.get("input", "")):
+                        if len(r.get("refused", [])) < 10:  # worth a look: a changed game, or a bug in ours
+                            self._record({"type": "refused", "run": run, "k": k, "input": str(body.get("input", ""))[:200]})
                         raise RequestError(409, f"k {k} was already used, for another input")
                     return {"k": k, "seed": f"{derive(self.run_secret(run), run, k):016x}"}
                 self._wait_for_turn(r, k)
@@ -342,7 +349,8 @@ class Store:
     def summary(self) -> dict:
         with self.lock:
             return {run: {"account": fingerprint(r["account"]) if r["account"] else None, "seeds": r["next"],
-                          "result": r["result"] or "active", "verdict": self.verdict(run)["status"]}
+                          "result": r["result"] or "active", "verdict": (v := self.verdict(run))["status"],
+                          **({"warnings": len(v["warnings"])} if v.get("warnings") else {})}
                     for run, r in self.runs.items()}
 
 
@@ -454,7 +462,7 @@ class Records:
                 continue
             win = status == "verified" and r["result"] == "win"
             out.append({"run": run, "account": fingerprint(r["account"]), "at": r.get("finished_at", 0),
-                        "outcome": "win" if win else "loss", "verdict": status,
+                        "outcome": "win" if win else "loss", "verdict": status, "warnings": [f"{w['room'] or 'run'}: {w['text']}" for w in verdict.get("warnings", [])],
                         "category": category(settings) if settings else None})
         out.sort(key=lambda o: o["at"])
         return out
@@ -548,13 +556,37 @@ class Verifier(threading.Thread):
         self.write(run, {"status": "failed", "claimed": r["result"], "settings": r.get("settings"),
                          "reason": f"the recording couldn't be verified: {why}"[:500]})
 
-    def write(self, run: str, verdict: dict):
+    def warnings(self, run: str, results: dict) -> list[dict]:
+        """What is odd about a run (see oddities.py). It changes nothing about the verdict."""
+        found = oddities.from_recording(self.store.files / run / "segments") + oddities.from_results(results.get("results", []))
+        r = self.store.runs[run]
+        found += [oddities.warning("refused", None, text) for text in r.get("refused", [])]
+        # Unlocks only ever grow: a run without some that an earlier one had may have made its list up.
+        mine = self.unlocks(results)
+        for other, o in reversed(list(self.store.runs.items())):
+            if mine is None or other == run or o["account"] != r["account"] or o.get("finished_at", 0) >= r.get("finished_at", 0):
+                continue
+            if (before := self.store.verdict(other).get("unlocks")) is not None:
+                if missing := sorted(set(before) - set(mine)):
+                    found.append(oddities.warning("unlocks", None, f"{len(missing)} unlock(s) of the earlier run {other} are missing: {', '.join(missing[:5])}"))
+                break
+        return found
+
+    @staticmethod
+    def unlocks(results: dict) -> list[str] | None:
+        return next((r.get("unlocks") for r in results.get("results", []) if r.get("kind") == "fresh-start"), None)
+
+    def write(self, run: str, verdict: dict, results: dict | None = None):
+        try:
+            verdict = {**verdict, "warnings": self.warnings(run, results or {}), "unlocks": self.unlocks(results or {})}
+        except Exception as e:  # noqa: BLE001 - a warning must never cost a run its verdict
+            verdict = {**verdict, "warnings": [oddities.warning("verifier", None, f"looking for warnings failed: {e!r}"[:300])]}
         folder = self.store.files / run
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "verdict.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
         (folder / "verifying").unlink(missing_ok=True)
-        print(f"verdict {run}: {verdict['status']}" + (f" ({verdict.get('reason')})" if verdict.get("reason") else ""),
-              flush=True)
+        print(f"verdict {run}: {verdict['status']}" + (f" ({verdict.get('reason')})" if verdict.get("reason") else "")
+              + (f", {len(verdict['warnings'])} warning(s)" if verdict["warnings"] else ""), flush=True)
 
     def run_verifier(self, run: str, replay_dir: Path, out: Path, work: Path) -> tuple[dict | None, str]:
         version = self.store.runs[run]["version"]
@@ -663,7 +695,7 @@ class Verifier(threading.Thread):
                          "claimed": claimed, "recorded": recorded, "settings": registered or settings, "rooms": len(rooms),
                          "bad": bad[:20],
                          "seeds": {k: audit[k] if isinstance(audit[k], int) else len(audit[k]) for k in audit},
-                         "seconds": round(time.monotonic() - t0, 1)})
+                         "seconds": round(time.monotonic() - t0, 1)}, results)
 
 
 def check_signature(account: str, signature: str, body: bytes):

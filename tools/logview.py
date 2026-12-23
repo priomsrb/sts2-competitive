@@ -28,6 +28,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import oddities
+
 GAME_DIR = Path(os.environ.get("APPDATA", "")) / "SlayTheSpire2"
 PAGE = Path(__file__).with_name("logview.html")
 
@@ -52,6 +54,20 @@ def find_archive(args) -> Path | None:
         return Path(args.archive)
     return newest(list(GAME_DIR.glob("*/*/modded/profile*/replays/archive/*/segments")) +
                   list(GAME_DIR.glob("*/*/profile*/replays/archive/*/segments")))
+
+
+def warnings_for(folder: Path | None, seed_log: Path) -> list[dict]:
+    """What needs a look: in the run being played (from its recording so far) and in the last few finished ones."""
+    out = [{**w, "run": folder.parent.name} for w in oddities.from_recording(folder)] if folder and folder.exists() else []
+    verdicts = sorted((seed_log.parent / (seed_log.stem + "-runs")).glob("*/verdict.json"), key=lambda f: f.stat().st_mtime)
+    for f in reversed(verdicts[-5:]):
+        if folder and f.parent.name == folder.parent.name:
+            out = []  # the verdict has the same ones, and more
+        try:
+            out += [{**w, "run": f.parent.name} for w in json.loads(f.read_text(encoding="utf-8")).get("warnings", [])]
+        except (OSError, ValueError):
+            pass
+    return out[:30]
 
 
 def read_lines(log: Path, offset: int) -> tuple[list[dict], int]:
@@ -240,6 +256,7 @@ def main() -> None:
                     "archive": str(folder) if folder else None,
                     "segments": segments(folder) if folder and folder.exists() else [],
                     "server": args.server.rstrip("/"),
+                    "warnings": warnings_for(folder, Path(args.seed_log)),
                 }
                 return self.send(200, json.dumps(body).encode(), "application/json")
             if url.path == "/api/lines":

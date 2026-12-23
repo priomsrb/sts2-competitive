@@ -43,7 +43,8 @@ namespace Sts2Competitive.ReplayRecorder;
 /// <item><c>chosen:N</c>: just after the bot's Nth card choice in a fight, before its next move (start-of-turn choices).</item>
 /// <item><c>asking:N</c>: while the Nth is still open.</item>
 /// </list>
-/// Each point quits once. <c>--bot-relics=A,B</c> gives the bot relics after the first room (a recorded console command).
+/// Each point quits once. <c>--bot-relics=A,B</c> gives the bot relics after the first room (a recorded console command);
+/// <c>--bot-drink=POTION</c> gives it a potion then, and it drinks it on the map.
 /// <para>
 /// <c>--bot-sweep-event=ID@ACT</c> tests one event (ACT <c>1U</c>: act 1 in the Underdocks): the bot jumps to act ACT (a recorded <c>act</c> console command),
 /// heads for "?" rooms, and (with <c>--test-prefer-event=ID</c>) gets the event at the first chance. In it, it saves
@@ -352,12 +353,25 @@ internal static class BotSaveQuit
     public static async Task GiveRelics(CancellationToken ct)
     {
         var state = RunManager.Instance.DebugOnlyGetState()!;
-        if (_relicsGiven || state.VisitedMapCoords.Count == 0 || CommandLineHelper.GetValue("bot-relics") is not { } relics)
+        string relics = CommandLineHelper.GetValue("bot-relics") ?? "";
+        string? drink = CommandLineHelper.GetValue("bot-drink");
+        if (_relicsGiven || state.VisitedMapCoords.Count == 0 || (relics == "" && drink == null))
         {
             return;
         }
         _relicsGiven = true;
-        foreach (string relic in relics.Split(','))
+        var me = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state)!;
+        if (drink != null)
+        {
+            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(me, $"potion {drink}", false));
+            await Task.Delay(1000, ct);
+            var potion = me.Potions.First(p => p.Id.Entry == drink);
+            Log.Info($"[{ReplayRecorderMod.Id}] bot: drinking {drink} outside a fight, max HP {me.Creature.MaxHp}");
+            potion.EnqueueManualUse(me.Creature);
+            await Task.Delay(1500, ct);
+            Log.Info($"[{ReplayRecorderMod.Id}] bot: drank it, max HP {me.Creature.MaxHp}");
+        }
+        foreach (string relic in relics.Split(',', StringSplitOptions.RemoveEmptyEntries))
         {
             RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(
                 MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state)!, $"relic {relic}", false));
@@ -605,6 +619,10 @@ internal static class BotRunLoopPatch
                 // A taken@ point quits partway through the rewards; Continue comes back to the rewards screen.
                 while (await Guarded(c => FinishRoom(bot, roomType, c), ct))
                 {
+                    if (RoomResume.Resumed && MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance is { ScreenCount: > 1 })
+                    {
+                        continue; // a card reward's own screen was open at the quit, and is again
+                    }
                     await Call(bot, "WaitForRewardsScreenAsync", State, _at, ct);
                 }
             }

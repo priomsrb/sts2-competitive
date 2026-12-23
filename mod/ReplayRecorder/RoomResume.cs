@@ -38,7 +38,8 @@ namespace Sts2Competitive.ReplayRecorder;
 /// </summary>
 internal static class RoomResume
 {
-    private sealed record Quit(string Name, CombatReplay Replay, List<int> Draws, List<RunInput> Inputs);
+    private sealed record Quit(string Name, CombatReplay Replay, List<int> Draws, List<RunInput> Inputs,
+        RunLog.SavePoint? Saved);
 
     /// <summary>One thing to make again: a local input (event option, rest option, …) or a queued move.</summary>
     private sealed record Step(RunInput? Input, INetAction? Action);
@@ -117,7 +118,7 @@ internal static class RoomResume
         }
         catch (Exception e)
         {
-            Log.Warn($"[{ReplayRecorderMod.Id}] continue: can't read the room quit in: {e.Message}");
+            RunLog.Problem($"continue: can't read the room quit in: {e.Message}");
         }
     }
 
@@ -169,12 +170,14 @@ internal static class RoomResume
             return null;
         }
         var draws = root.TryGetProperty("seeds", out var a) ? a.EnumerateArray().Select(e => e.GetInt32()).ToList() : new List<int>();
-        return new Quit(name, replay, draws, inputs!);
+        var saved = root.TryGetProperty("saved", out var s) && s.ValueKind == JsonValueKind.Object ? s.Deserialize<RunLog.SavePoint>() : null;
+        return new Quit(name, replay, draws, inputs!, saved);
     }
 
     /// <summary>
     /// The continued room's recording starts. If its starting state is the quit room's (the save is that room's
-    /// entry, nothing was saved inside it), arm the resume: it plays the room's inputs and moves again.
+    /// entry, nothing was saved inside it), arm the resume: it plays the room's inputs and moves again. If the game saved
+    /// inside the room (a won fight's rewards), only what came after that save is made again.
     /// </summary>
     public static void OnSegmentStarted(CombatReplay current)
     {
@@ -187,7 +190,12 @@ internal static class RoomResume
         writer.Write(current.Anonymized());
         SerializableRun now = ReadReplay(writer.Buffer.AsSpan(0, writer.BytePosition).ToArray()).serializableRun;
         var diffs = SegmentPlayback.Diff(quit.Replay.serializableRun, now);
-        if (diffs.Count > 0)
+        int fromEvent = 0, fromInput = 0, after = -1;
+        if (diffs.Count > 0 && quit.Saved is { } saved && now.PreFinishedRoom != null && saved.K == InputSeeds.CurrentK)
+        {
+            (fromEvent, fromInput, after) = (saved.Events, saved.Inputs, saved.K);
+        }
+        else if (diffs.Count > 0)
         {
             Log.Info($"[{ReplayRecorderMod.Id}] continue: the save isn't the start of {quit.Name}, so it isn't resumed " +
                      $"({diffs[0]})");
@@ -196,8 +204,8 @@ internal static class RoomResume
         }
         // Inputs and moves in the order they were made: an input recorded after N events comes before event N.
         _steps = new List<Step>();
-        int nextInput = 0;
-        for (int pos = 0; pos <= quit.Replay.events.Count; pos++)
+        int nextInput = fromInput;
+        for (int pos = fromEvent; pos <= quit.Replay.events.Count; pos++)
         {
             while (nextInput < quit.Inputs.Count && quit.Inputs[nextInput].Pos <= pos)
             {
@@ -214,9 +222,15 @@ internal static class RoomResume
                 _steps.Add(new Step(null, e.action));
             }
         }
-        foreach (var e in quit.Replay.events.Where(e => e.eventType == CombatReplayEventType.PlayerChoice))
+        foreach (var e in quit.Replay.events.Skip(fromEvent).Where(e => e.eventType == CombatReplayEventType.PlayerChoice))
         {
             Choices.Enqueue((e.choiceId!.Value, e.playerChoiceResult!.Value));
+        }
+        if (_steps.Count == 0 && Choices.Count == 0)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] continue: nothing was done in {quit.Name} after its save");
+            _candidate = null;
+            return;
         }
         RunState? state = RunManager.Instance.DebugOnlyGetState();
         if (!string.IsNullOrEmpty(InputSeeds.Server))
@@ -227,7 +241,7 @@ internal static class RoomResume
             var own = new HashSet<int>(quit.Draws);
             foreach (var (k, seed, input) in ServerSaves.LoadedSince)
             {
-                if (own.Count == 0 || own.Contains(k))
+                if (k > after && (own.Count == 0 || own.Contains(k)))
                 {
                     Seeds.Enqueue((k, seed, input));
                 }
@@ -235,12 +249,12 @@ internal static class RoomResume
         }
         else if (state != null)
         {
-            foreach (int k in quit.Draws)
+            foreach (int k in quit.Draws.Where(k => k > after))
             {
                 Seeds.Enqueue((k, InputSeeds.Derive(state.Rng.StringSeed, k), null));
             }
         }
-        Log.Info($"[{ReplayRecorderMod.Id}] continue: resuming {quit.Name}: {_steps.Count(x => x.Input != null)} inputs, " +
+        Log.Info($"[{ReplayRecorderMod.Id}] continue: resuming {quit.Name}{(fromEvent + fromInput > 0 ? " after its save" : "")}: {_steps.Count(x => x.Input != null)} inputs, " +
                  $"{_steps.Count(x => x.Action != null)} moves, {Choices.Count} choices, {Seeds.Count} seeds");
         _candidate = null;
         _asking = false;
@@ -335,13 +349,17 @@ internal static class RoomResume
                 await Frame(tree);
             }
             Resumed = true;
+            if (Choices.Count > 0 || Seeds.Count > 0)
+            {
+                RunLog.Problem($"continue: the resumed room never asked for {Choices.Count} recorded choice(s) and {Seeds.Count} seed(s)");
+            }
             Log.Info($"[{ReplayRecorderMod.Id}] continue: room resumed after {made} inputs and moves" +
                      (Choices.Count > 0 ? $" ({Choices.Count} recorded choices never asked for)" : "") +
                      (Seeds.Count > 0 ? $" ({Seeds.Count} seeds handed out before the quit not reached)" : ""));
         }
         catch (Exception e)
         {
-            Log.Error($"[{ReplayRecorderMod.Id}] continue: resuming the room stopped after {made} inputs and moves: {e.Message}");
+            RunLog.Problem($"continue: resuming the room stopped after {made} inputs and moves: {e.Message}");
         }
         finally
         {
@@ -413,7 +431,7 @@ internal static class RoomResume
         var next = Seeds.Peek();
         if (next.input != null && next.input != input)
         {
-            Log.Error($"[{ReplayRecorderMod.Id}] continue: seed {next.k} was for \"{next.input}\" but the resumed room " +
+            RunLog.Problem($"continue: seed {next.k} was for \"{next.input}\" but the resumed room " +
                       $"made \"{input}\"; the rest gets new seeds");
             Seeds.Clear();
             return false;

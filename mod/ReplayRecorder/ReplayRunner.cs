@@ -286,6 +286,23 @@ internal static class ReplayRunner
     }
 }
 
+/// <summary>
+/// A potion drunk outside a fight names its drinker, and the game's anonymizing of recordings misses that id: in a replay
+/// it is nobody's, and the potion failed. There is one player, so it is them. The recorded move itself stays as it is: it
+/// must match the server's log.
+/// </summary>
+[HarmonyPatch(typeof(RunState), nameof(RunState.GetPlayer), new[] { typeof(ulong) })]
+internal static class FindDrinkerDuringCheckPatch
+{
+    private static void Postfix(RunState __instance, ref Player? __result)
+    {
+        if (__result == null && ReplayCheck.Active && __instance.Players.Count == 1)
+        {
+            __result = __instance.Players[0];
+        }
+    }
+}
+
 /// <summary>Counts game actions the game cancels during a replay check; any cancel means playback went wrong.</summary>
 [HarmonyPatch(typeof(GameAction), nameof(GameAction.Cancel))]
 internal static class CountCancelsPatch

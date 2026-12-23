@@ -533,6 +533,10 @@ internal static class UploadSavePatch
             ServerSaves.Upload(save);
         }
         InputSeeds.NoteSaved();
+        if (!ReplayCheck.Active && !isMultiplayer)
+        {
+            RunLog.NoteSaved(save);
+        }
     }
 }
 

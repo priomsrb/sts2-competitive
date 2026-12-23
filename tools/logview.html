@@ -64,6 +64,8 @@
   .ln.warn { color: var(--warn); }
   .ln.error { color: var(--bad); }
   .ln.input { color: var(--accent); }
+  #warnings { margin: 12px 16px 0; padding: 10px 14px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); max-height: 160px; overflow: auto; }
+  #warnings div { color: var(--ink); margin-top: 4px; }
   .empty { padding: 24px 14px; color: var(--muted); }
   label { font-weight: 400; color: var(--muted); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
 </style>
@@ -75,6 +77,7 @@
   <span class="meta" id="runMeta"></span>
   <span class="meta" id="seedLink"></span>
 </header>
+<div id="warnings" hidden></div>
 <main>
   <section>
     <h2>Rooms recorded <span id="segCount"></span></h2>
@@ -184,6 +187,8 @@ async function tick() {
       ? `<a href="${esc(d.server)}/log?run=${encodeURIComponent(d.run)}" target="_blank" rel="noopener">Server's seed log</a>` +
         ` · <a href="${esc(d.server)}/verdict?run=${encodeURIComponent(d.run)}" target="_blank" rel="noopener">verdict</a>`
       : "";
+    $("warnings").hidden = !d.warnings.length;
+    $("warnings").innerHTML = "<b>⚠ Needs a look</b>" + d.warnings.map(w => `<div>Run ${esc(w.run)}${w.room ? ", room " + esc(w.room) : ""}: ${esc(w.text)}</div>`).join("");
     renderSegments(d.segments);
     first = false;
   } catch (e) {

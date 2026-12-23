@@ -44,6 +44,7 @@
   .stat span { color: var(--muted); font-size: 12px; }
   .profile section + section { margin-top: 20px; }
   .tag { font-size: 12px; color: var(--muted); }
+  .look { color: #e0a030; cursor: help; white-space: nowrap; }
   .error { color: var(--loss); }
 </style>
 </head>
@@ -178,7 +179,7 @@ async function loadProfile(account) {
         const c = h.category;
         return [td(h.at ? new Date(h.at * 1000).toLocaleString() : "–"), td(h.run),
                 td(c ? `${c.character} A${c.ascension} ${c.mode}` : el("span", { class: "tag", text: "unproven: counts everywhere" })),
-                td(h.outcome, h.outcome), td(h.verdict),
+                td(h.outcome, h.outcome), td(h.warnings.length ? el("span", {}, h.verdict, " · ", el("span", { class: "look", title: h.warnings.join("\n"), text: "⚠ needs a look" })) : h.verdict),
                 td(el("span", {}, el("a", { href: h.verdictUrl, text: "verdict" }), " · ",
                       el("a", { href: h.log, text: "log" }), " · ", el("a", { href: h.secret, text: "secret" })))];
       })) : el("p", { class: "empty", text: "No finished runs yet." })));

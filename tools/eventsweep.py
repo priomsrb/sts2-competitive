@@ -84,7 +84,8 @@ def problems(summary: dict) -> list[str]:
     return [f"{r.get('file')}: {r.get('status')} {r.get('stateCheck') or ''} {str(r.get('illegalMoves') or r.get('stateDiffs') or r.get('error') or '')[:160]}"
             for r in rooms
             if r.get("status") != "ok" and not (r.get("file") == last and r.get("status") == "incomplete")] \
-        + [f"seeds: {json.dumps(a)[:200]}" for a in summary.get("seedAudit", {}).values() if a["unused"] or a["neverServed"]]
+        + [f"seeds: {json.dumps(a)[:200]}" for a in summary.get("seedAudit", {}).values() if a["unused"] or a["neverServed"]] \
+        + [f"warning: {w['room']}: {w['text']}"[:260] for found in summary.get("warnings", {}).values() for w in found if w["kind"] != "manyQuits"]
 
 
 def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> dict:

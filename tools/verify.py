@@ -21,6 +21,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import oddities
+
 READY_LINE = "for jobs"
 
 
@@ -325,6 +327,11 @@ def main() -> int:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     summary = {"replays": len(results), "statuses": counts, "seconds": total, "gameStarts": verifier.starts,
                "retried": sum(1 for r in results if len(r.get("attempts", [])) > 1), "results": results}
+    summary["warnings"] = {run: oddities.from_recording(seg) + oddities.from_results(
+        [r for r in results if Path(r.get("path", "")).parent == seg.resolve()]) for run, seg in run_segment_dirs(args.replay_dirs)}
+    for run, found in summary["warnings"].items():
+        for w in found:
+            print(f"WARNING {run} {w['room']}: {w['text']}")
     seeds_ok = True
     if args.seed_log or args.seed_server:
         summary["seedAudit"] = audit_seeds(args.seed_log, args.replay_dirs, args.seed_server)

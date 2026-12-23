@@ -323,6 +323,33 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual((self.judge(run, results=False)["status"], self.tries), ("failed", 3), "a verifier that keeps breaking")
         self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(a.id))[1]["overall"]["losses"], 1)
 
+    def test_warnings_dont_fail_a_run(self):
+        import oddities
+        with tempfile.TemporaryDirectory() as tmp:
+            def room(name, **data):
+                (Path(tmp) / (name + ".mcr.inputs.json")).write_text(json.dumps(data), encoding="utf-8")
+            room("001_act1_floor00", endReason="next-room", seeds=[0], seedStart=-1)
+            room("002_act1_floor01", endReason="cleanup", seeds=[1, 2, 3], seedStart=0)  # saved under 1, then took rewards
+            room("003_act1_floor01", endReason="next-room", seeds=[2, 3, 4], seedStart=1)
+            self.assertEqual(oddities.from_recording(Path(tmp)), [], "it went on with the same numbers")
+            room("003_act1_floor01", endReason="next-room", seeds=[4, 5], seedStart=1, problems=["oops"])
+            self.assertEqual([(w["kind"], w["room"]) for w in oddities.from_recording(Path(tmp))],
+                             [("thrownAway", "002_act1_floor01"), ("client", "003_act1_floor01")])
+            self.assertIn("2 thrown away", oddities.from_recording(Path(tmp))[0]["text"])
+        # The server notes a used number asked for again with another input, and unlocks that went missing.
+        a = Account()
+        runs = []
+        for unlocks in (["A", "B"], ["A"]):
+            run = self.register(a)[1]["run"]
+            runs.append(run)
+            self.post(a, {"op": "seed", "run": run, "k": 0, "input": "x"})
+            self.assertEqual(self.post(a, {"op": "seed", "run": run, "k": 0, "input": "y"})[0], 409)
+            self.post(a, {"op": "finish", "run": run, "k": 1, "result": "loss"})
+            v = seedserver.Verifier(self.store, "", {}, [])
+            v.write(run, {"status": "verified"}, {"results": [{"kind": "fresh-start", "status": "ok", "unlocks": unlocks}]})
+        self.assertEqual([[w["kind"] for w in self.store.verdict(r)["warnings"]] for r in runs], [["refused"], ["refused", "unlocks"]])
+        self.assertEqual(self.store.verdict(runs[1])["status"], "verified")
+
     def test_abandon(self):
         a, b = Account(), Account()
         _, reg = self.register(a)

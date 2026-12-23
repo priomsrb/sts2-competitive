@@ -101,7 +101,7 @@ numbers came from (`rolls.txt`). `EVENT:OPTION` picks the option taken. `SHOP`, 
 shops, rest site options and Ancients' relics.
 
 `tools/cheatcheck.py` plays runs that cheat and one that doesn't, and checks that only the cheats fail; it also
-sends a server forged and damaged files. `--test-cheat=NAME` makes a bot play one move the game doesn't offer (`BotCheats.cs`).
+sends a server forged and damaged files. `tools/oddities.py FOLDER` lists what is odd about recordings without being wrong. `--test-cheat=NAME` makes a bot play one move the game doesn't offer (`BotCheats.cs`).
 
 Recordings of `--bot-survive` runs and event sweeps need `verify.py --allow-bot` (for a server,
 `--verify-arg=--replay-allow-bot`): their console commands and jumps across the map are cheating for anyone else.

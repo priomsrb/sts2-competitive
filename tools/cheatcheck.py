@@ -33,13 +33,15 @@ QUITS = "--bot-save-quit=" + ",".join(f"fight@{f},map@{f}" for f in range(2, 4))
 SECRET = "cheat-check"
 # Name -> what it does, the game arguments, and what the verifier must say (for the moves only a changed game can make)
 CASES: dict[str, tuple] = {
-    "honest": ("saves and quits, no cheating", []),
+    "honest": ("saves and quits, drinks a potion outside a fight, no cheating", ["--bot-drink=FRUIT_JUICE"]),
     "edit-save": ("adds 100 gold to the save as it is loaded", ["--bot-edit-save=100"]),
     "edit-save-file": ("adds 100 gold to the save file on disk", ["--bot-edit-save-file=100"]),
     "console": ("types 'gold 77' into the console in the second fight", ["--bot-direct-console=gold_77"]),
     "skip-resume": ("starts a room over after quitting it midway", ["--test-skip-resume"]),
     "redraw": ("starts a fight over after seeing its Gambling Chip draw",
                ["--test-skip-resume", "--bot-relics=GAMBLING_CHIP", "--bot-save-quit=chosen:1,chosen:2"], "didn't resume where it was quit"),
+    "rewards-again": ("takes a fight's rewards again after a quit (a warning, not a failure)",
+                      ["--test-skip-resume", "--bot-save-quit=map@2,map@3"], "thrown away"),
     "one-act": ("starts a run that ends after act 1", ["--test-cheat=one-act"], "no new run has the acts"),
     "map-jump": ("goes to a room no path leads to", ["--test-cheat=map-jump"], "which no path leads to"),
     "reward-twice": ("takes the same gold reward twice", ["--test-cheat=reward-twice"], "twice"),
@@ -157,7 +159,8 @@ def check(name: str, args: argparse.Namespace) -> dict:
         if name != "recorded-console" and not result["cheated"]:
             verdict = "NEVER CHEATED"
         elif any(CASES[name][2] in b for b in bad):
-            verdict = "caught" if first_ok or name in FIRST_ROOM else "TEST BROKEN"
+            seen = "warned" if all(b.startswith("warning") for b in bad) else "caught"
+            verdict = seen if first_ok or name in FIRST_ROOM else "TEST BROKEN"
         else:
             verdict = "NOT CAUGHT"
     elif result["botFailed"] or not first_ok:
@@ -212,7 +215,7 @@ def main() -> None:
     finally:
         server.kill()
     (args.out / "summary.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
-    sys.exit(any(r["verdict"] not in ("caught", "ignored", "passes") for r in results))
+    sys.exit(any(r["verdict"] not in ("caught", "warned", "ignored", "passes") for r in results))
 
 
 if __name__ == "__main__":

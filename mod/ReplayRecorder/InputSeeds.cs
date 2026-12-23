@@ -284,8 +284,7 @@ internal static class InputSeeds
                 var (k, seed, error) = asked.Answer.Result;
                 if (error != null)
                 {
-                    Log.Error($"[{ReplayRecorderMod.Id}] the seed server refused ({error}); this input gets no fresh " +
-                              "seed and the run will not verify");
+                    RunLog.Problem($"the seed server refused ({error}); this input gets no fresh seed and the run will not verify");
                 }
                 _applying = null;
                 SegmentDraws.Add(k);
@@ -897,7 +896,7 @@ internal static class InputSeeds
     {
         if (_quietEntry && !NeedsSeed && !ReplayCheck.Active)
         {
-            Log.Warn($"[{ReplayRecorderMod.Id}] {what} in a room entered without a seed of its own, before any input asked for one");
+            RunLog.Problem($"{what} in a room entered without a seed of its own, before any input asked for one");
             _quietEntry = false;
         }
     }

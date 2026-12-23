@@ -1042,6 +1042,17 @@ mode are fixed when it is registered.
 moves counted as something to resume, for the game and the verifier alike: quitting then gave a new draw, as often as
 one liked. A choice now counts (rules 3), and a quit with a second choice still open hands that screen back.
 
+**Warnings, and what the first one found.** A verdict now lists what is odd about a run without failing it
+(`tools/oddities.py`). The first check compares each quit room with the one continued from it: every number used after
+the save must be used again, in order. Run over all earlier recordings it flagged the Gambling Chip fight, and also
+ordinary runs: after a won fight's save, Continue brought the rewards back with new seeds, so anything a reward rolls
+when taken could be rolled again by quitting. The recording now notes where in the room the game saved, and Continue
+makes what came after it again with the same seeds, the move into the next act included.
+
+**A potion drunk outside a fight failed an honest win.** The move names its drinker, and the game's anonymizing of
+recordings misses that id, so in the replay the potion had nobody to act on. The verifier now finds the one player there
+is; the honest run in `cheatcheck.py` drinks a Fruit Juice on the map.
+
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
 

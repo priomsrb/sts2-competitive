@@ -71,6 +71,34 @@ internal static class RunLog
         return writer == null ? -1 : CurrentReplay(writer)?.events.Count ?? -1;
     }
 
+    /// <summary>
+    /// The game's latest save inside the room being recorded (after a won fight or a finished Ancient): how much was
+    /// recorded before it, and the seed in effect. Continue goes back to it, so a resume makes only what came after.
+    /// </summary>
+    public sealed record SavePoint(int Events, int Inputs, int K);
+
+    private static SavePoint? _saved;
+
+    public static void NoteSaved(SerializableRun save)
+    {
+        if (Enabled && save.PreFinishedRoom != null && CurrentPos() is >= 0 and var pos)
+        {
+            _saved = new SavePoint(pos, Inputs.Count, InputSeeds.CurrentK);
+        }
+    }
+
+    /// <summary>Things this game noticed going wrong, sent along with the room so the run can be looked at.</summary>
+    private static readonly List<string> Problems = new();
+
+    public static void Problem(string what)
+    {
+        Log.Error($"[{ReplayRecorderMod.Id}] {what}");
+        if (!ReplayCheck.Active && Problems.Count < 20)
+        {
+            Problems.Add(what);
+        }
+    }
+
     public static void AddInput(string kind, int index, string key = "")
     {
         InputSeeds.Advance(kind, null, $"{index} {key}");
@@ -81,7 +109,7 @@ internal static class RunLog
         int pos = CurrentPos();
         if (pos < 0)
         {
-            Log.Warn($"[{ReplayRecorderMod.Id}] {kind} input outside a recording");
+            Problem($"{kind} input outside a recording");
             return;
         }
         Inputs.Add(new RunInput(pos, kind, index, key));
@@ -97,6 +125,7 @@ internal static class RunLog
             InputSeeds.OnSegmentStarted();
         }
         Inputs.Clear();
+        _saved = null;
         SegmentClosed = false;
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
         _segmentAct = (state?.CurrentActIndex ?? -1) + 1;
@@ -175,7 +204,9 @@ internal static class RunLog
                 endReason, inputs = Inputs,
                 seeds = InputSeeds.SegmentDraws, seedStart = InputSeeds.SegmentStartK, seedStartDraw = InputSeeds.SegmentStartDraw,
                 unsent = InputSeeds.Unsent, rules = InputSeeds.Rules,
+                saved = _saved, problems = Problems,
             }));
+            Problems.Clear();
             var player = state?.Players.FirstOrDefault();
             var entry = new
             {
@@ -241,7 +272,7 @@ internal static class RecordActionsOutsideCombatPatch
         }
         else
         {
-            Log.Warn($"[{ReplayRecorderMod.Id}] unrecordable action outside combat: {gameAction}");
+            RunLog.Problem($"unrecordable action outside combat: {gameAction}");
         }
         return false;
     }

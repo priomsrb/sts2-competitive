@@ -1,6 +1,6 @@
 # Cheat checklist
 
-What the ranked system protects against, and how each protection was tested. Last checked 23 December 2026 on game
+What the ranked system protects against, and how each protection was tested. Last checked 24 December 2026 on game
 v0.115.0.
 
 - ✅ blocked, and we tried the cheat to be sure
@@ -30,7 +30,7 @@ v0.115.0.
 | ✅ | Quitting after a start-of-fight choice (Gambling Chip) to redraw the hand | Same; found in a real run on 23 December, and open until then. Runs registered before the fix (rules 2) are still judged without it | Cheat check (`redraw`) |
 | ✅ | Giving up a bad run without a loss | An abandoned run is a loss at once; one run at a time per account | Server tests |
 | ✅ | Starting a run again until it looks good | Same: each start counts | Server tests |
-| ❌ | Taking a fight's rewards again after a quit, with a changed game | Not checked yet. The offers stay the same; only what a reward rolls when taken can change | By hand: works |
+| 🟡 | Taking a fight's rewards again after a quit, to change what they roll | Continue takes them again with the same seeds. Until 23 December the normal game gave new ones. A changed game that skips this gets a warning, not a failure | Cheat check (`rewards-again`) |
 
 ## Changing the run
 
@@ -82,6 +82,21 @@ The game trusts its own screens for these, so the verifier checks them itself.
 | ✅ | Taking someone's name | Names are unique | Server tests |
 | ❌ | Flooding the server | No limits on request size, rooms per run or log reads yet | |
 
+## Warnings
+
+These never fail a run. The verdict lists them, the leaderboard and log page show "needs a look", and our own tests count
+them as failures (`tools/oddities.py`). They are for finding our bugs, and cheats nobody has thought of. Before real
+players compete, decide which ones should fail a run or hold it back until someone has looked.
+
+| Warning | What it could mean |
+|---|---|
+| Random numbers thrown away by a quit | The player saw an outcome and got another go at it |
+| The game reported a problem | Resuming a room stopped partway, or a move couldn't be recorded: most likely our bug |
+| A used random number was asked for again, for another move | A changed game trying moves out, or our bug |
+| Unlocks an earlier run had are missing | A made-up list of unlocks |
+| The same room quit 5 times or more | Someone looking for a gap in the resume |
+| The verifier's game crashed on a room | A recording made to break it, or our bug |
+
 ## Not trying to stop
 
 - **Help from other people, or from a program that suggests moves.** It can't be detected from the moves.
@@ -93,7 +108,8 @@ A check that turns down honest players is as bad as a missing one.
 
 | | What we ran | Result |
 |---|---|---|
-| ✅ | A real player's full win: Ironclad, ascension 1, 51 rooms | Verified, no move turned down |
+| ✅ | Two full wins by a real player: Ironclad, ascension 1, 51 and 53 rooms | Verified, no move turned down. The second failed at first: a potion drunk outside a fight broke the replay (fixed 24 December) |
+| ✅ | Bots quitting after a fight's rewards, partway through them, and after moving to act 2 | Verified, no warnings |
 | ✅ | About 125 earlier bot runs: events, shops, rest sites, Ancients' relics (943 rooms) | No move turned down, and no room fails that passed before |
 | ✅ | A bot that saves and quits, and one that loses by itself | Both pass |
 | ✅ | A bot's full Dread win (ascension 10, 49 rooms), and two standard runs lost after act 1 | All verified |

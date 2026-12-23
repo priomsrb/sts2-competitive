@@ -48,6 +48,7 @@ internal static class FreshStart
         string? error = null;
         var diffs = new System.Collections.Generic.List<string>();
         object? settings = null;
+        System.Collections.Generic.List<string>? unlocks = null;
         try
         {
             var reader = new PacketReader();
@@ -69,6 +70,7 @@ internal static class FreshStart
                 daily = recorded.DailyTime?.ToString("O"),
                 version = replay.version,
             };
+            unlocks = sp.UnlockState.UnlockedEpochs.OrderBy(e => e, StringComparer.Ordinal).ToList();
             var character = ModelDb.GetById<CharacterModel>(sp.CharacterId!);
             Player player = Player.CreateForNewRun(character, UnlockState.FromSerializable(sp.UnlockState), 1uL);
             player.ExtraFields.IsPlayingRotatingCharacter = sp.ExtraFields.IsPlayingRotatingCharacter;
@@ -144,6 +146,7 @@ internal static class FreshStart
             kind = "fresh-start",
             status,
             settings = status == "ok" ? settings : null,
+            unlocks,
             stateDiffs = diffs,
             seconds = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),
             error,
