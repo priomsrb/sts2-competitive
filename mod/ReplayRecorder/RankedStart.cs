@@ -43,9 +43,12 @@ internal static class RegisterRankedRunPatch
         }
         if (!_registering)
         {
-            // Blitz has no map to choose rooms on, so the ranked rules don't cover it yet.
-            if (!RankedMode.Choice || __instance.GameMode == GameMode.Blitz)
+            if (!RankedMode.Choice || !CanBeRanked(__instance, modifiers))
             {
+                if (RankedMode.Choice)
+                {
+                    Log.Info($"[{ReplayRecorderMod.Id}] ranked: {(__instance.IsCustom ? "custom " : "")}{__instance.GameMode} runs are never ranked");
+                }
                 RankedMode.Begin(ranked: false);
                 return true;
             }
@@ -54,6 +57,14 @@ internal static class RegisterRankedRunPatch
         }
         return false;
     }
+
+    /// <summary>
+    /// Only standard and Dread runs from their own screens. A daily run must keep its seed and its rolls: everyone plays
+    /// the same one, and its score goes to Mega Crit's leaderboard. A custom game may have a seed the player typed in.
+    /// Blitz has no map to choose rooms on, so the ranked rules don't cover it.
+    /// </summary>
+    private static bool CanBeRanked(StartRunLobby lobby, List<ModifierModel> modifiers) =>
+        lobby.GameMode is GameMode.Standard or GameMode.Dread && !lobby.IsCustom && modifiers.Count == 0;
 
     private static async Task Register(StartRunLobby lobby, string ownSeed, List<ModifierModel> modifiers)
     {

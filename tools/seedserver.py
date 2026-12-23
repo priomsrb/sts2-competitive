@@ -9,6 +9,7 @@ or losses to someone else's record.
                      "settings": {"character", "ascension", "gameMode", "custom", "rotating", "modifiers"}}
     ->              {"run": "<run seed>", "commitment": "<sha256 of the run's secret>", "rules": <version>}
 
+Only standard and Dread runs can be ranked: a daily run must keep the seed everyone else plays.
 The server picks the run's seed (so nobody can choose a seed whose map they already know) and the run's own secret,
 and publishes a hash of the secret. An account has at most one active run. The settings decide the boards the run counts
 on, whatever happens to it later; one played with others fails.
@@ -57,7 +58,7 @@ next to the account's fingerprint, the part nobody can fake.
                                 -> the highest win rates (of players with enough runs) and longest streaks on that board
     GET /profile?account=FP     -> one account's record, streaks per board, runs in progress, full history; "view" is
                                    the account on one board (same filters as /leaderboard): record, ranks, and the split by
-                                   character and by ascension
+                                   character and by level (an ascension, or Dread)
     GET /players?q=TEXT         -> players whose name contains the text
     GET /art/NAME               -> the page's pictures, from play/art (tools/gameart.py makes them; the page works without)
 
@@ -206,6 +207,10 @@ class Store:
                 if self.versions is not None and version not in self.versions:
                     raise RequestError(426, f"no ranked runs on game version {str(version)[:20]}, only on {', '.join(sorted(self.versions))}")
                 settings = clean_settings(body.get("settings"))
+                if category(settings)["mode"] not in RANKED_MODES:
+                    raise RequestError(400, "only standard and Dread runs can be ranked")
+                if category(settings)["mode"] == "dread" and settings["ascension"] != 10:
+                    raise RequestError(400, "Dread is always played at ascension 10")
                 active = self.runs.get(self.active.get(account, ""))
                 # Only for the same settings: else a player could see a run's seed and then pick the character for it.
                 if active and active["next"] == 0 and active["settings"] == settings and active["version"] == version:
@@ -446,6 +451,8 @@ def matches(cat: dict | None, board: dict) -> bool:
     return all(v in (None, "") or str(cat.get(k)) == str(v) for k, v in board.items())
 
 
+# Daily runs are Mega Crit's own competition: everyone plays the same seed, which ranked play would change.
+RANKED_MODES = ("standard", "dread")
 MIN_RUNS = 10  # finished runs a player needs on a board to be ranked by win rate there; raise it as more people play
 
 
@@ -515,10 +522,12 @@ class Records:
         ranking = self.board(board, limit=len(outcomes), outcomes=outcomes)
         mine = [o for o in outcomes if o["account"] == account]
 
-        def split(key: str) -> dict:
-            values = {o["category"][key] for o in mine if o["category"] and matches(o["category"], {**board, key: None})}
-            return {str(v): self.tally([o for o in mine if matches(o["category"], {**board, key: v})])
-                    for v in sorted(values, key=lambda v: (v is None, v))}
+        def split(free: tuple, name) -> dict:
+            """The record on each board like this one but for these keys, by the name each gets."""
+            rest = {k: v for k, v in board.items() if k not in free}
+            found = {name(o["category"]): {k: o["category"][k] for k in free}
+                     for o in mine if o["category"] and matches(o["category"], rest)}
+            return {n: self.tally([o for o in mine if matches(o["category"], {**rest, **found[n]})]) for n in sorted(found)}
 
         def rank(rows: list[dict]) -> int | None:
             return next((i for i, r in enumerate(rows, 1) if r["account"] == account), None)
@@ -526,7 +535,8 @@ class Records:
         return {"board": self.clean(board), "minRuns": ranking["minRuns"], "versions": ranking["versions"],
                 "record": self.tally([o for o in mine if matches(o["category"], board)]),
                 "rank": {"winRate": rank(ranking["winRate"]), "bestStreak": rank(ranking["bestStreak"])},
-                "byCharacter": split("character"), "byAscension": split("ascension"),
+                "byCharacter": split(("character",), lambda c: str(c["character"])),
+                "byLevel": split(("ascension", "mode"), lambda c: str(c["ascension"]) if c["mode"] == "standard" else c["mode"]),
                 "runs": [o["run"] for o in reversed(mine) if matches(o["category"], board)]}
 
     def find(self, text: str, limit: int = 8) -> list[dict]:

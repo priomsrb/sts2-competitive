@@ -43,7 +43,7 @@ def main():
                 break
             count += 1
             run = f"DEMO{count:08d}"
-            mode = r.choices(["Standard", "Dread", "Daily"], [85, 10, 5])[0]
+            mode = r.choices(["Standard", "Dread"], [75, 25])[0]
             ascension = 10 if mode == "Dread" or r.random() < .7 else r.randrange(10)
             settings = {"character": main_character if r.random() < .55 else r.choice(characters), "ascension": ascension,
                         "gameMode": mode, "custom": False, "rotating": False, "modifiers": []}

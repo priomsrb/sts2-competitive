@@ -717,8 +717,14 @@ mode the main menu has a small panel at the bottom left: the name (filled in fro
 fingerprint, and a Leaderboard button that opens the player's profile page in the browser. A refused name says why
 ("that name is taken").
 
-**Page (rebuilt 24 December).** Portraits pick a character, buttons an ascension and mode; the board opens on ascension
-10. A player's page has the same filters, with their record and ranks for that choice and the split by character and by
+**Only standard and Dread runs are ranked (24 December).** Before, a daily run or custom game started with the ranked
+switch on was registered too, and played on the server's seed. A daily must keep the seed everyone else plays, as its
+score goes to Mega Crit's leaderboard; a custom game may have a seed the player typed in. The mod now starts both
+unranked (`RankedStart.CanBeRanked`), which leaves every roll to the game, and the server refuses to register them.
+`--bot-start=daily|custom` makes the bot start one from its own screen.
+
+**Page (rebuilt 24 December).** Portraits pick a character, buttons an ascension or Dread (the first view), which counts
+as a level of its own. A player's page has the same filters, with their record and ranks for that choice and the split by character and by
 ascension. A streak counts only the runs the filters match, so losing with Ironclad doesn't end a Silent streak. The
 address holds the choice, so a view can be linked. The art comes from the game through `tools/gameart.py` into `play/art`
 and is never committed (Mega Crit's copyright: ask before hosting it publicly); without it, letters stand in.

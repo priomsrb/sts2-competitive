@@ -140,8 +140,7 @@ footer p { margin: 0 0 4px; max-width: 80ch; }
 <main class="wrap">
   <div class="faces" id="character" role="group" aria-label="Character"></div>
   <div class="picks">
-    <div id="ascension-box"><b>Ascension</b><div class="set" id="ascension" role="group" aria-label="Ascension"></div></div>
-    <div><b>Mode</b><div class="set" id="mode" role="group" aria-label="Mode"></div></div>
+    <div><b>Ascension</b><div class="set" id="level" role="group" aria-label="Ascension"></div></div>
     <label><b>Game version</b><select id="version"><option value="">Any</option></select></label>
   </div>
   <div id="view" aria-live="polite"></div>
@@ -154,11 +153,10 @@ footer p { margin: 0 0 4px; max-width: 80ch; }
 "use strict";
 const $ = (id) => document.getElementById(id);
 const NAMES = { IRONCLAD: "Ironclad", SILENT: "Silent", DEFECT: "Defect", NECROBINDER: "Necrobinder", REGENT: "Regent", FOOL: "Fool" };
-const MODES = { standard: "Standard", dread: "Dread", daily: "Daily", "": "All" };
-const KEYS = ["character", "ascension", "mode", "version"];
+const KEYS = ["character", "level", "version"]; // level: an ascension, or "dread"
 // What each page shows until the visitor picks something. Only other choices go into the address.
-const BOARD = { character: "", ascension: "10", mode: "standard", version: "" };
-const PLAYER = { character: "", ascension: "", mode: "", version: "" };
+const BOARD = { character: "", level: "dread", version: "" };
+const PLAYER = { character: "", level: "", version: "" };
 const SHORT = 10;
 let state = { ...BOARD, account: null }, asked = 0;
 
@@ -214,17 +212,14 @@ for (const c of ["", ...Object.keys(NAMES)]) {
   $("character").append(el("button", { type: "button", "data-v": c, class: c ? null : "all", click: () => go({ character: c }) },
                            img, el("span", { text: c ? NAMES[c] : "All" })));
 }
-for (const a of ["", ...Array(11).keys()])
-  $("ascension").append(el("button", { type: "button", "data-v": a, text: a === "" ? "All" : a, click: () => go({ ascension: String(a) }) }));
-for (const [m, name] of Object.entries(MODES))
-  $("mode").append(el("button", { type: "button", "data-v": m, text: name,
-    click: () => go({ mode: m, ...(m === "dread" ? { ascension: state.account ? "" : "10" } : {}) }) }));
+for (const a of ["", ...Array(11).keys(), "dread"])
+  $("level").append(el("button", { type: "button", "data-v": a, text: a === "" ? "All" : a === "dread" ? "Dread" : a,
+    click: () => go({ level: String(a) }) }));
 $("version").addEventListener("change", (e) => go({ version: e.target.value }));
 
 function showFilters(versions) {
-  for (const k of ["character", "ascension", "mode"])
+  for (const k of ["character", "level"])
     for (const b of $(k).children) b.setAttribute("aria-pressed", b.dataset.v === state[k]);
-  $("ascension-box").hidden = state.mode === "dread"; // Dread is always played at ascension 10
   if (versions) {
     const all = [...new Set([...versions, state.version])].filter(Boolean).sort().reverse();
     $("version").replaceChildren(el("option", { value: "", text: "Any" }), ...all.map(v => el("option", { value: v, text: v })));
@@ -234,11 +229,7 @@ function showFilters(versions) {
 
 function boardName() {
   const parts = [state.character ? "The " + nameOf(state.character) : "All characters"];
-  if (state.mode === "dread") parts.push("Dread");
-  else {
-    parts.push(state.ascension === "" ? "every ascension" : "ascension " + state.ascension);
-    if (state.mode !== "standard") parts.push(state.mode ? MODES[state.mode] || state.mode : "every mode");
-  }
+  parts.push(state.level === "" ? "every ascension and Dread" : state.level === "dread" ? "Dread" : "ascension " + state.level);
   if (state.version) parts.push(state.version);
   return parts.join(", ");
 }
@@ -337,8 +328,8 @@ function showPlayer(p) {
     el("div", { class: "two" },
       split("By character", "Pick one to see only those runs.", "character", v.byCharacter,
         (c) => Object.keys(NAMES).indexOf(c), icon, nameOf),
-      split("By ascension", "Pick one to see only those runs.", "ascension", v.byAscension, (a) => -a,
-        (a) => el("span", { class: "level", text: a }), (a) => "Ascension " + a)),
+      split("By ascension", "Pick one to see only those runs.", "level", v.byLevel, (a) => a === "dread" ? -99 : -a,
+        (a) => el("span", { class: "level", text: a === "dread" ? "D" : a }), (a) => a === "dread" ? "Dread" : "Ascension " + a)),
     runs);
 }
 
@@ -348,7 +339,9 @@ async function route() {
   showFilters();
   if (before !== state.account) scrollTo(0, 0);
   const mine = ++asked, q = new URLSearchParams();
-  for (const k of KEYS) if (state[k]) q.set(k, state[k]);
+  for (const k of ["character", "version"]) if (state[k]) q.set(k, state[k]);
+  if (state.level === "dread") q.set("mode", "dread");
+  else if (state.level) { q.set("mode", "standard"); q.set("ascension", state.level); }
   if (state.account) q.set("account", state.account);
   try {
     const d = await getJson((state.account ? "/profile?" : "/leaderboard?") + q);

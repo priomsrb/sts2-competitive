@@ -113,4 +113,5 @@ A check that turns down honest players is as bad as a missing one.
 | ✅ | About 125 earlier bot runs: events, shops, rest sites, Ancients' relics (943 rooms) | No move turned down, and no room fails that passed before |
 | ✅ | A bot that saves and quits, and one that loses by itself | Both pass |
 | ✅ | A bot's full Dread win (ascension 10, 49 rooms), and two standard runs lost after act 1 | All verified |
-| ❌ | A standard run at a high ascension, custom games and the daily run, registered with their settings | Not tried yet |
+| ❌ | A standard run at a high ascension, registered with its settings | Not tried yet |
+| ✅ | The daily run and custom games are never ranked and keep their own seed | A bot's daily made the same 1,355 rolls with the ranked server on as without it; the server refuses to register either, and Dread below ascension 10 |

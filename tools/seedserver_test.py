@@ -461,7 +461,7 @@ class SeedServerTest(unittest.TestCase):
                          {"wins": 9, "losses": 1, "bestStreak": 5, "currentStreak": 5, "winRate": 0.9},
                          "Defect losses don't break a Silent streak")
         self.assertEqual(view["rank"], {"winRate": 2, "bestStreak": 2})
-        self.assertEqual((len(view["runs"]), list(view["byAscension"])), (10, ["10"]))
+        self.assertEqual((len(view["runs"]), list(view["byLevel"])), (10, ["10"]))
         self.assertEqual({k: v["losses"] for k, v in self.get("/profile?account=" + fa)[1]["view"]["byCharacter"].items()},
                          {"SILENT": 1, "DEFECT": 2})
         defect = self.get(f"/profile?account={fa}&character=DEFECT")[1]["view"]
@@ -472,16 +472,18 @@ class SeedServerTest(unittest.TestCase):
         for bad in ("/art/nothing.webp", "/art/../server/secret.txt", "/art/..%5Cserver%5Csecret.txt"):
             self.assertEqual(self.get(bad)[0], 404)
 
-    def test_dread_and_custom(self):
+    def test_dread_and_modes_that_are_never_ranked(self):
         a = Account()
         fa = seedserver.fingerprint(a.id)
         self.assertIsNone(self.get("/profile?account=" + fa)[1]["dread"])
         self.play(a, "win", "verified")
         self.play(a, "win", "verified", gameMode="Dread", character="FOOL")
         self.play(a, "win", "verified", gameMode="Dread")
-        self.play(a, "loss", "verified", custom=True)  # a custom game: standard but for the flag
-        self.play(a, "win", "verified", gameMode="Blitz", ascension=5)
+        for other in ({"gameMode": "Daily"}, {"gameMode": "Blitz", "ascension": 5}, {"custom": True}, {"modifiers": ["DRAFT"]},
+                      {"gameMode": "Dread", "ascension": 0}):
+            self.assertEqual(self.register(a, **other)[0], 400, f"never ranked: {other}")
         profile = self.get("/profile?account=" + fa)[1]
+        self.assertEqual({k: v["wins"] for k, v in profile["view"]["byLevel"].items()}, {"10": 1, "dread": 2})
         self.assertEqual((profile["dread"]["wins"], profile["dread"]["losses"], profile["dread"]["currentStreak"]), (2, 0, 2))
         self.assertEqual({k: (v["wins"], v["losses"]) for k, v in profile["byAscension"].items()}, {"10": (1, 0)})
         self.assertEqual(self.get("/leaderboard?mode=dread")[1]["bestStreak"][0]["bestStreak"], 2)

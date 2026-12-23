@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.AutoSlay;
@@ -61,6 +62,67 @@ internal static class BotAscensionPatch
         {
             AccessTools.PropertySetter(__instance.GetType(), "Ascension").Invoke(__instance, new object[] { ascension });
         }
+    }
+}
+
+/// <summary>
+/// --bot-start=daily|custom: the bot starts today's daily run, or a custom game with its seed typed in, from the game's own
+/// screen. Neither may be ranked. AutoSlay only knows standard, Dread and Blitz.
+/// </summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.AutoSlay.Launchers.StandardRunLauncher), "LaunchAsync")]
+internal static class BotStartPatch
+{
+    public static string? Kind => CommandLineHelper.GetValue("bot-start");
+
+    private static bool Prefix(NMainMenu mainMenu, string seed, System.Threading.CancellationToken ct, ref System.Threading.Tasks.Task __result)
+    {
+        if (Kind == null)
+        {
+            return true;
+        }
+        __result = Launch(mainMenu, seed, ct);
+        return false;
+    }
+
+    private static async System.Threading.Tasks.Task Launch(NMainMenu menu, string seed, System.Threading.CancellationToken ct)
+    {
+        bool daily = Kind == "daily";
+        var submenu = await (System.Threading.Tasks.Task<NSingleplayerSubmenu>)AccessTools.TypeByName("MegaCrit.Sts2.Core.AutoSlay.Launchers.ModeScreen")
+            .GetMethod("OpenSingleplayerSubmenuAsync")!.Invoke(null, new object[] { menu, ct })!;
+        AccessTools.Method(submenu.GetType(), daily ? "OpenDailyScreen" : "OpenCustomScreen",
+            new[] { AccessTools.TypeByName("MegaCrit.Sts2.Core.Nodes.GodotExtensions.NButton") }).Invoke(submenu, new object?[] { null });
+        Type type = daily ? typeof(MegaCrit.Sts2.Core.Nodes.Screens.DailyRun.NDailyRunScreen)
+            : typeof(MegaCrit.Sts2.Core.Nodes.Screens.CustomRun.NCustomRunScreen);
+        Node screen = menu.GetTree().Root.FindChildren("*", "", true, false).First(n => n.GetType() == type);
+        // The daily asks Mega Crit's server for the time first.
+        for (int i = 0; i < 600 && Traverse.Create(screen).Field("_lobby").GetValue() == null; i++)
+        {
+            await System.Threading.Tasks.Task.Delay(50, ct);
+        }
+        await System.Threading.Tasks.Task.Delay(1000, ct);
+        var lobby = Traverse.Create(screen).Field("_lobby").GetValue<MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.StartRunLobby>();
+        if (!daily)
+        {
+            lobby.SetSeed(seed);
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: starting a {Kind} run, its own seed is {lobby.Seed}");
+        lobby.SetReady(ready: true);
+    }
+}
+
+/// <summary>The bot asked AutoSlay for a standard run: don't let it stop because it got the one above.</summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.AutoSlay.AutoSlayer), "LogRunStartedAndCheckMode")]
+internal static class BotStartModePatch
+{
+    private static bool Prefix(MegaCrit.Sts2.Core.Runs.RunState runState)
+    {
+        if (BotStartPatch.Kind == null)
+        {
+            return true;
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: playing a {runState.GameMode} run, custom {runState.IsCustomGame}, seed {runState.Rng.StringSeed}, " +
+                 $"{(RankedMode.CasualRun ? "unranked" : "RANKED")}");
+        return false;
     }
 }
 
