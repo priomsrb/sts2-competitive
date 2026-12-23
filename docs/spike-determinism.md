@@ -1014,16 +1014,7 @@ with the version it started on, and fail. Until the mod stops that, finish or ab
 
 ### Moving to a new game version
 
-1. Let Steam update, then copy the game to `game-ref/vNEW` without its `mods` folder and add `steam_appid.txt`.
-2. Decompile `sts2.dll` into `decompiled/sts2-vNEW` and run
-   `python tools/gamediff.py decompiled/sts2-OLD decompiled/sts2-vNEW`. Read every entry: is it rolled before the player
-   sees it or could act on it?
-3. Change `GameDir` in `ReplayRecorder.csproj`, build, and start the game once: the log must say `loaded; patched N
-   method(s)` with no hook errors.
-4. Add new events to `tools/eventsweep.py`. Run bots with their own server in both modes, with save and quit, and the
-   sweep for new and changed events. Every run must verify.
-5. Install the build in the new copy and start the server with `--verify-game` for the new version, and for the old one
-   while its runs are still open.
+See the [checklist](game-update-checklist.md). `tools/gamediff.py` lists what an update changed and what to test.
 
 ## Next steps
 

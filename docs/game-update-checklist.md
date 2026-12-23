@@ -1,0 +1,78 @@
+# Moving to a new game version
+
+What to do when the game updates, and what to test. Add to it whenever an update breaks something not listed here.
+`tools/gamediff.py` lists what changed; this file says what to do about it.
+
+## 1. Set up
+
+1. Finish or abandon any ranked run first: a run that crosses an update fails verification.
+2. Let Steam update, copy the game to `game-ref/vNEW` without its `mods` folder, and add `steam_appid.txt`.
+3. Decompile `sts2.dll` into `decompiled/sts2-vNEW` (the command is at the top of `tools/gamediff.py`).
+4. Run `python tools/gamediff.py decompiled/sts2-vOLD decompiled/sts2-vNEW > diff.txt`.
+5. Set `GameDir` in `ReplayRecorder.csproj` and the default `--game` in `tools/playranked.py`, and build.
+6. Start the game once. The log must say `loaded; patched N method(s)` with no hook errors.
+
+## 2. Read the diff
+
+- [ ] **Randomness:** for every entry, is it rolled before the player sees it or could act on it? "Own generators" need
+      handling in the mod.
+- [ ] **Input, save and replay code:** for each changed file, does the replay still make this input the way a click
+      does? Look for new conditions that refuse an input, and new things that must finish before the next one.
+- [ ] **Hooked classes:** the build finds renamed methods, not ones that are now called at another time or no longer
+      called at all.
+- [ ] **New kinds of input:** a new screen, button, rest site option, room or mode must be recorded and replayed.
+
+## 3. Test
+
+Everything runs headless and silent, in private profiles, against a server with 100 ms of lag. Independent parts can run
+at the same time; about 6 to 8 games at once worked.
+
+- [ ] **Server:** `python tools/seedserver_test.py` (12 seconds).
+- [ ] **New and changed events, every option:** `python tools/eventsweep.py --game EXE --out DIR EVENT:OPTION ...`. Add
+      new events to `EVENTS` in it first. Read `rolls.txt`: each random number must come from the click that causes it,
+      or from entering if the player sees it at once.
+- [ ] **All other events, one option each:** the same command without event names.
+- [ ] **Shops:** `SHOP:A SHOP:B SHOP:COURIER`, and `SHOP:RELIC` for each shop relic marked "opens a screen". Also
+      `FAKE_MERCHANT` and `FAKE_MERCHANT:FOUL`.
+- [ ] **Whole runs:** `tools/botrun.py` against a seed server, then `tools/verify.py --segments --seed-server URL`:
+      every character, standard and Dread, ascension 0 and 10, some with `--bot-save-quit`, at least one into act 3.
+- [ ] **Profiles:** `--bot-switch-profile=F` and `--bot-delete-profile=F`.
+- [ ] **Cheats are still caught:** `--bot-edit-save=N`, `--bot-direct-console=gold_77` and `--test-skip-resume` must
+      each fail verification.
+- [ ] **Version check:** the new build in the old game copy must turn itself off, and say so in the menu.
+- [ ] **By hand:** the ranked switch, menu and messages with mouse and controller; one real run with a save and quit.
+
+A run passes only if every room replays, every quit room resumes and every seed is used exactly once.
+
+## 4. Where bugs have hidden
+
+Check these first; each one has bitten us.
+
+- **What the bot skips.** The game's bot walked past the Fake Merchant, never removed a card and never closed a screen
+  with rewards left on it. Passing bot runs say nothing about those.
+- **Something inside something else:** a shop in an event, a fight started by a potion, a rewards screen in a shop.
+- **Quitting at an awkward moment:** after every input, not only the first, and with a screen open.
+- **The next input arriving too early,** before the game has finished the last one. The game often drops it silently.
+- **Leaving things behind:** closing a screen without taking everything.
+- **The bot doing what a player can't,** such as clicking a disabled button or buying behind the shop's back. Check this
+  before calling a failure a mod bug.
+- **A failed bot run looks like a failed replay.** If the run never ended, the server keeps its secret and the first
+  room diverges. Look for `Run failed` in the game's log first.
+
+## 5. Release
+
+1. Install the build in the new game copy, while neither the game nor the verifier is using it.
+2. Start the server with `--verify-game` for the new version, and for the old one while its runs are still open.
+3. Write up what broke in `docs/spike-determinism.md`, and add anything new to this file.
+
+## Not tested yet on v0.115.0
+
+Remove each line once it passes.
+
+- The new rest site options: Restore (from the Wuppy relic) and Evolve (from Byrdpip). No test run has used either.
+- Changed relics that open a screen (Astrolabe, Kaleidoscope, Massive Scroll, New Leaf, Pael's Growth, Royal Stamp,
+  Scroll Boxes, Toy Box, Yummy Cookie): not tested on purpose.
+- Kifuda: the bot can't work its screen.
+- The older events: one option each, not all of them.
+- The cheat checks have not been repeated on this version.
+- A won run, a played (not bot) run, controller use, and the menu's "ranked is off" note on screen.
