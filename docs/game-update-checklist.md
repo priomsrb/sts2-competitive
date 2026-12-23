@@ -71,7 +71,8 @@ Remove each line once it passes.
 
 - The new rest site options: Restore (from the Wuppy relic) and Evolve (from Byrdpip). No test run has used either.
 - Changed relics that open a screen (Astrolabe, Kaleidoscope, Massive Scroll, New Leaf, Pael's Growth, Royal Stamp,
-  Scroll Boxes, Toy Box, Yummy Cookie): not tested on purpose.
+  Scroll Boxes, Toy Box, Yummy Cookie): a few came up by
+  chance in bot runs, but none has been tested with a quit while its screen is open.
 - Kifuda: the bot can't work its screen.
 - The older events: one option each, not all of them.
 - The cheat checks have not been repeated on this version.
