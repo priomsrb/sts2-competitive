@@ -4,11 +4,8 @@
 
 Found in a sweep on 23 December 2026 (v0.115.0). What is blocked, and how each was tested: `docs/cheat-checklist.md`.
 
-- [ ] **Unlocks are the client's word.** A made-up set of unlocks shapes the card and relic pools, or makes the bosses come
-      in the fixed new-player order. Fix: one fixed set (everything unlocked) for ranked runs.
 - [ ] **Decide what the warnings do** before real players compete (`docs/cheat-checklist.md`): random numbers thrown away
       by a quit should probably fail a run, once honest runs have stayed free of it for a while.
-- [ ] **Quitting while a room is being resumed** may lose the part not played back yet. A warning would show it; untested.
 - [ ] **Limits on the server:** size of a request before its signature is checked, number of rooms per run, and `/log`
       reading the whole log each time. For the Worker version.
 - [ ] **Moves with a check but no test** (marked 🟡 in the checklist): add them to `tools/cheatcheck.py`.

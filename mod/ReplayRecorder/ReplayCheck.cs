@@ -431,6 +431,7 @@ internal static class ReplayCheck
         int seedDrawsRecorded = InputSeeds.Pending.draws.Count;
         string stateCheck = inputs == null ? "not a segment" : "not checked";
         List<string> stateDiffs = new();
+        int? savedSeed = null;
         string relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
         int expected = -1;
         int events = -1;
@@ -488,6 +489,7 @@ internal static class ReplayCheck
             if (inputs != null)
             {
                 (stateCheck, stateDiffs) = await CheckNextRoomState(tree, file, endReason, started);
+                savedSeed = SegmentPlayback.SavedSeed;
             }
             // A card played just before the player quit has no checksum after it: let it run before counting its seed.
             var drawsWait = DateTime.UtcNow;
@@ -525,6 +527,7 @@ internal static class ReplayCheck
             inputs = inputs?.Count,
             inputsPlayed = SegmentPlayback.InputsPlayed,
             savesSeen = SegmentPlayback.SavesSeen,
+            savedSeed,
             seedDraws = InputSeeds.Enabled ? $"{InputSeeds.ReplayDrawsUsed}/{seedDrawsRecorded}" : null,
             endReason,
             stateCheck,

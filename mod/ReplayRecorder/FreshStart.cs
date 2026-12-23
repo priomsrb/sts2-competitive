@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.GameActions;
@@ -29,8 +30,8 @@ namespace Sts2Competitive.ReplayRecorder;
 internal static class FreshStart
 {
     /// <summary>
-    /// A run has one act of each number, in order, each unlocked (ActModel.GetRandomList). Which first act it is may
-    /// be the player's choice, so either will do.
+    /// A run has one act of each number, in order, each unlocked (ActModel.GetRandomList). Before rules 4 the
+    /// player's profile had a say in which first act it is, so either will do; from then on the seed decides (Check).
     /// </summary>
     private static void CheckActs(System.Collections.Generic.List<ActModel> acts, UnlockState unlocks)
     {
@@ -118,6 +119,19 @@ internal static class FreshStart
             }
             diffs = SegmentPlayback.Diff(recorded, SegmentPlayback.NextRoomState);
             diffs.AddRange(MoveRules.Broken); // the first room picked on the map
+            if (InputSeeds.Rules >= 4 && RankedUnlocks.Differences(sp.UnlockState) is { } other)
+            {
+                diffs.Add(other);
+            }
+            if (InputSeeds.Rules >= 4 && !CommandLineHelper.HasArg("test-any-act"))
+            {
+                string picked = string.Join(", ", RankedUnlocks.Acts(recorded.SerializableRng.Seed!).Select(a => a.Id.Entry));
+                string played = string.Join(", ", acts.Select(a => a.Id.Entry));
+                if (picked != played)
+                {
+                    diffs.Add($"acts: {played} instead of {picked}, which the seed picks");
+                }
+            }
             // Let the room finish loading so the run can be torn down cleanly.
             var settle = DateTime.UtcNow;
             while ((DateTime.UtcNow - settle).TotalSeconds < 3 && (!run.IsCompleted || RunManager.Instance.ActionExecutor.IsPaused))

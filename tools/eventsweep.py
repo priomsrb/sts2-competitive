@@ -85,6 +85,7 @@ def problems(summary: dict) -> list[str]:
             for r in rooms
             if r.get("status") != "ok" and not (r.get("file") == last and r.get("status") == "incomplete")] \
         + [f"seeds: {json.dumps(a)[:200]}" for a in summary.get("seedAudit", {}).values() if a["unused"] or a["neverServed"]] \
+        + [f"seeds don't follow on: {p}" for a in summary.get("seedAudit", {}).values() for p in a.get("problems", [])] \
         + [f"warning: {w['room']}: {w['text']}"[:260] for found in summary.get("warnings", {}).values() for w in found if w["kind"] != "manyQuits"]
 
 
@@ -130,7 +131,7 @@ def sweep(spec: str, act: str, args: argparse.Namespace, attempt: int = 0) -> di
         return result
     subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py"), "--game", str(args.game), "--segments",
                     "--out", str(out / "verify.json"), "--work", str(out / "vwork"),
-                    "--allow-bot", "--seed-server", args.server, f"--game-arg=--test-prefer-event={event}", *[f"--game-arg={a}" for a in test],
+                    "--allow-bot", "--seed-server", args.server, f"--game-arg=--test-prefer-event={event}", "--game-arg=--test-any-act", *[f"--game-arg={a}" for a in test],
                     *map(str, replays)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         summary = json.loads((out / "verify.json").read_text(encoding="utf-8"))

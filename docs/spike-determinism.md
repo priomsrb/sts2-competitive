@@ -1068,6 +1068,24 @@ makes what came after it again with the same seeds, the move into the next act i
 recordings misses that id, so in the replay the potion had nobody to act on. The verifier now finds the one player there
 is; the honest run in `cheatcheck.py` drinks a Fruit Juice on the map.
 
+**Seeds are followed in order (24 December).** The verifier used to compare two sets: seeds given out, and seeds the
+recordings name. It believed the recordings about where each was used, so a changed game could start fights over and list
+their seeds in the end file, which is never replayed, or as the start of empty recordings; or start a room from any older
+seed. An outside test got such runs verified, a win among them. Checking that found a worse one: seed -1, which a game
+records when the server refuses it a seed, was in neither set, so a run could stop asking and play on with a number the
+player knows. `tools/seedchain.py` now walks through the rooms in order. A room must start from the seed in effect when
+the last one ended, or at the save a quit went back to (the replay says which, not the recording); each input takes the next
+number; and after a quit the same seeds come again first. It applies to runs under rules 3 and later. Over the recordings
+kept from earlier tests it passed every honest run under those rules, and flagged each cheat that hides or picks seeds.
+
+Quitting again while Continue is still playing a room back used to leave a recording of only part of it, and the next
+Continue lost the rest. That recording is no longer kept, so the first one is played back again.
+
+**Everything is unlocked in ranked runs (rules 4).** Unlocks came from the player's save, and nothing could tell a made-up
+list. The run now starts with a fixed set (`RankedUnlocks.cs`); the profile isn't changed.
+The profile also had a say in the first act (the game first shows one the player hasn't seen), and the verifier took either.
+The seed alone now picks it.
+
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.
 

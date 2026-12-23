@@ -28,6 +28,9 @@ internal static class SegmentPlayback
 
     /// <summary>The last run save the game made during this playback (what a save and quit would leave behind).</summary>
     public static SerializableRun? LastSave;
+
+    /// <summary>The seed in effect at that save: what a Continue must start from (tools/seedchain.py).</summary>
+    public static int? SavedSeed;
     public static int SavesSeen;
     public static int InputsPlayed;
     public static string? LastInputError;
@@ -53,6 +56,7 @@ internal static class SegmentPlayback
     {
         NextRoomState = null;
         LastSave = null;
+        SavedSeed = null;
         SavesSeen = 0;
         InputsPlayed = 0;
         LastInputError = null;
@@ -288,8 +292,12 @@ internal static class SegmentPlayback
         }
     }
 
+    /// <summary>Counts up when a run being played back is quit: what waits for something in it must not act on the next.</summary>
+    public static int Generation;
+
     private static async Task<T> WaitFor<T>(SceneTree tree, Func<T> get, Func<T, bool> ready, string what)
     {
+        int generation = Generation;
         var start = DateTime.UtcNow;
         Exception? last = null;
         while ((DateTime.UtcNow - start).TotalSeconds < InputWaitSeconds)
@@ -307,6 +315,10 @@ internal static class SegmentPlayback
                 last = e;
             }
             await Frame(tree);
+            if (generation != Generation)
+            {
+                throw new OperationCanceledException("the run was quit");
+            }
         }
         throw new TimeoutException($"{what} never became available{(last != null ? ": " + last.Message : "")}");
     }
@@ -572,6 +584,7 @@ internal static class CaptureRunSavePatch
         if (ReplayCheck.Active && ReplayRunner.PlaybackStarted && RunManager.Instance.DebugOnlyGetState() != null)
         {
             SegmentPlayback.LastSave = SegmentPlayback.Copy(RunManager.Instance.ToSave(preFinishedRoom));
+            SegmentPlayback.SavedSeed = InputSeeds.CurrentK; // ToSave applied any seed on its way
             SegmentPlayback.SavesSeen++;
         }
     }

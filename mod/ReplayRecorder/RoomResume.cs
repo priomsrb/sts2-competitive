@@ -258,15 +258,42 @@ internal static class RoomResume
                  $"{_steps.Count(x => x.Action != null)} moves, {Choices.Count} choices, {Seeds.Count} seeds");
         _candidate = null;
         _asking = false;
+        Made = 0;
         Running = true;
         _ = PlayAsync();
     }
 
     private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
 
+    /// <summary>How much of the room has been made again so far (for the bot, which can quit in the middle of it).</summary>
+    public static int Made { get; private set; }
+
+    /// <summary>The run is being quit: stop playing the room back, so nothing of it reaches the run after the next Continue.</summary>
+    public static void Stop()
+    {
+        if (Running)
+        {
+            SegmentPlayback.Generation++;
+            _candidate = null;
+            Choices.Clear();
+            Seeds.Clear();
+            Running = false;
+        }
+    }
+
+    private static async Task Next(SceneTree tree, int playback)
+    {
+        await Frame(tree);
+        if (playback != SegmentPlayback.Generation)
+        {
+            throw new OperationCanceledException("the run was quit");
+        }
+    }
+
     private static async Task PlayAsync()
     {
         var tree = (SceneTree)Engine.GetMainLoop();
+        int playback = SegmentPlayback.Generation;
         var rm = RunManager.Instance;
         double scale = Engine.TimeScale;
         int made = 0;
@@ -279,18 +306,18 @@ internal static class RoomResume
             var setUp = DateTime.UtcNow;
             while (rm.ActionExecutor.IsPaused && (DateTime.UtcNow - setUp).TotalSeconds < 30)
             {
-                await Frame(tree);
+                await Next(tree, playback);
             }
             for (int i = 0; i < 10; i++)
             {
-                await Frame(tree);
+                await Next(tree, playback);
             }
             int? roundAtEndTurn = null;
             foreach (Step step in _steps)
             {
                 if (step.Input is { } input)
                 {
-                    await WaitIdle(rm, tree, $"input {made + 1} ({input.Kind})");
+                    await WaitIdle(rm, tree, playback, $"input {made + 1} ({input.Kind})");
                     _enqueuing = true;
                     try
                     {
@@ -301,6 +328,7 @@ internal static class RoomResume
                         _enqueuing = false;
                     }
                     made++;
+                    Made = made;
                     continue;
                 }
                 Player me = LocalContext.GetMe(rm.DebugOnlyGetState())!;
@@ -314,12 +342,12 @@ internal static class RoomResume
                         {
                             throw new TimeoutException($"the fight never got ready for move {made + 1} ({action.GetType().Name})");
                         }
-                        await Frame(tree);
+                        await Next(tree, playback);
                     }
                 }
                 else
                 {
-                    await WaitIdle(rm, tree, $"move {made + 1} ({action.GetType().Name})");
+                    await WaitIdle(rm, tree, playback, $"move {made + 1} ({action.GetType().Name})");
                 }
                 if (action is EndPlayerTurnAction)
                 {
@@ -335,18 +363,19 @@ internal static class RoomResume
                     _enqueuing = false;
                 }
                 made++;
+                Made = made;
                 var queued = DateTime.UtcNow;
                 while (action.State is GameActionState.None or GameActionState.WaitingForExecution
                        && (DateTime.UtcNow - queued).TotalSeconds < 10)
                 {
-                    await Frame(tree);
+                    await Next(tree, playback);
                 }
             }
             var idleStart = DateTime.UtcNow;
             while (!_asking && (CombatManager.Instance.IsInProgress ? !Ready(rm, roundAtEndTurn) : !Idle(rm))
                    && (DateTime.UtcNow - idleStart).TotalSeconds < 30)
             {
-                await Frame(tree);
+                await Next(tree, playback);
             }
             Resumed = true;
             if (Choices.Count > 0 || Seeds.Count > 0)
@@ -357,6 +386,10 @@ internal static class RoomResume
                      (Choices.Count > 0 ? $" ({Choices.Count} recorded choices never asked for)" : "") +
                      (Seeds.Count > 0 ? $" ({Seeds.Count} seeds handed out before the quit not reached)" : ""));
         }
+        catch (OperationCanceledException) when (playback != SegmentPlayback.Generation)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] continue: quit after {made} inputs and moves of the resumed room");
+        }
         catch (Exception e)
         {
             RunLog.Problem($"continue: resuming the room stopped after {made} inputs and moves: {e.Message}");
@@ -365,15 +398,18 @@ internal static class RoomResume
         {
             Engine.TimeScale = scale;
             cover?.QueueFree();
-            Choices.Clear();
-            Seeds.Clear();
-            Running = false;
+            if (playback == SegmentPlayback.Generation)
+            {
+                Choices.Clear();
+                Seeds.Clear();
+                Running = false;
+            }
         }
     }
 
     private static bool Idle(RunManager rm) => !rm.ActionExecutor.IsPaused && rm.ActionExecutor.FinishedExecutingActions().IsCompleted;
 
-    private static async Task WaitIdle(RunManager rm, SceneTree tree, string what)
+    private static async Task WaitIdle(RunManager rm, SceneTree tree, int playback, string what)
     {
         var start = DateTime.UtcNow;
         while (!Idle(rm))
@@ -382,7 +418,7 @@ internal static class RoomResume
             {
                 throw new TimeoutException($"the room never got ready for {what}");
             }
-            await Frame(tree);
+            await Next(tree, playback);
         }
     }
 

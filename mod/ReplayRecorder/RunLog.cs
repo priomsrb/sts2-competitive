@@ -167,7 +167,7 @@ internal static class RunLog
             var writer = new PacketWriter();
             writer.Write(end);
             File.WriteAllBytes(target, writer.Buffer.AsSpan(0, writer.BytePosition).ToArray());
-            File.WriteAllText(target + ".inputs.json", JsonSerializer.Serialize(new { endReason = "end-state", victory, inputs = Array.Empty<RunInput>() }));
+            File.WriteAllText(target + ".inputs.json", JsonSerializer.Serialize(new { endReason = "end-state", victory, inputs = Array.Empty<RunInput>(), seeds = BotCheats.HiddenInEnd }));
             File.AppendAllText(Path.Combine(runDir, "segments.jsonl"), JsonSerializer.Serialize(new
             {
                 recordedAtUtc = DateTime.UtcNow.ToString("O"),
@@ -189,6 +189,18 @@ internal static class RunLog
         string latest = WriteReplayPatch.Globalize(SaveManager.Instance.GetProfileScopedPath("replays/latest.mcr"));
         string archiveRoot = Path.Combine(Path.GetDirectoryName(latest)!, "archive");
         InputSeeds.Resolve("segment end");
+        if (endReason == "cleanup" && RoomResume.Running)
+        {
+            // Quit again while the last quit room was still being played back: this recording is only a part of that one.
+            // Leave that one the run's last, so Continue plays all of it, and none of its moves or seeds are lost.
+            Log.Info($"[{ReplayRecorderMod.Id}] quit while the room was being resumed: its first recording stays the latest");
+            RoomResume.Stop();
+            return;
+        }
+        if (endReason == "cleanup" && BotCheats.HidesQuit(replay, _segmentAct, NextNumber))
+        {
+            return;
+        }
         string seed = state?.Rng.StringSeed ?? "unknown-seed";
         string runDir = Path.Combine(archiveRoot, WriteReplayPatch.SafeFileName(seed), "segments");
         lock (Gate)

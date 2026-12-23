@@ -17,10 +17,12 @@ v0.115.0.
 | 🟡 | Reading upcoming cards, rolls or enemy moves from memory | They don't exist on the player's PC yet: the server gives a new seed for each move | By design; which seed each roll uses was checked in the event sweep and full runs |
 | 🟡 | Working out future seeds | Each run has its own secret, shown only when the run is over | Server tests (the secret is withheld); the cryptography is standard and wasn't attacked |
 | ✅ | Asking for a seed, then changing the move | The server logs the move before giving its seed; the replay must make the same move | By hand (changed and blank moves); server tests (a used seed refuses another move) |
-| ✅ | Asking for seeds and not using them | Every seed given out must be used in the recording | By hand |
+| ✅ | Asking for seeds and hiding them: fights started over, their seeds listed where nothing is replayed | The seeds are followed in order through the rooms (`tools/seedchain.py`), which leaves no choice about any number. Open until 24 December | Cheat check (`hide-end`, `hide-rooms`, `sent:end-seeds`, `sent:gap`) |
+| ✅ | Starting a room from an older, better seed | Same | Cheat check (`old-seed`, `sent:old-start`) |
+| ✅ | Not asking for seeds at all, and going on with a number the player knows | Same. Open until 24 December: such a run was verified without a warning | Cheat check (`own-seeds`) |
 | ✅ | Seeing a run's seed, then picking the character or ascension for it | Both are fixed when the run is registered | Server tests |
 | ❌ | Predicting weak fights and each act's pool of encounters | They are still rolled once, when the run starts | |
-| ❌ | Predicting the next boss on a new profile | New players meet bosses in a fixed order | |
+| ✅ | Predicting the next boss on a new profile | New players meet bosses in a fixed order, but ranked runs count every boss as met | Covered by `own-unlocks` below |
 
 ## Undoing things
 
@@ -30,7 +32,7 @@ v0.115.0.
 | ✅ | Quitting after a start-of-fight choice (Gambling Chip) to redraw the hand | Same; found in a real run on 23 December, and open until then. Runs registered before the fix (rules 2) are still judged without it | Cheat check (`redraw`) |
 | ✅ | Giving up a bad run without a loss | An abandoned run is a loss at once; one run at a time per account | Server tests |
 | ✅ | Starting a run again until it looks good | Same: each start counts | Server tests |
-| 🟡 | Taking a fight's rewards again after a quit, to change what they roll | Continue takes them again with the same seeds. Until 23 December the normal game gave new ones. A changed game that skips this gets a warning, not a failure | Cheat check (`rewards-again`) |
+| 🟡 | Quitting after a won fight and going on differently: other rolls for a reward, or for the next room | Continue makes the same moves again with the same seeds. Until 23 December the normal game gave new ones. A changed game that skips this gets a warning, not a failure | Cheat check (`rewards-again`) |
 
 ## Changing the run
 
@@ -42,7 +44,8 @@ v0.115.0.
 | ✅ | Console commands, recorded as moves | Only moves a player can make are accepted | Cheat check (`recorded-console`) |
 | 🟡 | Mods that change gold, health, cards or damage | Same as hidden console commands: the replay has none of them | Covered by the cases above; no real cheat mod was tried |
 | ✅ | A run with fewer acts | A run must have one of each act | Cheat check (`one-act`) |
-| ❌ | Made-up unlocks, for a better card and relic pool | Not checked yet: the player's word is taken | |
+| ✅ | Picking the first act (Overgrowth or Underdocks) | The seed picks it (rules 4), not the player's profile, and the verifier picks it again | Cheat check (`own-act`) |
+| ✅ | Made-up unlocks, for a better card and relic pool | Every ranked run has everything unlocked (rules 4); the run's start must show exactly that | Cheat check (`own-unlocks`) |
 
 ## Moves the game doesn't offer
 
@@ -111,7 +114,7 @@ A check that turns down honest players is as bad as a missing one.
 | ✅ | Two full wins by a real player: Ironclad, ascension 1, 51 and 53 rooms | Verified, no move turned down. The second failed at first: a potion drunk outside a fight broke the replay (fixed 24 December) |
 | ✅ | Bots quitting after a fight's rewards, partway through them, and after moving to act 2 | Verified, no warnings |
 | ✅ | About 125 earlier bot runs: events, shops, rest sites, Ancients' relics (943 rooms) | No move turned down, and no room fails that passed before |
-| ✅ | A bot that saves and quits, and one that loses by itself | Both pass |
+| ✅ | A bot that saves and quits, one that quits again while the room is being played back, and one that loses by itself | All pass |
 | ✅ | A bot's full Dread win (ascension 10, 49 rooms), and two standard runs lost after act 1 | All verified |
 | ❌ | A standard run at a high ascension, registered with its settings | Not tried yet |
 | ✅ | The daily run and custom games are never ranked and keep their own seed | A bot's daily made the same 1,355 rolls with the ranked server on as without it; the server refuses to register either, and Dread below ascension 10 |

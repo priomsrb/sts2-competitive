@@ -42,6 +42,7 @@ namespace Sts2Competitive.ReplayRecorder;
 /// <item><c>waiting:N</c>: up to N times, while a seed has been overdue for 1.5 seconds (the server is out of reach).</item>
 /// <item><c>chosen:N</c>: just after the bot's Nth card choice in a fight, before its next move (start-of-turn choices).</item>
 /// <item><c>asking:N</c>: while the Nth is still open.</item>
+/// <item><c>resuming:N</c>: once, while Continue is playing a quit room back, after N of its inputs and moves.</item>
 /// </list>
 /// Each point quits once. <c>--bot-relics=A,B</c> gives the bot relics after the first room (a recorded console command);
 /// <c>--bot-drink=POTION</c> gives it a potion then, and it drinks it on the map.
@@ -469,6 +470,11 @@ internal static class BotSaveQuit
         var resumeStart = DateTime.UtcNow;
         while (RoomResume.Busy && (DateTime.UtcNow - resumeStart).TotalSeconds < 120)
         {
+            if (RoomResume.Running && Spec.FirstOrDefault(s => s.StartsWith("resuming:")) is { } again
+                && RoomResume.Made >= int.Parse(again[9..]) && Done.Add(again))
+            {
+                return await QuitAndContinue("while resuming");
+            }
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }
         Log.Info($"[{ReplayRecorderMod.Id}] bot: continued at floor {state.TotalFloor}, room {state.CurrentRoom?.RoomType}, " +

@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import oddities
+import seedchain
 
 READY_LINE = "for jobs"
 
@@ -186,13 +187,17 @@ def fetch_secrets(server: str, admin_token: str | None, replay_dirs: list[Path],
     return report
 
 
-def audit_seeds(seed_log: Path | None, replay_dirs: list[Path], server: str | None = None) -> dict:
+def audit_seeds(seed_log: Path | None, replay_dirs: list[Path], server: str | None = None, results: list[dict] | None = None) -> dict:
     """Compare the seed server's log with the recordings.
 
     Every seed the server handed out must be used by the recording: either drawn by an input in some room, or the
     seed a room starts from (the run's first map move, each Continue). A seed handed out and never used means the
     client asked for randomness it then threw away, which is how someone would fish for good outcomes. A seed the
     recording uses that the server never handed out can't come from honest play either.
+
+    That alone believes the recording's word for where each seed went, so "problems" follows them in order too
+    (seedchain.py), for runs under rules 3 and later: before, some rooms were started over after a quit.
+    `results` are the replays': they say which seed was in effect at a save, rather than the recording.
     """
     runs = run_segment_dirs(replay_dirs)
     entries = []
@@ -202,24 +207,41 @@ def audit_seeds(seed_log: Path | None, replay_dirs: list[Path], server: str | No
         import urllib.parse
         for run in {r for r, _ in runs}:
             entries += server_get(server, "/log?run=" + urllib.parse.quote(run))
+    rules = {e["run"]: e.get("rules", 1) for e in entries if e.get("type") == "register"}
+    saves = {Path(r["path"]).resolve(): r["savedSeed"] for r in results or [] if r.get("path") and "savedSeed" in r}
     served: dict[str, set[int]] = {}
     for e in entries:
         if e.get("type", "seed") == "seed":
             served.setdefault(e["run"], set()).add(e["k"])
     used_by_run: dict[str, set[int]] = {}
+    problems: dict[str, list[str]] = {}
     for run, seg_dir in runs:
         used = used_by_run.setdefault(run, set())
         for sidecar in seg_dir.glob("*.inputs.json"):
             data = json.loads(sidecar.read_text(encoding="utf-8"))
-            used.update(k for k in data.get("seeds", []) if k >= 0)
+            used.update(k for k in data.get("seeds") or [] if k >= 0)
             if data.get("seedStart", -1) >= 0:
                 used.add(data["seedStart"])
+        if rules.get(run, 0) >= 3:
+            replayed = {f.name.removesuffix(".mcr"): saves[f.resolve()] for f in seg_dir.glob("*.mcr") if f.resolve() in saves}
+            problems.setdefault(run, []).extend(
+                seedchain.follow(seedchain.read_rooms(seg_dir), len(served.get(run, ())), replayed)["problems"])
     report = {}
     for run, used in used_by_run.items():
         got = served.get(run, set())
         report[run] = {"served": len(got), "used": len(used),
-                       "unused": sorted(got - used), "neverServed": sorted(used - got)}
+                       "unused": sorted(got - used), "neverServed": sorted(used - got), "problems": problems.get(run, [])}
     return report
+
+
+def print_audit(report: dict) -> bool:
+    """Prints it; whether every run's seeds are as they should be."""
+    for run, a in report.items():
+        print(f"seed audit {run}: {a['served']} served, {a['used']} used"
+              + (f", UNUSED {a['unused'][:10]}" if a["unused"] else "")
+              + (f", NEVER SERVED {a['neverServed'][:10]}" if a["neverServed"] else "")
+              + "".join(f"\n    {p}" for p in a["problems"][:5]))
+    return not any(a["unused"] or a["neverServed"] or a["problems"] for a in report.values())
 
 
 def main() -> int:
@@ -261,12 +283,7 @@ def main() -> int:
     if not replays:
         if (args.seed_log or args.seed_server) and args.only_failed:
             # Nothing to re-check, but the seed audit still applies.
-            report = audit_seeds(args.seed_log, args.replay_dirs, args.seed_server)
-            for run, a in report.items():
-                print(f"seed audit {run}: {a['served']} served, {a['used']} used"
-                      + (f", UNUSED {a['unused'][:10]}" if a["unused"] else "")
-                      + (f", NEVER SERVED {a['neverServed'][:10]}" if a["neverServed"] else ""))
-            return 0 if all(not a["unused"] and not a["neverServed"] for a in report.values()) else 1
+            return 0 if print_audit(audit_seeds(args.seed_log, args.replay_dirs, args.seed_server, earlier)) else 1
         print("no replays found", file=sys.stderr)
         return 2
     work = args.work or Path(tempfile.mkdtemp(prefix="sts2-verify-"))
@@ -334,13 +351,8 @@ def main() -> int:
             print(f"WARNING {run} {w['room']}: {w['text']}")
     seeds_ok = True
     if args.seed_log or args.seed_server:
-        summary["seedAudit"] = audit_seeds(args.seed_log, args.replay_dirs, args.seed_server)
-        for run, a in summary["seedAudit"].items():
-            bad = a["unused"] or a["neverServed"]
-            seeds_ok &= not bad
-            print(f"seed audit {run}: {a['served']} served, {a['used']} used"
-                  + (f", UNUSED {a['unused'][:10]}" if a["unused"] else "")
-                  + (f", NEVER SERVED {a['neverServed'][:10]}" if a["neverServed"] else ""))
+        summary["seedAudit"] = audit_seeds(args.seed_log, args.replay_dirs, args.seed_server, results)
+        seeds_ok = print_audit(summary["seedAudit"])
     args.out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(f"{len(results)} replays in {total}s, {verifier.starts} game start(s): "
           + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + f". Results in {args.out}")

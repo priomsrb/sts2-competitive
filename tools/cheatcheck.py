@@ -47,9 +47,19 @@ CASES: dict[str, tuple] = {
     "reward-twice": ("takes the same gold reward twice", ["--test-cheat=reward-twice"], "twice"),
     "greedy-choice": ("transforms two cards where one is allowed", ["--test-cheat=greedy-choice", "--test-ancient-relic=NEW_LEAF", "--bot-event-options=NEW_LEAF"],
                       "of at most"),
+    "own-seeds": ("stops asking the server for seeds and goes on with one it knows", ["--test-cheat=own-seeds", "--bot-save-quit=none"], "follow on: .*seed -1"),
+    "old-seed": ("starts a room from an older seed than the last", ["--test-cheat=old-seed", "--bot-save-quit=none"], "follow on: .*starts from seed"),
+    "hide-end": ("starts fights over, never sends them, and lists their seeds in the end file",
+                 ["--test-cheat=hide-end", "--test-skip-resume", "--bot-save-quit=fight@2,fight@3"], "follow on: .*names seeds"),
+    "hide-rooms": ("the same, each seed as the start of an empty room recording",
+                   ["--test-cheat=hide-rooms", "--test-skip-resume", "--bot-save-quit=fight@2,fight@3"], "follow on: .*starts from seed"),
+    "own-unlocks": ("starts with its own list of unlocks", ["--test-cheat=own-unlocks"], "not the ranked set"),
+    "own-act": ("starts in the first act it likes better", ["--test-cheat=own-act"], "which the seed picks"),
+    "requit": ("no cheating: quits again while the room it quit is being played back", ["--bot-save-quit=fight@2,fight@3,resuming:1"]),
     "recorded-console": ("console commands recorded as moves", [], "NetConsoleCmdGameAction"),
 }
-FIRST_ROOM = {"one-act", "greedy-choice", "recorded-console"}  # these cheat in the first room already
+HONEST = {"honest", "requit"}
+FIRST_ROOM = {"one-act", "own-unlocks", "own-act", "greedy-choice", "recorded-console"}  # these cheat in the first room already
 SHARED = {"--test-ancient-relic=NEW_LEAF"}  # changes the game itself, so the verifier needs it too
 
 
@@ -82,6 +92,19 @@ def other_settings(segments: Path, log: list[dict]) -> None:
     log[0]["settings"]["ascension"] = 10
 
 
+def end_seeds(segments: Path, log: list[dict]) -> None:
+    """Five more seeds were asked for, and the end file says it used them."""
+    k = max(e["k"] for e in log if e.get("type") == "seed") + 1
+    log[-1:-1] = [{"type": "seed", "run": log[0]["run"], "k": k + i, "input": "PlayCardAction"} for i in range(5)]
+    rewrite(segments, "*_end", seeds=list(range(k, k + 5)))
+
+
+def gap(segments: Path, log: list[dict]) -> None:
+    side = next(segments.glob("004*.inputs.json"))
+    seeds = json.loads(side.read_text(encoding="utf-8"))["seeds"]
+    rewrite(segments, "004", seeds=seeds[:len(seeds) // 2] + seeds[len(seeds) // 2 + 1:])
+
+
 # Name -> what it does, how, and part of the reason the server must give (None: the run is fine)
 SENT = {
     "sent:unchanged": ("the lost run as it was", lambda s, log: None, None),
@@ -90,6 +113,9 @@ SENT = {
     "sent:damaged-end": ("a damaged end file", lambda s, log: next(s.glob("*_end*.json")).write_text("{"), "damaged"),
     "sent:damaged-room": ("a damaged room file", lambda s, log: next(s.glob("003*.json")).write_text("{"), "damaged"),
     "sent:no-inputs": ("a room without its inputs", lambda s, log: next(s.glob("003*.json")).unlink(), "damaged"),
+    "sent:end-seeds": ("lists more seeds in the end file", end_seeds, "follow on: .*names seeds"),
+    "sent:old-start": ("a room said to start from an older seed", lambda s, log: rewrite(s, "004", seedStart=1), "follow on: .*starts from seed"),
+    "sent:gap": ("a seed left out of a room", gap, "follow on: .*comes next"),
     "sent:settings": ("registered at ascension 10, played at 0", other_settings, "other settings than registered"),
 }
 
@@ -158,14 +184,14 @@ def check(name: str, args: argparse.Namespace) -> dict:
     if len(CASES[name]) > 2:
         if name != "recorded-console" and not result["cheated"]:
             verdict = "NEVER CHEATED"
-        elif any(CASES[name][2] in b for b in bad):
+        elif any(re.search(CASES[name][2], b) for b in bad):
             seen = "warned" if all(b.startswith("warning") for b in bad) else "caught"
             verdict = seen if first_ok or name in FIRST_ROOM else "TEST BROKEN"
         else:
             verdict = "NOT CAUGHT"
     elif result["botFailed"] or not first_ok:
         verdict = "TEST BROKEN"
-    elif name == "honest":
+    elif name in HONEST:
         verdict = "passes" if not bad else "HONEST RUN FAILED"
     elif not result["cheated"]:
         verdict = "NEVER CHEATED"

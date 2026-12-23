@@ -620,6 +620,11 @@ internal static class InputSeeds
                 {
                     k = _replayDraws.Dequeue();
                     ReplayDrawsUsed++;
+                    if (k < 0)
+                    {
+                        // What the game records when the server refused a seed. It then plays on with one anybody knows.
+                        ReplayError ??= $"input with no seed from the server ({why})";
+                    }
                     // The inputs the replay makes must be the ones the server logged with this seed. Otherwise the
                     // recording was changed after the seeds were handed out (moves picked to suit seeds already seen).
                     if (ExpectedInput(runSeed, k) is { } expected && expected != input)
@@ -628,6 +633,10 @@ internal static class InputSeeds
                         Log.Warn($"[{ReplayRecorderMod.Id}] {ReplayError}");
                     }
                 }
+            }
+            else if (BotCheats.OwnSeeds)
+            {
+                k = -1;
             }
             else if (!string.IsNullOrEmpty(Server))
             {
@@ -780,11 +789,12 @@ internal static class InputSeeds
     /// run that started before a change finishes, and verifies, under the rules it started with.
     /// 1: act maps, bosses and Ancients come from the run seed. 2: they're decided on entering the act (ActRolls).
     /// 3: a fight quit after a choice alone (Gambling Chip, say) is resumed too, not started over (RoomResume).
+    /// 4: everything is unlocked, whatever the player's profile has (RankedUnlocks).
     /// </summary>
     public static int Rules => ReplayCheck.Active ? _replayRules
         : !string.IsNullOrEmpty(Server) ? RankedAccount.Rules : CurrentRules;
 
-    public const int CurrentRules = 3;
+    public const int CurrentRules = 4;
 
     private static int _replayRules = 1;
 
@@ -821,6 +831,7 @@ internal static class InputSeeds
         _subDraws = 0;
         CurrentK = k;
         _current = seed;
+        BotCheats.NoteSeed(k, seed);
     }
 
     private static void Reseed(RunState state)
@@ -870,6 +881,10 @@ internal static class InputSeeds
         DropBatch();
         SegmentDraws.Clear();
         Unsent.Clear();
+        if (BotCheats.OlderSeed(CurrentK) is { } old)
+        {
+            SetCurrent(old.k, old.seed);
+        }
         SegmentStartK = CurrentK;
         SegmentStartDraw = _continueDrawPending;
         _continueDrawPending = false;

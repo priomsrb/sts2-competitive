@@ -1,14 +1,19 @@
 using System;
+using System.IO;
+using System.Text.Json;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Replay;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Runs;
 
@@ -17,7 +22,7 @@ namespace Sts2Competitive.ReplayRecorder;
 /// <summary>
 /// <c>--test-cheat=NAME</c> (bot only): makes moves the game's screens don't offer, for tools/cheatcheck.py to see that the
 /// verifier turns them down (<see cref="MoveRules"/>). Everything else about the run is honest: the seeds are asked for
-/// and recorded as for any move.
+/// and recorded as for any move. The last ones cheat with the seeds themselves (tools/seedchain.py) or the unlocks.
 /// </summary>
 internal static class BotCheats
 {
@@ -47,6 +52,98 @@ internal static class BotCheats
             chosen.Add(extra);
             Say($"choosing {chosen.Count} cards of at most {max}");
         }
+    }
+
+    private static int Floor => RunManager.Instance.DebugOnlyGetState()?.TotalFloor ?? 0;
+
+    /// <summary>own-seeds: from floor 2 on, never ask the server; go on with a seed the player knows.</summary>
+    public static bool OwnSeeds
+    {
+        get
+        {
+            if (Cheat != "own-seeds" || Floor < 2)
+            {
+                return false;
+            }
+            if (Now("own-seeds"))
+            {
+                Say("no longer asking for seeds");
+            }
+            return true;
+        }
+    }
+
+    /// <summary>own-unlocks: start with the profile's unlocks instead of all of them.</summary>
+    public static bool OwnUnlocks
+    {
+        get
+        {
+            if (Now("own-unlocks"))
+            {
+                Say("starting with the profile's own unlocks");
+            }
+            return Cheat == "own-unlocks";
+        }
+    }
+
+    private static readonly List<(int k, ulong seed)> Known = new();
+
+    public static void NoteSeed(int k, ulong seed)
+    {
+        if (Cheat == "old-seed" && k >= 0)
+        {
+            Known.Add((k, seed));
+        }
+    }
+
+    /// <summary>old-seed: the third room starts from a seed used earlier (one that makes something good, say).</summary>
+    public static (int k, ulong seed)? OlderSeed(int current)
+    {
+        if (Known.Count < 5 || Floor < 3 || !Now("old-seed"))
+        {
+            return null;
+        }
+        Say($"starting floor {Floor} from seed {Known[2].k}, not {current}");
+        return Known[2];
+    }
+
+    /// <summary>The seeds of the fights started over, for hide-end to list in the end file.</summary>
+    public static readonly List<int> HiddenInEnd = new();
+
+    /// <summary>
+    /// hide-end and hide-rooms (with --test-skip-resume): a fight quit midway is started over and its recording never
+    /// sent. Its seeds are listed in the end file, or each as the start of a recording of nothing.
+    /// </summary>
+    public static bool HidesQuit(CombatReplay replay, int act, Func<string, string, int> nextNumber)
+    {
+        if (Cheat is not ("hide-end" or "hide-rooms") || Floor < 2 || !CombatManager.Instance.IsInProgress)
+        {
+            return false;
+        }
+        Say($"not sending a quit fight; hiding its {InputSeeds.SegmentDraws.Count} seeds");
+        if (Cheat == "hide-end")
+        {
+            HiddenInEnd.AddRange(InputSeeds.SegmentDraws);
+            return true;
+        }
+        string run = RunManager.Instance.DebugOnlyGetState()!.Rng.StringSeed;
+        string dir = RunLog.SegmentDir(run);
+        CombatReplay empty = replay.Anonymized();
+        empty.events.Clear();
+        empty.checksumData.Clear();
+        var writer = new PacketWriter();
+        writer.Write(empty);
+        foreach (int k in InputSeeds.SegmentDraws)
+        {
+            string target = Path.Combine(dir, $"{nextNumber(dir, run):000}_act{act}_floor{Floor:00}.mcr");
+            File.WriteAllBytes(target, writer.Buffer.AsSpan(0, writer.BytePosition).ToArray());
+            File.WriteAllText(target + ".inputs.json", JsonSerializer.Serialize(new
+            {
+                endReason = "cleanup", inputs = Array.Empty<RunInput>(), seeds = Array.Empty<int>(), seedStart = k, rules = InputSeeds.Rules,
+            }));
+            ServerSaves.UploadSegment(target);
+        }
+        return true;
     }
 
     /// <summary>reward-twice: the same gold again.</summary>
@@ -104,6 +201,22 @@ internal static class BotCheats
         {
             Say("starting a run of one act");
             __result = __result.Take(1).ToList();
+        }
+    }
+
+    /// <summary>own-act: the other first act than the seed's.</summary>
+    [HarmonyPatch(typeof(ActModel), nameof(ActModel.GetRandomList))]
+    private static class OwnActPatch
+    {
+        private static bool Prepare() => Cheat == "own-act";
+
+        private static void Postfix(ref IEnumerable<ActModel> __result)
+        {
+            var acts = __result.ToList();
+            ActModel other = ModelDb.ActsByIndex[0].First(a => a.Id != acts[0].Id);
+            Say($"starting in {other.Id.Entry}, not {acts[0].Id.Entry}");
+            acts[0] = other;
+            __result = acts;
         }
     }
 }

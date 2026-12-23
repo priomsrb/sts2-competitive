@@ -103,7 +103,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 FIRST_VERSION = "v0.111.1"  # the game version of runs registered before clients sent theirs
-RULES = 3  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
+RULES = 4  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
 SEED_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # the game's seed alphabet (SeedHelper)
 
 
@@ -740,7 +740,7 @@ class Verifier(threading.Thread):
         bad = [{"room": Path(r.get("path", r.get("file", "?"))).name, "status": r.get("status"),
                 "illegalMoves": (r.get("illegalMoves") or [])[:3], "stateDiffs": (r.get("stateDiffs") or [])[:3], "divergences": (r.get("divergences") or [])[:3]}
                for r in results["results"] if r.get("status") != "ok"]
-        audit = results.get("seedAudit", {}).get(run, {"served": 0, "used": 0, "unused": [], "neverServed": []})
+        audit = results.get("seedAudit", {}).get(run, {"served": 0, "used": 0, "unused": [], "neverServed": [], "problems": []})
         reasons = [unproven] if unproven else []
         if settings and registered and (other := [k for k, v in registered.items() if settings.get(k) != v]):
             reasons.append("played with other settings than registered: "
@@ -760,6 +760,8 @@ class Verifier(threading.Thread):
             reasons.append(f"{len(bad)} room(s) did not replay")
         if audit["unused"] or audit["neverServed"]:
             reasons.append(f"{len(audit['unused'])} seed(s) unused, {len(audit['neverServed'])} never served")
+        if audit["problems"]:
+            reasons.append("the seeds don't follow on: " + "; ".join(audit["problems"][:3]))
         self.write(run, {"status": "failed" if reasons else "verified", "reason": "; ".join(reasons) or None,
                          "claimed": claimed, "recorded": recorded, "settings": registered or settings, "rooms": len(rooms),
                          "bad": bad[:20],
