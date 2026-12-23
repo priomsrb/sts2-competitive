@@ -43,16 +43,23 @@ internal static class FairBot
     /// --bot-rich: from act 2 on (from the start in an event sweep), a recorded "gold" at the start of each fight tops
     /// the bot up to 300 gold, so events that need gold (the Crystal Sphere: act 2 on, 100 gold) can come up.
     /// </summary>
+    public static bool WantsWound(string eventId) => eventId is "UNREST_SITE" or "THERMAE_NONUPEIPE";
+
     /// <summary>
     /// Event sweep: meet the conditions of events a bot rarely meets, with recorded console commands (replays apply them
-    /// too): Unrest Site wants 70% HP or less, Relic Trader five tradable relics.
+    /// too): Unrest Site and Thermae Nonupeipe want a wounded player (in a fight: the
+    /// damage command only works there), Relic Trader five tradable relics.
     /// </summary>
-    private static async Task MeetSweepEventCondition(MegaCrit.Sts2.Core.Runs.RunManager rm, Player player, string eventId,
+    public static async Task MeetSweepEventCondition(MegaCrit.Sts2.Core.Runs.RunManager rm, Player player, string eventId,
                                                       System.Threading.CancellationToken ct)
     {
         var commands = new List<string>();
         int hp = player.Creature.CurrentHp, max = player.Creature.MaxHp;
-        if (eventId == "UNREST_SITE" && hp > max * 6 / 10)
+        if (!CombatManager.Instance.IsInProgress && player.Gold < 300)
+        {
+            commands.Add($"gold {300 - player.Gold}");
+        }
+        if (CombatManager.Instance.IsInProgress && WantsWound(eventId) && hp > max * 6 / 10)
         {
             commands.Add($"damage {hp - max * 6 / 10} 0");
         }
@@ -66,11 +73,37 @@ internal static class FairBot
                 }
             }
         }
+        if (!CombatManager.Instance.IsInProgress)
+        {
+            string[] potions = eventId switch
+            {
+                "THE_FUTURE_OF_POTIONS" => new[] { "FIRE_POTION", "BLOCK_POTION" },
+                "RANWID_THE_ELDER" => new[] { "FIRE_POTION" },
+                "FAKE_MERCHANT" => new[] { "FOUL_POTION" },
+                _ => Array.Empty<string>(),
+            };
+            commands.AddRange(potions.Where(id => player.Potions.All(p => p.Id.Entry != id)).Select(id => $"potion {id}"));
+            if (eventId == "RANWID_THE_ELDER" && player.Relics.All(r => r.Id.Entry != "ANCHOR"))
+            {
+                commands.Add("relic add ANCHOR");
+            }
+            if (eventId == "GRAVE_OF_THE_FORGOTTEN" && PileType.Deck.GetPile(player).Cards.All(card => card.Id.Entry != "IMPERVIOUS"))
+            {
+                commands.Add("card IMPERVIOUS deck"); // it wants a card that exhausts
+            }
+        }
         foreach (string command in commands)
         {
             Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: {command} for {eventId}");
-            rm.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, command, true));
-            await Idle(ct);
+            rm.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, command, CombatManager.Instance.IsInProgress));
+            if (CombatManager.Instance.IsInProgress)
+            {
+                await Idle(ct);
+            }
+            else
+            {
+                await Task.Delay(500, ct);
+            }
         }
     }
 

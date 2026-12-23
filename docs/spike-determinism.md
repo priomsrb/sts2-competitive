@@ -812,7 +812,7 @@ quit rooms over (`--test-skip-resume`) failed on all four of its quit rooms.
 
 Event sweep: `tools/eventsweep.py` runs one bot run per event (57 of the 59; War Historian Repy never appears),
 steered there (`--bot-sweep-event=ID@ACT`: a recorded act jump, "?"-seeking map moves, `--test-prefer-event`), and
-quits after every input of the event and once in any fight it starts; each run is then verified. On the old build, 47
+quits after the first input of the event and once in any fight it starts (after every input since part 19); each run is then verified. On the old build, 47
 passed. On the build with the fixes below, 49 passed: Punch Off crashes the headless game, and 6 events never came
 up for the bot (Unrest Site, Trash Heap, Colorful Philosophers, Zen Weaver, Reflections, Relic Trader).
 
@@ -964,8 +964,36 @@ off. If the game is so different that the mod can't load at all, the game report
 per version, verifies each run with its own version, and refuses new runs on versions it has no copy of.
 
 **Results.** Eight bot runs verified: standard and Dread, Ascension 0 to 10, two of them with the new character, one
-Dread run into act 3 with a save and quit, one profile switch and one deleted profile; every seed used exactly once. Save and quit passed in 4 of the 5 new events and all 4 changed ones tried. Thermae
-Nonupeipe was not reached (it needs a wounded player; the test bot isn't). 17 server tests pass.
+Dread run into act 3 with a save and quit, one
+profile switch and one deleted profile; every seed used exactly once. 17 server tests pass.
+
+**Events.** The sweep used to quit only after the first input of an event (plus once in its fight or rewards), not
+after every one as described earlier, on v0.111.1 too. Now it does, against a real server 100 ms away, and fails if a
+quit is missed. It goes straight to "?" rooms with the game's debug travel, which keeps the normal entry and save, so a
+bot run takes about 25 seconds. `EVENT:OPTION` picks the option, and `rolls.txt` lists every random number with its seed.
+
+The five new events pass with every option taken. What each draws, and from which seed:
+
+| Event | Drawn on entering (the map move's seed) | Drawn on a choice (that click's seed) |
+|---|---|---|
+| Wuppy in Trouble | nothing | Ignore: the potion |
+| Waterfall of Obvious Secrets | nothing | Beat up: the relic; Negotiate: the card |
+| Museum of Torture | the relic on display | Take: the curse |
+| Shrine of the Warlord | nothing | nothing |
+| Thermae Nonupeipe | the relic offered, shown at once | nothing |
+
+The Museum's relic is drawn two clicks before it is shown, but those clicks offer no choice.
+
+The older events were swept the same way, with one option each. That found two bugs, both in the Fake Merchant (a shop
+inside an event) and both older than this update, because the game's bot always walked past him:
+
+- **Buying from him failed verification.** The replay looked for his goods in shop rooms only.
+- **Throwing a Foul Potion at him failed verification.** That starts a fight, and the replay queued the fight's moves
+  before it had begun, so the game cancelled them.
+
+Two failures were the test's own. The bot chose "Fight" again just after winning, on a button players find disabled. And
+the test server refused connections when many games connected at once (its queue held 5; now 128).
+
 
 **Not solved: a run that crosses an update.** A run started on one version and continued on another would be verified
 with the version it started on, and fail. Until the mod stops that, finish or abandon a ranked run before updating.

@@ -93,6 +93,9 @@ made.
 
 `--bot-switch-profile=F` and `--bot-delete-profile=F` test ranked accounts per game profile after floor F (part 18).
 
+`tools/eventsweep.py` tests save and quit after every input of each event, and lists which seed each of its random
+numbers came from (`rolls.txt`). `EVENT:OPTION` picks the option taken.
+
 Ranked randomness prototype: `--ranked-secret=S` (on the bot and on the verifier) makes every player decision draw a
 fresh seed, `HMAC(S, runSeed|k)` for a per-run counter `k`, and reseeds the game's RNG streams from it. Segments record
 which `k` each input drew; checking with any other secret goes off course at the first input. With `--ranked-server=URL` instead, the game gets each seed from

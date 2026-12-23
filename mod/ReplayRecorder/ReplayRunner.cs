@@ -115,6 +115,18 @@ internal static class ReplayRunner
                     }
                     Player player = runState.GetPlayer(e.playerId!.Value)!;
                     GameAction action = e.action!.ToGameAction(player);
+                    if (action.ActionType is not (GameActionType.NonCombat or GameActionType.Any)
+                        && runState.CurrentRoom is EventRoom { CanonicalEvent: MegaCrit.Sts2.Core.Models.Events.FakeMerchant })
+                    {
+                        // A Foul Potion thrown at the Fake Merchant starts a fight, and no recorded input marks that.
+                        // The game cancels a fight's moves that are queued before it has started.
+                        var waitStart = DateTime.UtcNow;
+                        while ((!CombatManager.Instance.IsInProgress || IsCancellingCombatActions(rm.ActionQueueSet, player.NetId))
+                               && (DateTime.UtcNow - waitStart).TotalSeconds < 20)
+                        {
+                            await Frame(tree);
+                        }
+                    }
                     if (action.ActionType == GameActionType.CombatPlayPhaseOnly)
                     {
                         // After an end of turn, the next turn's actions must wait until the next round has begun
@@ -199,10 +211,17 @@ internal static class ReplayRunner
         }
     }
 
-    private static bool IsCancellingPlayerActions(object actionQueueSet, ulong ownerId)
+    private static bool IsCancellingPlayerActions(object actionQueueSet, ulong ownerId) =>
+        QueueFlag(actionQueueSet, ownerId, "isCancellingPlayerDrivenCombatActions");
+
+    /// <summary>True outside fights: the game cancels every combat action until one starts.</summary>
+    private static bool IsCancellingCombatActions(object actionQueueSet, ulong ownerId) =>
+        QueueFlag(actionQueueSet, ownerId, "isCancellingCombatActions");
+
+    private static bool QueueFlag(object actionQueueSet, ulong ownerId, string field)
     {
         object? queue = Traverse.Create(actionQueueSet).Method("GetQueue", ownerId).GetValue();
-        return queue != null && Traverse.Create(queue).Field<bool>("isCancellingPlayerDrivenCombatActions").Value;
+        return queue != null && Traverse.Create(queue).Field<bool>(field).Value;
     }
 
     private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);

@@ -708,6 +708,7 @@ def main():
     games = {json.loads(g.with_name("release_info.json").read_text(encoding="utf-8"))["version"]: g.resolve() for g in args.verify_game}
     store = Store(args.secret, args.log)
     outages = {int(o[0]): (float(o[1]), o[2:] == ["logged"]) for o in (a.split(":") for a in args.outage_at)}
+    ThreadingHTTPServer.request_queue_size = 128  # the default, 5, refuses players who connect at the same moment
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,
                                                                    args.fail_uploads, args.drop_seeds, outages))
     if games:

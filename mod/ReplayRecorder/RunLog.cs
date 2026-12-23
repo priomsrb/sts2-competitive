@@ -543,10 +543,17 @@ internal static class RunInputs
         return doc.RootElement.TryGetProperty("endReason", out var r) ? r.GetString() : null;
     }
 
+    /// <summary>What the player can buy here: in a shop, or from the Fake Merchant, whose shop is an event.</summary>
     public static MerchantInventory? LocalInventory()
     {
         var state = ReplayRecorderMod.RunStateProperty?.GetValue(RunManager.Instance) as RunState;
-        return state?.CurrentRoom is MerchantRoom ? RunManager.Instance.MerchantSynchronizer.GetLocalInventory() : null;
+        return state?.CurrentRoom switch
+        {
+            MerchantRoom => RunManager.Instance.MerchantSynchronizer.GetLocalInventory(),
+            EventRoom { CanonicalEvent: MegaCrit.Sts2.Core.Models.Events.FakeMerchant } room =>
+                (room.LocalMutableEvent as MegaCrit.Sts2.Core.Models.Events.FakeMerchant)?.Inventory,
+            _ => null,
+        };
     }
 }
 

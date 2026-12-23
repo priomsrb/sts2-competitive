@@ -208,6 +208,10 @@ internal static class BotSaveQuit
     public static void OnInput(string kind)
     {
         var state = RunManager.Instance.DebugOnlyGetState();
+        if (Sweep != null && !RoomResume.Busy && Interrupt == null && InSweepEvent())
+        {
+            Log.Warn($"[{ReplayRecorderMod.Id}] bot: sweep: MISSED a quit after {kind}");
+        }
         if (!Active || RoomResume.Busy || Interrupt == null || state?.CurrentRoom == null)
         {
             return;
@@ -433,23 +437,52 @@ internal static class BotRunLoopPatch
             watchdog.Reset($"Entering {roomType} room (Act {State.CurrentActIndex + 1}, Floor {State.ActFloor})");
             AutoSlayLog.Info($"Entering {roomType} room (floor {State.TotalFloor})");
             bool fight = roomType is RoomType.Monster or RoomType.Elite or RoomType.Boss;
-            if (await Guarded(c => Call(bot, "HandleRoomAsync", roomType, c), ct))
+            bool resumed = false;
+            int bought = 0;
+            async Task Room(CancellationToken c)
             {
-                // Quit partway through the room and continued: carry on from where it is now.
-                if (RoomResume.Resumed && State.CurrentRoom is TreasureRoom)
+                if (BotSaveQuit.InSweepEvent() && State.CurrentRoom is EventRoom { CanonicalEvent: MegaCrit.Sts2.Core.Models.Events.FakeMerchant })
                 {
-                    await AfterChest(ct);
+                    // The game's bot just walks out. Buy two relics, or (FAKE_MERCHANT:FOUL) throw the potion that starts the fight.
+                    await WaitHelper.Until(() => RunInputs.LocalInventory() != null, c, TimeSpan.FromSeconds(10L), "Fake Merchant has no inventory");
+                    await Task.Delay(1000, c);
+                    var foul = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(State)!.Potions.FirstOrDefault(p => p.Id.Entry == "FOUL_POTION");
+                    if (CommandLineHelper.GetValue("bot-event-options") == "FOUL" && foul != null)
+                    {
+                        Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: throwing the Foul Potion");
+                        BotSaveQuit.SweepEventSeen = true;
+                        foul.EnqueueManualUse(null);
+                        await WaitHelper.Until(() => CombatManager.Instance.IsInProgress, c, TimeSpan.FromSeconds(20L), "Fake Merchant fight did not start");
+                    }
+                    while (!CombatManager.Instance.IsInProgress && bought < 2
+                           && RunInputs.LocalInventory()!.RelicEntries.FirstOrDefault(e => e.IsStocked && e.EnoughGold) is { } entry)
+                    {
+                        bought++;
+                        Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: buying {entry.Model.Id.Entry}");
+                        await RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry);
+                        await Task.Delay(1000, c);
+                    }
                 }
-                else if (RoomResume.Resumed && State.CurrentRoom is RestSiteRoom)
+                // Quit partway through the room and continued: carry on from where it is now.
+                if (resumed && RoomResume.Resumed && State.CurrentRoom is TreasureRoom)
+                {
+                    await AfterChest(c);
+                }
+                else if (resumed && RoomResume.Resumed && State.CurrentRoom is RestSiteRoom)
                 {
                     // The option was taken before the quit; the bot's handler would click a hidden button.
                     await WaitHelper.Until(() => MegaCrit.Sts2.Core.Nodes.Rooms.NRestSiteRoom.Instance?.ProceedButton.IsEnabled == true,
-                        ct, TimeSpan.FromSeconds(10L), "Rest site proceed button not enabled after resuming");
+                        c, TimeSpan.FromSeconds(10L), "Rest site proceed button not enabled after resuming");
                 }
-                else
+                else if (!(resumed && State.CurrentRoom is EventRoom && MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance is { ScreenCount: > 0 }))
                 {
-                    await Call(bot, "HandleRoomAsync", State.CurrentRoom!.RoomType, ct);
+                    // (With rewards still open over an event, FinishRoom takes them; the options are underneath.)
+                    await Call(bot, "HandleRoomAsync", State.CurrentRoom!.RoomType, c);
                 }
+            }
+            while (await Guarded(Room, ct))
+            {
+                resumed = true;
             }
             if (!fight)
             {
@@ -473,9 +506,11 @@ internal static class BotRunLoopPatch
                     await Call(bot, "WaitForRewardsScreenAsync", State, _at, ct);
                 }
             }
-            else if (await Guarded(c => FinishRoom(bot, roomType, c), ct))
+            else
             {
-                await FinishRoom(bot, State.CurrentRoom!.RoomType, ct);
+                while (await Guarded(c => FinishRoom(bot, State.CurrentRoom!.RoomType, c), ct))
+                {
+                }
             }
             if (CommandLineHelper.GetValue("bot-abandon-at") is { } abandonAt && State.TotalFloor >= int.Parse(abandonAt))
             {
@@ -544,6 +579,10 @@ internal static class BotRunLoopPatch
                         new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(me, $"act {sweep.act}", false));
                     await WaitHelper.Until(() => State.CurrentActIndex + 1 == sweep.act, ct, TimeSpan.FromSeconds(30L), "Act jump did not happen");
                     await Task.Delay(1000, ct);
+                }
+                if (State.CurrentActIndex + 1 == sweep.act && State.VisitedMapCoords.Count + State.CurrentActIndex > 0)
+                {
+                    await FairBot.MeetSweepEventCondition(RunManager.Instance, MegaCrit.Sts2.Core.Context.LocalContext.GetMe(State)!, sweep.id, ct);
                 }
             }
             watchdog.Reset("Navigating map");
@@ -618,41 +657,91 @@ internal static class BotRunLoopPatch
     }
 }
 
-/// <summary>Event sweep: on the map, head for the next node with the most "?" rooms within a few steps.</summary>
+/// <summary>
+/// Event sweep: go straight to a "?" room with the game's debug travel, which only lets any map node be clicked; the
+/// room is entered, saved and recorded as always. First comes a rest site: the commands that set a sweep up must not be
+/// in the run's first recording. An event that wants a wounded player gets a fight first (see FairBot).
+/// </summary>
 [HarmonyPatch(typeof(MapScreenHandler), "SelectNextRoom")]
 internal static class SweepMapPatch
 {
-    private static int Unknowns(MegaCrit.Sts2.Core.Map.MapPoint point, int depth) =>
-        (point.PointType == MegaCrit.Sts2.Core.Map.MapPointType.Unknown ? 10 * depth : 0)
-        + (depth <= 1 ? 0 : point.Children.Select(c => Unknowns(c, depth - 1)).DefaultIfEmpty(0).Max());
-
     private static void Postfix(NMapScreen mapScreen, ref NMapPoint? __result)
     {
-        if (BotSaveQuit.Sweep == null || BotSaveQuit.SweepEventSeen || __result == null)
+        if (BotSaveQuit.Sweep is not { } sweep || BotSaveQuit.SweepEventSeen)
         {
             return;
         }
-        var points = MegaCrit.Sts2.Core.AutoSlay.Helpers.UiHelper.FindAll<NMapPoint>(mapScreen);
         var state = RunManager.Instance.DebugOnlyGetState()!;
-        IEnumerable<NMapPoint> options;
-        if (state.VisitedMapCoords.Count == 0)
+        var me = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state)!;
+        bool first = state.CurrentActIndex == 0 && state.VisitedMapCoords.Count == 0;
+        var want = first ? MegaCrit.Sts2.Core.Map.MapPointType.RestSite
+            : FairBot.WantsWound(sweep.id) && me.Creature.CurrentHp > me.Creature.MaxHp * 7 / 10 ? MegaCrit.Sts2.Core.Map.MapPointType.Monster
+            : MegaCrit.Sts2.Core.Map.MapPointType.Unknown;
+        var node = UiHelper.FindAll<NMapPoint>(mapScreen)
+            .Where(p => p.Point.PointType == want && !state.VisitedMapCoords.Contains(p.Point.coord))
+            .OrderBy(p => p.Point.coord.row).ThenBy(p => p.Point.coord.col).FirstOrDefault();
+        if (node != null)
         {
-            options = points.Where(p => p.Point.coord.row == 0);
-        }
-        else
-        {
-            var last = state.VisitedMapCoords[state.VisitedMapCoords.Count - 1];
-            var from = points.FirstOrDefault(p => p.Point.coord.Equals(last))?.Point;
-            if (from == null)
+            if (!mapScreen.IsDebugTravelEnabled)
             {
-                return;
+                mapScreen.SetDebugTravelEnabled(true);
             }
-            options = points.Where(p => from.Children.Any(c => c.coord.Equals(p.Point.coord)));
+            __result = node;
         }
-        var best = options.OrderByDescending(p => Unknowns(p.Point, 4)).FirstOrDefault();
-        if (best != null)
+    }
+}
+
+/// <summary><c>--test-prefer-event</c>: every "?" room is an event, never a fight, shop or chest.</summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Odds.UnknownMapPointOdds), nameof(MegaCrit.Sts2.Core.Odds.UnknownMapPointOdds.Roll))]
+internal static class PreferEventRoomPatch
+{
+    private static bool Prepare() => CommandLineHelper.GetValue("test-prefer-event") != null;
+
+    private static void Postfix(ref RoomType __result) => __result = RoomType.Event;
+}
+
+/// <summary>
+/// The game disables an event's options once its fight starts, but its bot clicks them anyway, which no player can do:
+/// choosing "Fight" again just after winning would give the rewards that click's seed.
+/// </summary>
+[HarmonyPatch(typeof(UiHelper), nameof(UiHelper.Click))]
+internal static class SkipDisabledOptionPatch
+{
+    private static bool Prefix(MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl button, int delayMs, ref Task __result)
+    {
+        if (button is not MegaCrit.Sts2.Core.Nodes.Events.NEventOptionButton { IsEnabled: false })
         {
-            __result = best;
+            return true;
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: not clicking a disabled event option");
+        __result = Task.Delay(delayMs);
+        return false;
+    }
+}
+
+/// <summary>
+/// <c>--bot-event-options=KEY[,KEY]</c>: in the swept event, take the options whose text key ends in one of these
+/// whenever offered, instead of a random one.
+/// </summary>
+[HarmonyPatch(typeof(UiHelper), nameof(UiHelper.Click))]
+internal static class SweepOptionPatch
+{
+    private static readonly string[] Keys = (CommandLineHelper.GetValue("bot-event-options") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool Prepare() => Keys.Length > 0;
+
+    private static void Prefix(ref MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl button)
+    {
+        if (button is not MegaCrit.Sts2.Core.Nodes.Events.NEventOptionButton picked || picked.Option.IsProceed || !BotSaveQuit.InSweepEvent())
+        {
+            return;
+        }
+        var wanted = UiHelper.FindAll<MegaCrit.Sts2.Core.Nodes.Events.NEventOptionButton>(((SceneTree)Engine.GetMainLoop()).Root)
+            .FirstOrDefault(o => !o.Option.IsLocked && Keys.Any(k => o.Option.TextKey.EndsWith("." + k)));
+        if (wanted != null)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] bot: sweep: taking option {wanted.Option.TextKey}");
+            button = wanted;
         }
     }
 }
