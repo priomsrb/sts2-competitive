@@ -181,7 +181,9 @@ internal static class UiTest
             case "standard":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.MainMenu.NSingleplayerSubmenu>(), "_standardButton"));
                 break;
-            case "dread": AccessTools.Method(typeof(MegaCrit.Sts2.Core.Nodes.Screens.MainMenu.NSingleplayerSubmenu), "OpenDreadScreen")
+            case "dread":
+                MegaCrit.Sts2.Core.Saves.SaveManager.Instance.MarkFtueAsComplete("dread_disclaimer"); // or its rules cover the screen
+                AccessTools.Method(typeof(MegaCrit.Sts2.Core.Nodes.Screens.MainMenu.NSingleplayerSubmenu), "OpenDreadScreen")
                 .Invoke(menu!.OpenSingleplayerSubmenu(), new object?[] { null }); break;
             case "embark":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>(), "_embarkButton"));
