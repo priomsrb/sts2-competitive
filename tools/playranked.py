@@ -1,16 +1,18 @@
-"""Play a ranked run yourself, against a local ranked server, without touching your real game or saves.
+"""Play a ranked run yourself, on the ranked server, without touching your real game or saves.
 
-    python tools/playranked.py            starts the game (the server must be running, see below)
+    python tools/playranked.py            starts the game
 
 The game runs from the pinned copy (game-ref/v0.115.0) with its own profile under play/appdata, Steam off, so nothing
 reaches your Steam account, your Steam Cloud saves or your installed game. The first time, the profile is seeded with
 copies of your settings and your modded progress (unlocks, ascensions); your own files are only read. Your ranked
 account key lives in that profile too (play/appdata/SlayTheSpire2/default/1/ranked/account.pem), so keep play/.
 
-The server it expects (start it first, in another terminal):
+It plays on the server on Cloudflare (server/README.md). Wins there count once this has checked them, on any PC:
 
-    python tools/seedserver.py --secret-file play/server/secret.txt --log play/server/seeds.jsonl
-                               --verify-game game-ref/v0.115.0/SlayTheSpire2.exe
+    python tools/checkruns.py https://sts2-ranked.vimonline.workers.dev --admin-token-file play/cloud/admin.txt
+                              --game game-ref/v0.115.0/SlayTheSpire2.exe
+
+--server http://127.0.0.1:8770 plays on tools/seedserver.py on this PC instead (start that first).
 
 and the log viewer, following this profile:   python tools/logview.py --appdata play/appdata
 """
@@ -49,7 +51,7 @@ def seed_profile(appdata: Path) -> None:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--server", default="http://127.0.0.1:8770")
+    p.add_argument("--server", default="https://sts2-ranked.vimonline.workers.dev")
     p.add_argument("--game", type=Path, default=ROOT / "game-ref" / "v0.115.0" / "SlayTheSpire2.exe")
     p.add_argument("--home", type=Path, default=ROOT / "play", help="folder for the profile and the server's files")
     p.add_argument("--game-arg", action="append", default=[], metavar="ARG")
@@ -65,10 +67,10 @@ def main() -> int:
     if args.prepare_only:
         return 0
     try:
-        urllib.request.urlopen(args.server + "/", timeout=3).read()
+        urllib.request.urlopen(urllib.request.Request(args.server + "/runs", headers={"User-Agent": "sts2-ranked-tools"}), timeout=5).read()
     except Exception as e:
         print(f"Note: the ranked server at {args.server} isn't answering ({e}). The game will say so on the main "
-              "menu; start the server and press Retry there.")
+              "menu; press Retry there once it is back.")
     cmd = [str(args.game), "--force-steam=off", f"--ranked-server={args.server}", "--log-rolls", *args.game_arg]
     subprocess.Popen(cmd, cwd=args.game.parent, env={**os.environ, "APPDATA": str(appdata)})
     print(f"Started the game with the ranked profile in {appdata}")

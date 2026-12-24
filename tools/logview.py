@@ -9,7 +9,7 @@ Only this PC can open it. Nothing is changed: the viewer only reads files.
     --log FILE        follow this log instead of the newest one in %APPDATA%/SlayTheSpire2/logs
     --archive DIR     show this run folder instead of the newest one under the game's replays/archive
     --appdata DIR     follow a game started with this APPDATA (tools/playranked.py uses play/appdata)
-    --server URL      the ranked server, for the link to the run's seed log (default http://127.0.0.1:8770)
+    --server URL      the ranked server, for the link to the run's seed log (default: the one on Cloudflare)
     --seed-log FILE   the local server's seed log, watched for seed requests as they arrive (default
                       play/server/seeds.jsonl): the server logs a request before it answers, so the page hears of it
                       before the game does, whatever the lag
@@ -156,7 +156,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--log")
     ap.add_argument("--archive")
-    ap.add_argument("--server", default="http://127.0.0.1:8770")
+    ap.add_argument("--server", default="https://sts2-ranked.vimonline.workers.dev")
     ap.add_argument("--appdata", help="follow a game run with this APPDATA (a private profile) instead of yours")
     ap.add_argument("--seed-log", default=str(Path(__file__).resolve().parent.parent / "play" / "server" / "seeds.jsonl"))
     args = ap.parse_args()
