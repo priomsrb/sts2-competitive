@@ -42,7 +42,7 @@ header { position: relative; isolation: isolate; }
 #found { position: absolute; z-index: 5; inset: 50px 0 auto; background: var(--raise); border-radius: 8px; overflow: hidden;
          box-shadow: 0 10px 30px #0009; }
 #found > * { display: block; padding: 10px 14px; overflow: hidden; text-overflow: ellipsis; }
-#found a:hover, #found a:focus { background: var(--line); }
+#found a:hover, #found a:focus, #found a[aria-selected=true] { background: var(--line); }
 .title { padding-block: clamp(30px, 6vw, 84px) 30px; text-shadow: 0 2px 12px var(--bg), 0 0 3px var(--bg); }
 .title h1 { max-width: 620px; } .title p { margin: 10px 0 0; font-size: 18px; }
 
@@ -134,8 +134,9 @@ footer p { margin: 0 0 4px; max-width: 80ch; } footer a { display: inline-block;
     <div class="top">
       <a href="#"><img src="/art/trophy.webp" alt="" onerror="this.remove()">Spire Leaderboard</a>
       <form class="find" id="find" role="search">
-        <input id="find-text" type="search" placeholder="Find a player" aria-label="Find a player" autocomplete="off">
-        <div id="found" hidden></div>
+        <input id="find-text" type="search" placeholder="Find a player" aria-label="Find a player" autocomplete="off"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="found">
+        <div id="found" role="listbox" aria-label="Players" hidden></div>
       </form>
     </div>
     <div class="title"><h1 id="heading">Ranked leaderboard</h1><p id="intro"></p></div>
@@ -382,27 +383,68 @@ async function route() {
 }
 
 // ---- Finding a player
-let typing = 0;
-async function search() {
-  const text = $("find-text").value.trim(), box = $("found"), mine = ++typing;
-  if (!text) { box.hidden = true; return []; }
-  let players;
-  try { players = await getJson("/players?q=" + encodeURIComponent(text)); } catch { players = []; }
-  if (mine !== typing) return players;
-  box.replaceChildren(...(players.length ? players.map(p => el("a", { href: "#profile=" + encodeURIComponent(p.account), click: closeSearch },
-    p.name || "Unnamed")) : [el("span", { class: "soft", text: "No player found" })]));
-  box.hidden = false;
+const TYPING = 500, REMEMBER = 60000;  // ms: how long to wait for more typing, and to reuse an answer
+const answers = new Map();
+let asking = 0, timer = 0, picked = -1;
+
+async function findPlayers(text) {
+  const key = text.toLowerCase(), known = answers.get(key);
+  if (known && Date.now() - known.at < REMEMBER) return known.players;
+  const players = await getJson("/players?q=" + encodeURIComponent(text));
+  answers.set(key, { at: Date.now(), players });
   return players;
 }
-function closeSearch() { typing++; $("found").hidden = true; $("find-text").value = ""; }
-$("find-text").addEventListener("input", search);
+
+/** Shows who matches the text in the box now. Null if something newer replaced this search, or it failed. */
+async function search() {
+  clearTimeout(timer);
+  const text = $("find-text").value.trim(), mine = ++asking;
+  if (!text) { showFound([]); return null; }
+  let players = null;
+  try { players = await findPlayers(text); } catch { /* said below */ }
+  if (mine !== asking) return null;
+  const say = (t) => [el("span", { class: "soft", text: t })];
+  showFound(!players ? say("Couldn't search. Try again.") : !players.length ? say("No player found")
+    : players.map((p, i) => el("a", { href: "#profile=" + encodeURIComponent(p.account), id: "found-" + i, role: "option", tabindex: "-1",
+      "aria-selected": "false", click: closeSearch }, p.name || "Unnamed")));
+  return players;
+}
+function showFound(items) {
+  $("found").replaceChildren(...items);
+  $("found").hidden = !items.length;
+  $("find-text").setAttribute("aria-expanded", String(!!items.length));
+  pick(-1);
+}
+/** Marks one of the players listed, as the arrow keys do; -1 for none. */
+function pick(i) {
+  picked = i;
+  [...$("found").querySelectorAll("a")].forEach((a, n) => a.setAttribute("aria-selected", String(n === i)));
+  if (i < 0) $("find-text").removeAttribute("aria-activedescendant"); else $("find-text").setAttribute("aria-activedescendant", "found-" + i);
+}
+function closeSearch() { clearTimeout(timer); asking++; showFound([]); $("find-text").value = ""; }
+
+$("find-text").addEventListener("input", () => {
+  clearTimeout(timer);
+  asking++;  // an answer still on its way is for older text
+  if (!$("find-text").value.trim()) showFound([]); else { pick(-1); timer = setTimeout(search, TYPING); }
+});
 $("find").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const [first] = await search();
-  if (first) { closeSearch(); location.hash = "#profile=" + encodeURIComponent(first.account); }
+  const chosen = $("found").querySelectorAll("a")[picked];
+  if (chosen) { chosen.click(); return; }
+  const players = await search();  // Enter doesn't wait
+  if (players && players.length) { closeSearch(); location.hash = "#profile=" + encodeURIComponent(players[0].account); }
 });
-$("find").addEventListener("keydown", (e) => { if (e.key === "Escape") closeSearch(); });
-document.addEventListener("click", (e) => { if (!$("find").contains(e.target)) $("found").hidden = true; });
+$("find").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeSearch();
+  const n = $("found").hidden ? 0 : $("found").querySelectorAll("a").length;
+  if (n && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    pick(e.key === "ArrowDown" ? (picked + 1) % n : (picked <= 0 ? n : picked) - 1);
+  }
+});
+document.addEventListener("click", (e) => { if (!$("find").contains(e.target)) showFound([]); });
+$("find-text").addEventListener("focus", () => { if ($("find-text").value.trim() && $("found").hidden) search(); });
 
 addEventListener("hashchange", route);
 route();
