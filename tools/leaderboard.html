@@ -113,11 +113,10 @@ a.row:hover, button.row:hover { background: var(--raise); }
 .bar span { display: block; height: 100%; background: var(--win); }
 .split .big b { font-size: 20px; }
 .runs { margin-top: 24px; }
-.runs .row { grid-template-columns: 48px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr) auto; }
+.runs .row { grid-template-columns: 48px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr); }
 .win { color: var(--win); } .loss { color: var(--loss); }
-.runs a { color: var(--gold); padding: 8px 2px; } .runs a:hover { text-decoration: underline; }
 .ago { display: inline; padding: 6px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 4px; cursor: pointer; }
-.look { color: #ffb36b; cursor: help; }
+.look { color: #ffb36b; }
 footer { color: var(--soft); font-size: 15px; padding-block: 46px 40px; }
 footer p { margin: 0 0 4px; max-width: 80ch; } footer a { display: inline-block; padding: 6px 0; color: var(--gold); } footer a:hover { text-decoration: underline; }
 
@@ -357,15 +356,13 @@ function bar(rate) {
 
 function runRow(h) {
   const c = h.category, checks = { verified: "Checked", abandoned: "Abandoned", failed: "Failed the check" };
-  return el("div", { class: "row" }, icon(c && c.character),
+  return el("a", { class: "row", href: "/run?run=" + encodeURIComponent(h.run) }, icon(c && c.character),
     el("span", {}, el("b", { text: c ? nameOf(c.character) : "Unknown settings" }),
       el("small", { text: !c ? "Counts as a loss everywhere" : c.mode === "dread" ? "Dread"
         : `Ascension ${c.ascension}` + (c.mode === "standard" ? "" : ", " + c.mode) })),
     el("span", {}, el("b", { class: h.outcome, text: h.outcome === "win" ? "Win" : "Loss" }), el("small", { text: h.at ? day(h.at) : "" })),
     el("span", {}, el("small", { text: checks[h.verdict] || "Not checked" }),
-      h.warnings.length ? el("small", { class: "look", title: h.warnings.join("\n"), text: "⚠ needs a look" }) : null),
-    el("small", {}, el("a", { href: "/run?run=" + encodeURIComponent(h.run), text: "View" }), " · ", el("a", { href: h.download, text: "Download" }),
-      checks[h.verdict] ? " · " : null, checks[h.verdict] ? el("a", { href: h.verdictUrl, text: "Check" }) : null));
+      h.warnings.length ? el("small", { class: "look", title: h.warnings.join("\n"), text: "⚠ needs a look" }) : null));
 }
 
 function showPlayer(p) {

@@ -34,8 +34,10 @@ small, .soft { color: var(--soft); font-size: 15px; }
 .top a { font-weight: 700; font-size: 19px; display: flex; gap: 9px; align-items: center; min-height: 44px; }
 .top img { width: 28px; height: 28px; }
 .head { display: flex; gap: 18px; align-items: center; padding: 8px 0 22px; }
-.head > img { width: 72px; } .head p { margin: 6px 0 0; } .head h1 a:hover, .head .links a:hover { text-decoration: underline; }
-.head .res { font-size: 21px; } .head .links a { color: var(--gold); }
+.head > img { width: 72px; } .head p { margin: 6px 0 0; } .head h1 a:hover { text-decoration: underline; }
+.head .res { font-size: 21px; }
+.head .get { margin-left: auto; flex: none; display: flex; align-items: center; min-height: 44px; padding: 6px 18px; border-radius: 6px; background: var(--raise); color: var(--gold); }
+.head .get:hover { background: var(--line); }
 .say { padding: 26px 22px; } .say p { margin: 0; }
 
 /* Timeline */
@@ -116,7 +118,7 @@ small, .soft { color: var(--soft); font-size: 15px; }
 footer { color: var(--soft); font-size: 15px; padding-block: 46px 40px; } footer p { margin: 0; max-width: 80ch; }
 
 @media (max-width: 860px) {
-  .head { align-items: flex-start; } .head > img { width: 56px; } h1 { font-size: 34px; }
+  .head { align-items: flex-start; flex-wrap: wrap; } .head > div { flex: 1 0 calc(100% - 74px); } .head .get { margin: -6px 0 0 74px; } .head > img { width: 56px; } h1 { font-size: 34px; }
   .strip { flex-direction: column; gap: 14px; padding: 12px 8px; } .acts { flex: none; } .cols .hp { height: 38px; } .cols small { font-size: 11px; }
   .over, .two { grid-template-columns: minmax(0, 1fr); } .panel { padding: 16px 14px; }
   .deck { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px 8px; }
@@ -320,7 +322,7 @@ function showHead(a, more) {
   const level = !s ? "" : ` with ${nice(s.character)}, ${s.gameMode.toLowerCase() === "dread" ? "Dread" : "Ascension " + s.ascension}`;
   document.title = `${name}: ${won ? "win" : a.result === "active" ? "run" : "loss"}${level}`;
   $("head").innerHTML = `${s ? img(s.character + "-icon", "", nice(s.character)) : ""}<div><h1><a href="/#profile=${encodeURIComponent(a.account)}" title="All of ${esc(name)}'s runs">${esc(name)}</a></h1>
-    <p class="res">${result}${esc(level)}</p><p class="soft links">${esc([when, a.version, ...more].join(" · "))}${a.result === "active" ? "" : ` · <a href="/download?run=${encodeURIComponent(a.run)}">Download</a>`}</p></div>`;
+    <p class="res">${result}${esc(level)}</p><p class="soft">${esc([when, a.version, ...more].join(" · "))}</p></div>${a.result === "active" ? "" : `<a class="get" href="/download?run=${encodeURIComponent(a.run)}">Download</a>`}`;
 }
 
 async function load() {
