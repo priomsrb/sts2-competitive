@@ -25,7 +25,9 @@ if (rest.includes("--hour")) {
 }
 
 const regions = rest[0]?.split(",") ?? ["auto"];
-const results = await Promise.allSettled(regions.map(r => shortTest(base, r)));
+const started = performance.now(), stage = {};
+const results = await Promise.allSettled(regions.map(r => shortTest(base, r, text => { stage[r] = text; })
+  .catch(e => { throw new Error(`${e.message} after ${((performance.now() - started) / 1000).toFixed(1)} s, at "${stage[r] ?? "the first request"}"`); })));
 console.log("region    object  to edge  seed  95%  after sleep  slept  rows  moves kept");
 let bad = false;
 results.forEach((r, i) => {
