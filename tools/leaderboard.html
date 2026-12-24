@@ -106,7 +106,7 @@ a.row:hover, button.row:hover { background: var(--raise); }
 .runs .row { grid-template-columns: 48px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr) auto; }
 .win { color: var(--win); } .loss { color: var(--loss); }
 .runs a { color: var(--gold); padding: 8px 2px; } .runs a:hover { text-decoration: underline; }
-.ago { text-decoration: underline dotted; text-underline-offset: 4px; cursor: help; }
+.ago { display: inline; padding: 6px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 4px; cursor: pointer; }
 .look { color: #ffb36b; cursor: help; }
 footer { color: var(--soft); font-size: 15px; padding-block: 46px 40px; }
 footer p { margin: 0 0 4px; max-width: 80ch; }
@@ -238,7 +238,7 @@ function boardName() {
   return parts.join(", ");
 }
 
-// "5 days ago", with the date and time on hover.
+// "5 days ago", with the date and time on hover, or in its place after a tap (phones have no hover).
 function agoText(at, now = Date.now() / 1000) {
   const s = Math.max(0, now - at);
   for (const [unit, size] of [["year", 365 * 86400], ["month", 30 * 86400], ["week", 7 * 86400], ["day", 86400], ["hour", 3600], ["minute", 60]]) {
@@ -247,9 +247,14 @@ function agoText(at, now = Date.now() / 1000) {
   return "just now";
 }
 function ago(at) {
-  const date = new Date(at * 1000);
-  return el("time", { class: "ago", datetime: date.toISOString(), text: agoText(at),
-    title: date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }) });
+  const date = new Date(at * 1000), exact = date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+  const time = el("time", { datetime: date.toISOString(), text: agoText(at) });
+  const button = el("button", { type: "button", class: "ago", title: exact, click: () => {
+    const showing = time.textContent === exact;
+    time.textContent = showing ? agoText(at) : exact;
+    button.title = showing ? exact : agoText(at);
+  } }, time);
+  return button;
 }
 
 function showHeader(heading, intro, character) {
