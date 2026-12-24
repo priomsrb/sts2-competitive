@@ -65,5 +65,5 @@ internal static class Updates
     }
 
     /// <summary>Open the website's Install page in the player's browser.</summary>
-    public static void OpenPage() => OS.ShellOpen(RankedMode.Address!.TrimEnd('/') + "/#install");
+    public static void OpenPage() => RankedUi.OpenPage("/#install");
 }

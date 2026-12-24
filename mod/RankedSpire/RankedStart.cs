@@ -175,6 +175,9 @@ internal static class RankedSwitch
     private static Label? _status;
     private static TextureRect? _trophy;
     private static Line2D? _strike;
+    private static Control? _updateRow;
+    private static Label? _updateText;
+    private static Button? _update, _boards, _mine;
 
     public static void Show(Control screen, bool singleplayer)
     {
@@ -182,6 +185,10 @@ internal static class RankedSwitch
         {
             _panel.Visible = singleplayer;
             SetStatus(null);
+            if (singleplayer)
+            {
+                RankedProfile.Load();
+            }
             return;
         }
         if (!singleplayer || !RankedMode.Available)
@@ -212,10 +219,23 @@ internal static class RankedSwitch
         row.AddChild(_box);
         row.AddChild(_trophy);
         row.AddChild(words);
-        panel.AddChild(row);
+        _updateText = RankedUi.Text("", 20, RankedUi.Cream);
+        _updateText.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _update = RankedUi.Button("Get it", 20, Updates.OpenPage);
+        _updateRow = Line(_updateText, _update);
+        _updateRow.Visible = false;
+        _boards = RankedUi.Button("Leaderboard", 20, () => RankedUi.OpenPage("/"));
+        _mine = RankedUi.Button("My page", 20, () => RankedUi.OpenPage("/#profile=" + RankedAccount.Fingerprint));
+        _boards.SizeFlagsHorizontal = _mine.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        var lines = new VBoxContainer();
+        lines.AddThemeConstantOverride("separation", 10);
+        lines.AddChild(_updateRow);
+        lines.AddChild(row);
+        lines.AddChild(Line(_boards, _mine));
+        panel.AddChild(lines);
         screen.AddChild(panel);
         _panel = panel;
-        // Controller: up from the characters, and back down.
+        // Controller: up from the characters to the switch, then down past the links and back.
         var characters = Traverse.Create(screen).Field("_charButtonContainer").GetValue<Control>()
             .GetChildren().OfType<NCharacterSelectButton>().ToList();
         foreach (var c in characters)
@@ -223,8 +243,37 @@ internal static class RankedSwitch
             c.FocusNeighborTop = _box.GetPath();
         }
         _box.FocusNeighborTop = _box.FocusNeighborLeft = _box.FocusNeighborRight = _box.GetPath();
-        _box.FocusNeighborBottom = characters.First(c => c.Visible).GetPath();
+        _box.FocusNeighborBottom = _boards.GetPath();
+        _boards.FocusNeighborTop = _mine.FocusNeighborTop = _box.GetPath();
+        _boards.FocusNeighborBottom = _mine.FocusNeighborBottom = characters.First(c => c.Visible).GetPath();
+        _boards.FocusNeighborLeft = _boards.GetPath();
+        _boards.FocusNeighborRight = _mine.FocusNeighborRight = _mine.GetPath();
+        _mine.FocusNeighborLeft = _boards.GetPath();
         SetStatus(null);
+        RankedProfile.Load();
+        Updates.Check(() =>
+        {
+            if (_panel != panel || !GodotObject.IsInstanceValid(panel) || !panel.IsInsideTree())
+            {
+                return;
+            }
+            _updateText.Text = $"Update available: {Updates.Newer}";
+            _updateRow.Visible = true;
+            _box.FocusNeighborTop = _update.GetPath();
+            _update.FocusNeighborBottom = _box.GetPath();
+            _update.FocusNeighborTop = _update.FocusNeighborLeft = _update.FocusNeighborRight = _update.GetPath();
+        });
+    }
+
+    private static HBoxContainer Line(params Control[] parts)
+    {
+        var line = new HBoxContainer();
+        line.AddThemeConstantOverride("separation", 10);
+        foreach (Control part in parts)
+        {
+            line.AddChild(part);
+        }
+        return line;
     }
 
     /// <summary>What is going on; null for what the switch means.</summary>
@@ -246,6 +295,9 @@ internal static class RankedSwitch
         RankedMode.Choice = !RankedMode.Choice;
         SetStatus(null);
     }
+
+    public static void PressForTest(string which) =>
+        (which switch { "leaderboard" => _boards, "my-page" => _mine, _ => _update })!.EmitSignal(BaseButton.SignalName.Pressed);
 
     public static void ToggleForTest() => _box!.EmitSignal(BaseButton.SignalName.Pressed);
 }

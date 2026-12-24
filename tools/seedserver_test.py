@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest import mock
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -607,8 +608,15 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(self.post(a, {"op": "name", "name": "  Watcher   Main "}), (200, {"name": "Watcher Main", "account": fa}))
         self.assertEqual(self.post(b, {"op": "name", "name": "Watcher Main"})[0], 200, "names can repeat")
         self.assertEqual({p["account"] for p in self.get("/players?q=watcher%20main")[1]}, {fa, seedserver.fingerprint(b.id)}, "both are found")
-        for bad in ("ab", "x" * 21, "<script>", " ", "-a b-c!"):
-            self.assertEqual(self.post(b, {"op": "name", "name": bad})[0], 400, bad)
+        for bad in ("", " ", None, "\u200b\u200e", "\u3164\u2800", "\u0301", "\ud800"):
+            self.assertEqual(self.post(b, {"op": "name", "name": bad})[0], 400, ascii(bad))
+        c = Account()
+        for given, shown in {"龙": "龙", "Дракон 🐉": "Дракон 🐉", "محمد": "محمد", "Zoe\u0308 ★ [Fan].x": "Zoë ★ [Fan].x", "<b>x</b>": "<b>x</b>",
+                             "\u202eevil\u202c": "evil", "a\u200bb\nc\u3000\u00a0d": "ab c d", "x" * 40: "x" * 32, "🐉" * 40: "🐉" * 32,
+                             "e" + "\u0316" * 50 + "f": "e" + "\u0316" * 3 + "f", "y" * 31 + " z": "y" * 31, "ที่นี่": "ที่นี่"}.items():
+            self.assertEqual(self.post(c, {"op": "name", "name": given})[1].get("name"), shown, ascii(given))
+        self.post(c, {"op": "name", "name": "Дракон 🐉"})
+        self.assertEqual([p["name"] for p in self.get("/players?q=" + urllib.parse.quote("дракон"))[1]], ["Дракон 🐉"])
         self.assertEqual(self.post(a, {"op": "name", "name": "WATCHER MAIN"})[0], 200, "own name, new case")
         self.assertEqual(self.post(a, {"op": "name", "name": "Defect Enjoyer"})[0], 200, "renamed")
         self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(b.id))[1]["name"], "Watcher Main", "only their own name changed")

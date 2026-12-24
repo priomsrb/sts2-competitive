@@ -133,7 +133,7 @@ export function profile(rows: RunRow[], names: Names, account: string, board: Bo
 
 /** Players whose name contains the text, or whose fingerprint starts with it. */
 export function find(names: Names, accounts: string[], text: string) {
-  text = text.trim().toLowerCase();
+  text = text.trim().normalize("NFC").toLowerCase();
   if (!text) return [];
   const found = [...names].map(([account, name]) => ({ account, name: name as string | null, key: name.toLowerCase() })).filter(f => f.key.includes(text))
     .sort(by(f => f.key === text ? 0 : 1, f => f.key.startsWith(text) ? 0 : 1, f => f.key, f => f.account));

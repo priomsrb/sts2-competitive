@@ -1,6 +1,18 @@
 import { createHash } from "node:crypto";
 
 export const FIRST_VERSION = "v0.111.1"; // the game version of runs registered before clients sent theirs
+/**
+ * A player's name (from Steam, so nearly anything) as it is shown: without invisible characters and ones that turn the text
+ * around, with at most 3 marks on a letter, and cut to 32 characters. Empty if nothing is left to see. tools/seedserver.py
+ * does the same.
+ */
+export function cleanName(raw: unknown): string {
+  const text = String(raw ?? "").slice(0, 400).normalize("NFC")
+    .replace(/[\t-\r\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g, " ")
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\u034f\u115f\u1160\u2800\u3164\uffa0]/gu, "")
+    .replace(/(\p{M}{3})\p{M}+/gu, "$1").replace(/ +/g, " ").replace(/^[ \p{M}]+/u, "");
+  return [...text].slice(0, 32).join("").trimEnd();
+}
 /** Whether a mod's version ("0.10.2") comes before another. One that isn't a version, or wasn't sent, comes before all. */
 export function olderMod(mod: unknown, than: string): boolean {
   const parts = (v: string) => v.split(".").map(Number);

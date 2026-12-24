@@ -94,23 +94,22 @@ internal static class RankedUi
         return button;
     }
 
-    public static void StyleEdit(LineEdit edit, int size)
+    /// <summary>Open a page of the ranked website in the player's browser (a UI test only logs it).</summary>
+    public static void OpenPage(string path)
     {
-        if (Font is { } font)
+        string url = RankedMode.Address!.TrimEnd('/') + path;
+        MegaCrit.Sts2.Core.Logging.Log.Info($"[{RankedSpireMod.Id}] ranked: opening {url}");
+        if (CommandLineHelper.GetValue("test-ui-steps") == null)
         {
-            edit.AddThemeFontOverride("font", font);
+            OS.ShellOpen(url);
         }
-        edit.AddThemeFontSizeOverride("font_size", size);
-        edit.AddThemeColorOverride("font_color", Cream);
-        edit.AddThemeStyleboxOverride("normal", Box(new Color(0.05f, 0.08f, 0.1f), Edge, 10, 4));
-        edit.AddThemeStyleboxOverride("focus", Box(Colors.Transparent, Gold, 10, 4));
     }
 }
 
 /// <summary>
 /// Testing: <c>--test-ui-screenshots=FOLDER</c> saves a picture of the game every 2 seconds, named by the time since
 /// the start; <c>--test-ui-steps=SEC:STEP,...</c> does things a player would do, at those times.
-/// Steps: singleplayer, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, edit, quit, lose, close.
+/// Steps: singleplayer, dread, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, leaderboard, my-page, get-update, quit, lose, close.
 /// </summary>
 internal static class UiTest
 {
@@ -182,6 +181,8 @@ internal static class UiTest
             case "standard":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.MainMenu.NSingleplayerSubmenu>(), "_standardButton"));
                 break;
+            case "dread": AccessTools.Method(typeof(MegaCrit.Sts2.Core.Nodes.Screens.MainMenu.NSingleplayerSubmenu), "OpenDreadScreen")
+                .Invoke(menu!.OpenSingleplayerSubmenu(), new object?[] { null }); break;
             case "embark":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>(), "_embarkButton"));
                 break;
@@ -194,7 +195,7 @@ internal static class UiTest
                 break;
             case "yes": Press(popup!.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NVerticalPopup>("VerticalPopup").YesButton); break;
             case "no": Press(popup!.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NVerticalPopup>("VerticalPopup").NoButton); break;
-            case "edit": RankedMenu.EditForTest(); break;
+            case "leaderboard" or "my-page" or "get-update": RankedSwitch.PressForTest(step); break;
             case "quit": Connection.SaveAndQuit(); break;
             // Only a loss: a flag that wins runs would be a gift to cheaters.
             case "lose":

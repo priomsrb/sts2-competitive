@@ -10,13 +10,12 @@
 //     POST /verdict            {"run", "verdict"}      with X-Admin
 //     POST /import             a run from another server, with X-Admin (tools/copyruns.py)
 import { timingSafeEqual, randomInt } from "node:crypto";
-import { archiveKey, cleanSettings, FIRST_VERSION, now, olderMod, Refused, RULES, sha256, type Answer, type Archive, type Body, type Registration } from "./common";
+import { archiveKey, cleanName, cleanSettings, FIRST_VERSION, now, olderMod, Refused, RULES, sha256, type Answer, type Archive, type Body, type Registration } from "./common";
 import { category, find, leaderboard, MIN_RUNS, profile, RANKED_MODES, type Board, type Names, type RunRow } from "./records";
 export { Run } from "./run";
 
 const SEED_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // the game's seed alphabet (SeedHelper)
 const RUN = /^[0-9A-Za-z]{1,32}$/;
-const NAME = /^[A-Za-z0-9_-][A-Za-z0-9 _-]{1,18}[A-Za-z0-9_-]$/;
 const RUN_OPS = ["seed", "status", "finish", "abandon", "save", "segment"];
 const MAX_BODY = 12 * 1024 * 1024; // a room's recording at its largest, in base64
 const ROW = "run, fingerprint, version, settings, result, abandoned, finished_at, status, warnings, proven";
@@ -160,8 +159,8 @@ async function register(env: Env, account: string, fingerprint: string, body: Bo
 }
 
 async function rename(env: Env, account: string, fingerprint: string, body: Body): Promise<unknown> {
-  const name = String(body.name ?? "").trim().split(/\s+/).join(" ");
-  if (!NAME.test(name)) throw new Refused(400, "a name is 3 to 20 letters, digits, spaces, _ or -");
+  const name = cleanName(body.name);
+  if (!name) throw new Refused(400, "nothing in that name can be shown");
   await env.DB.prepare(`INSERT INTO players (account, fingerprint, name) VALUES (?1, ?2, ?3)
     ON CONFLICT (account) DO UPDATE SET name = ?3`).bind(account, fingerprint, name).run();
   return { name, account: fingerprint };

@@ -27,7 +27,7 @@ restart the game.
 
 1. Raise `version` in `RankedSpire.json` and build. The mod sends that number with each new ranked run.
 2. `python tools/packmod.py` makes the zip and `latest.json` in `play/mod/`. Deploying the server puts them on the website.
-3. Players on an older version see "Update available" on the main menu, with a button to the Install page (`Updates.cs`).
+3. Players on an older version see "Update available" on the character select screen, with a button to the Install page (`Updates.cs`).
 4. Only if the update is major or fixes something important: set `MIN_MOD` in `server/wrangler.jsonc` (`--min-mod` for
    `tools/seedserver.py`). Older versions then can't start ranked runs. Runs in progress can always be finished.
 
@@ -35,9 +35,10 @@ Builds from before 25 December 2026 don't send a version or show the notice; any
 
 ## Names
 
-An account without a name gets the player's Steam name, made to fit the server's rules (`DefaultName.cs`;
-`--test-steam-name=NAME` to test it). It is set when the main menu first loads their record. Several players can have the
-same name; the account is what counts.
+Players go by their Steam name and can't pick another one (`SteamName.cs`; `--test-steam-name=NAME` to test it). The mod
+sends it once each time the game starts, if the server has another one. Without Steam an account keeps its name, or is
+called Test. Nearly anything goes in a name: the server only takes out what can't be shown (`cleanName` in
+`server/src/common.ts`). Several players can have the same name; the account is what counts.
 
 ## Output
 

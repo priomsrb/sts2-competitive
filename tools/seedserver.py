@@ -49,8 +49,8 @@ only if the replay itself ends in one. Missing or damaged files fail the run. On
 
     POST /name      {"op": "name", "name": "<display name>"}          -> {"name": ..., "account": "<fingerprint>"}
 
-A display name is 3 to 20 letters, digits, spaces, _ or -, and can be changed. Several players can have the same one. Boards show it
-next to the account's fingerprint, the part nobody can fake.
+The name is the player's Steam name, sent by the mod. Nearly anything goes: invisible characters are taken out and it is cut to
+32 characters. Several players can have the same one; the account is what nobody can fake.
 
     GET /                       -> the leaderboard page (tools/leaderboard.html)
     GET /run?run=SEED           -> one run's page (tools/run.html): its floors, fights, deck and relics
@@ -93,6 +93,7 @@ import shutil
 import struct
 import threading
 import time
+import unicodedata
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -107,6 +108,23 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 FIRST_VERSION = "v0.111.1"  # the game version of runs registered before clients sent theirs
+
+
+def clean_name(raw) -> str:
+    """A player's name (from Steam, so nearly anything) as it is shown: without invisible characters and ones that turn the
+    text around, with at most 3 marks on a letter, and cut to 32 characters. Empty if nothing is left to see."""
+    text = unicodedata.normalize("NFC", str(raw if raw is not None else "")[:400])
+    text = re.sub("[\t-\r\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]", " ", text)
+    kept, marks = [], 0
+    for c in text:
+        kind = unicodedata.category(c)
+        if kind in ("Cc", "Cf", "Cs", "Co") or c in "\u034f\u115f\u1160\u2800\u3164\uffa0":
+            continue
+        marks = marks + 1 if kind[0] == "M" else 0
+        if marks > 3 or (not kept or kept[-1] == " ") and c == " " or kind[0] == "M" and not kept:
+            continue
+        kept.append(c)
+    return "".join(kept[:32]).rstrip(" ")
 
 
 def older_mod(mod, than: str) -> bool:
@@ -260,9 +278,9 @@ class Store:
                 return {"run": run, "commitment": hashlib.sha256(self.run_secret(run).encode()).hexdigest(),
                         "rules": RULES}
             if op == "name":
-                name = " ".join(str(body.get("name", "")).split())
-                if not NAME.fullmatch(name):
-                    raise RequestError(400, "a name is 3 to 20 letters, digits, spaces, _ or -")
+                name = clean_name(body.get("name"))
+                if not name:
+                    raise RequestError(400, "nothing in that name can be shown")
                 self._record({"type": "name", "account": account, "name": name})
                 return {"name": name, "account": fingerprint(account)}
             run = str(body.get("run", ""))
@@ -591,7 +609,7 @@ class Records:
 
     def find(self, text: str, limit: int = 8) -> list[dict]:
         """Players whose name contains the text, or whose fingerprint starts with it."""
-        text = text.strip().lower()
+        text = unicodedata.normalize("NFC", text.strip()).lower()
         if not text:
             return []
         with self.store.lock:
@@ -634,7 +652,6 @@ class Records:
                              "download": f"/download?run={o['run']}"} for o in reversed(runs)]}
 
 
-NAME = re.compile(r"[A-Za-z0-9_\-]([A-Za-z0-9 _\-]{1,18})[A-Za-z0-9_\-]")
 WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
 SEGMENT_NAME = re.compile(r"\d{3}_(act\d_floor\d\d|end)\.mcr")
 # An honest run has some 60 rooms, and one more for each quit. Each takes the verifier's time (about 5 s for an honest
