@@ -159,7 +159,7 @@ const $ = (id) => document.getElementById(id);
 const NAMES = { IRONCLAD: "Ironclad", SILENT: "Silent", DEFECT: "Defect", NECROBINDER: "Necrobinder", REGENT: "Regent", FOOL: "Fool" };
 const KEYS = ["character", "level", "version"]; // level: an ascension, or "dread"
 // What each page shows until the visitor picks something. Only other choices go into the address.
-const BOARD = { character: "", level: "dread", version: "" };
+const BOARD = { character: "", level: "", version: "" };  // what the leaderboard opens on; "dread" once there are enough runs
 const PLAYER = { character: "", level: "", version: "" };
 const SHORT = 10;
 let state = { ...BOARD, account: null }, asked = 0;
