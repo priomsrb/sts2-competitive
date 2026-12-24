@@ -614,7 +614,11 @@ class SeedServerTest(unittest.TestCase):
         self.play(a, "win", "verified")
         self.assertEqual(self.get("/leaderboard?min_runs=1")[1]["winRate"][0]["name"], "Defect Enjoyer")
         self.restart()  # it keeps names
-        self.assertEqual(self.get("/profile?account=" + fa)[1]["name"], "Defect Enjoyer")
+        profile = self.get("/profile?account=" + fa)[1]
+        self.assertEqual(profile["name"], "Defect Enjoyer")
+        self.assertEqual(self.post(a, {"op": "name", "name": "Third Name"})[0], 200)
+        self.assertEqual(self.get("/about?run=" + profile["history"][0]["run"])[1]["name"], "Third Name", "past runs get the new name")
+        self.assertEqual(self.get("/leaderboard?min_runs=1")[1]["winRate"][0]["name"], "Third Name")
 
     def test_run_page(self):
         a = Account()

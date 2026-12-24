@@ -33,6 +33,11 @@ restart the game.
 
 Builds from before 25 December 2026 don't send a version or show the notice; any `MIN_MOD` turns them away.
 
+## Names
+
+An account without a name gets the player's Steam name, made to fit the server's rules and with a number added if it is
+taken (`DefaultName.cs`; `--test-steam-name=NAME` to test it). It is set when the main menu first loads their record.
+
 ## Output
 
 Under the game's profile folder (`%APPDATA%\SlayTheSpire2\<platform>\<user id>\profileN\replays\`):

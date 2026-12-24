@@ -96,6 +96,10 @@ internal static class RankedProfile
                     JustEnded = null;
                 }
                 RankedMenu.FillCard();
+                if (data is { Name: null })
+                {
+                    DefaultName.Give();
+                }
             }).CallDeferred();
         });
     }

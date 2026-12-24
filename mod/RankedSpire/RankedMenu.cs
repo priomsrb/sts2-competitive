@@ -313,6 +313,7 @@ internal static class RankedMenu
         _editRow!.Visible = on;
         if (on)
         {
+            DefaultName.Stop();
             _nameEdit!.Text = RankedProfile.Latest?.Name ?? "";
             _nameEdit.GrabFocus();
             SetStatus($"3 to 20 letters, digits, spaces, _ or -. Each game profile has its own ranked name and record. Account {RankedAccount.Fingerprint}");
@@ -366,6 +367,7 @@ internal static class RankedMenu
 
     private static void SaveName(string name)
     {
+        DefaultName.Stop();
         SetStatus("Saving…");
         Task.Run(async () =>
         {
