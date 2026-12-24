@@ -109,7 +109,7 @@ internal static class RankedUi
 /// <summary>
 /// Testing: <c>--test-ui-screenshots=FOLDER</c> saves a picture of the game every 2 seconds, named by the time since
 /// the start; <c>--test-ui-steps=SEC:STEP,...</c> does things a player would do, at those times.
-/// Steps: singleplayer, dread, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, leaderboard, my-page, get-update, quit, lose, close.
+/// Steps: singleplayer, dread, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, my-stats, get-update, quit, lose, close.
 /// </summary>
 internal static class UiTest
 {
@@ -195,7 +195,7 @@ internal static class UiTest
                 break;
             case "yes": Press(popup!.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NVerticalPopup>("VerticalPopup").YesButton); break;
             case "no": Press(popup!.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NVerticalPopup>("VerticalPopup").NoButton); break;
-            case "leaderboard" or "my-page" or "get-update": RankedSwitch.PressForTest(step); break;
+            case "my-stats" or "get-update": RankedSwitch.PressForTest(step); break;
             case "quit": Connection.SaveAndQuit(); break;
             // Only a loss: a flag that wins runs would be a gift to cheaters.
             case "lose":

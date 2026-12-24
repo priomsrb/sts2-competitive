@@ -177,7 +177,7 @@ internal static class RankedSwitch
     private static Line2D? _strike;
     private static Control? _updateRow;
     private static Label? _updateText;
-    private static Button? _update, _boards, _mine;
+    private static Button? _update, _stats;
 
     public static void Show(Control screen, bool singleplayer)
     {
@@ -224,18 +224,16 @@ internal static class RankedSwitch
         _update = RankedUi.Button("Get it", 20, Updates.OpenPage);
         _updateRow = Line(_updateText, _update);
         _updateRow.Visible = false;
-        _boards = RankedUi.Button("Leaderboard", 20, () => RankedUi.OpenPage("/"));
-        _mine = RankedUi.Button("My page", 20, () => RankedUi.OpenPage("/#profile=" + RankedAccount.Fingerprint));
-        _boards.SizeFlagsHorizontal = _mine.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _stats = RankedUi.Button("My stats", 20, () => RankedUi.OpenPage("/#profile=" + RankedAccount.Fingerprint));
         var lines = new VBoxContainer();
         lines.AddThemeConstantOverride("separation", 10);
         lines.AddChild(_updateRow);
         lines.AddChild(row);
-        lines.AddChild(Line(_boards, _mine));
+        lines.AddChild(_stats);
         panel.AddChild(lines);
         screen.AddChild(panel);
         _panel = panel;
-        // Controller: up from the characters to the switch, then down past the links and back.
+        // Controller: up from the characters to the switch, then down past My stats and back.
         var characters = Traverse.Create(screen).Field("_charButtonContainer").GetValue<Control>()
             .GetChildren().OfType<NCharacterSelectButton>().ToList();
         foreach (var c in characters)
@@ -243,12 +241,10 @@ internal static class RankedSwitch
             c.FocusNeighborTop = _box.GetPath();
         }
         _box.FocusNeighborTop = _box.FocusNeighborLeft = _box.FocusNeighborRight = _box.GetPath();
-        _box.FocusNeighborBottom = _boards.GetPath();
-        _boards.FocusNeighborTop = _mine.FocusNeighborTop = _box.GetPath();
-        _boards.FocusNeighborBottom = _mine.FocusNeighborBottom = characters.First(c => c.Visible).GetPath();
-        _boards.FocusNeighborLeft = _boards.GetPath();
-        _boards.FocusNeighborRight = _mine.FocusNeighborRight = _mine.GetPath();
-        _mine.FocusNeighborLeft = _boards.GetPath();
+        _box.FocusNeighborBottom = _stats.GetPath();
+        _stats.FocusNeighborTop = _box.GetPath();
+        _stats.FocusNeighborBottom = characters.First(c => c.Visible).GetPath();
+        _stats.FocusNeighborLeft = _stats.FocusNeighborRight = _stats.GetPath();
         SetStatus(null);
         RankedProfile.Load();
         Updates.Check(() =>
@@ -297,7 +293,7 @@ internal static class RankedSwitch
     }
 
     public static void PressForTest(string which) =>
-        (which switch { "leaderboard" => _boards, "my-page" => _mine, _ => _update })!.EmitSignal(BaseButton.SignalName.Pressed);
+        (which == "my-stats" ? _stats : _update)!.EmitSignal(BaseButton.SignalName.Pressed);
 
     public static void ToggleForTest() => _box!.EmitSignal(BaseButton.SignalName.Pressed);
 }
