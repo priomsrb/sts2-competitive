@@ -67,7 +67,7 @@ internal static class WriteReplayPatch
 
     private static void Archive(RunManager runManager, bool stopRecording)
     {
-        if (runManager.NetService?.Type != NetGameType.Singleplayer)
+        if (RankedMode.CasualRun || runManager.NetService?.Type != NetGameType.Singleplayer)
         {
             return;
         }
