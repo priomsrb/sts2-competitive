@@ -7,10 +7,10 @@ reaches your Steam account, your Steam Cloud saves or your installed game. The f
 copies of your settings and your modded progress (unlocks, ascensions); your own files are only read. Your ranked
 account key lives in that profile too (play/appdata/SlayTheSpire2/default/1/ranked/account.pem), so keep play/.
 
-It plays on the server on Cloudflare (server/README.md). Wins there count once this has checked them, on any PC:
+It plays on the server on Cloudflare (server/README.md). Runs there count at once, unchecked. To check them:
 
-    python tools/checkruns.py https://sts2-ranked.vimonline.workers.dev --admin-token-file play/cloud/admin.txt
-                              --game game-ref/v0.115.0/SlayTheSpire2.exe
+    python tools/checkruns.py https://sts2-ranked.priomsrb.workers.dev --admin-token-file play/cloud/admin.txt
+                              --game game-ref/v0.115.0/SlayTheSpire2.exe --once
 
 --server http://127.0.0.1:8770 plays on tools/seedserver.py on this PC instead (start that first).
 
@@ -51,7 +51,7 @@ def seed_profile(appdata: Path) -> None:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--server", default="https://sts2-ranked.vimonline.workers.dev")
+    p.add_argument("--server", default="https://sts2-ranked.priomsrb.workers.dev")
     p.add_argument("--game", type=Path, default=ROOT / "game-ref" / "v0.115.0" / "SlayTheSpire2.exe")
     p.add_argument("--home", type=Path, default=ROOT / "play", help="folder for the profile and the server's files")
     p.add_argument("--game-arg", action="append", default=[], metavar="ARG")

@@ -238,11 +238,12 @@ internal static class RankedMenu
         _boards.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
         lines.AddChild(_boards);
         card.AddChild(lines);
-        // A run being checked or sent settles while the menu is open: ask again now and then.
-        var again = new Timer { WaitTime = 10, Autostart = true };
+        // What was still being sent arrives while the menu is open: ask again now and then, sooner if a run just ended.
+        var again = new Timer { WaitTime = 2, Autostart = true };
+        int ticks = 0;
         again.Timeout += () =>
         {
-            if (card.IsVisibleInTree())
+            if (card.IsVisibleInTree() && (++ticks % 5 == 0 || RankedProfile.JustEnded != null))
             {
                 RankedProfile.Load();
             }
@@ -274,19 +275,23 @@ internal static class RankedMenu
             _record!.Text = $"{board.Wins} W, {board.Losses} L";
             _streak!.Text = board.Best > board.Streak ? $"{board.Streak} (best {board.Best})" : $"{board.Streak}";
         }
-        var (text, color) = Outbox.PendingCount > 0 ? ("Uploading…", RankedUi.Gold) : p?.Last switch
+        string? last = RankedProfile.JustEnded ?? (Outbox.PendingCount > 0 ? "uploading" : p?.Last);
+        var (text, color) = last switch
         {
-            "checking" => ("Checking…", RankedUi.Gold),
+            "uploading" => ("Uploading…", RankedUi.Gold),
             "win" => ("Win", RankedUi.Gold),
             "loss" => ("Loss", RankedUi.Cream),
             "abandoned" => ("Abandoned, a loss", RankedUi.Cream),
             "failed" => ("Didn't pass the check, a loss", RankedUi.Red),
-            "error" => ("Couldn't be checked yet", RankedUi.Red),
             _ => ("None", RankedUi.Dim),
         };
-        _last!.Text = text;
+        if (_last!.Text != text)
+        {
+            Log.Info($"[{ReplayRecorderMod.Id}] ranked menu: last run: {text} ({board?.Wins} W, {board?.Losses} L, {Outbox.PendingCount} upload(s) waiting)");
+        }
+        _last.Text = text;
         _last.AddThemeColorOverride("font_color", color);
-        ((Control)_last.GetParent()).Visible = p?.Last != null || Outbox.PendingCount > 0;
+        ((Control)_last.GetParent()).Visible = last != null;
     }
 
     private static void Editing(bool on)

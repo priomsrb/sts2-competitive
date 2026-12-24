@@ -99,7 +99,7 @@ internal static class RankedUi
 /// <summary>
 /// Testing: <c>--test-ui-screenshots=FOLDER</c> saves a picture of the game every 2 seconds, named by the time since
 /// the start; <c>--test-ui-steps=SEC:STEP,...</c> does things a player would do, at those times.
-/// Steps: singleplayer, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, edit, quit, close.
+/// Steps: singleplayer, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, edit, quit, lose, close.
 /// </summary>
 internal static class UiTest
 {
@@ -185,6 +185,11 @@ internal static class UiTest
             case "no": Press(popup!.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NVerticalPopup>("VerticalPopup").NoButton); break;
             case "edit": RankedMenu.EditForTest(); break;
             case "quit": Connection.SaveAndQuit(); break;
+            // Only a loss: a flag that wins runs would be a gift to cheaters.
+            case "lose":
+                MegaCrit.Sts2.Core.Runs.RunManager.Instance.OnEnded(false);
+                _ = NGame.Instance.ReturnToMainMenu();
+                break;
             case "freeze": Connection.WaitFrozen(System.Threading.Tasks.Task.Delay(12000)); break;
             case "close": NGame.Instance.Quit(); break;
             default: throw new ArgumentException("unknown step");

@@ -156,7 +156,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--log")
     ap.add_argument("--archive")
-    ap.add_argument("--server", default="https://sts2-ranked.vimonline.workers.dev")
+    ap.add_argument("--server", default="https://sts2-ranked.priomsrb.workers.dev")
     ap.add_argument("--appdata", help="follow a game run with this APPDATA (a private profile) instead of yours")
     ap.add_argument("--seed-log", default=str(Path(__file__).resolve().parent.parent / "play" / "server" / "seeds.jsonl"))
     args = ap.parse_args()

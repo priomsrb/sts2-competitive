@@ -1,6 +1,5 @@
-// Records, streaks and boards from finished runs. A win counts only once verified; every other finished run (a loss,
-// abandoned, failed verification) is a loss. A claimed win still being verified counts for nothing yet; a claimed loss counts
-// at once, as nothing the verifier finds could make it anything else.
+// Records, streaks and boards from finished runs. A run counts as soon as it is finished, as what the player's game said it
+// was: nobody checks runs for now, but anyone can download them and will be able to. A win that fails a check is a loss.
 import type { Settings } from "./common";
 
 // Daily runs are Mega Crit's own competition: everyone plays the same seed, which ranked play would change.
@@ -11,6 +10,7 @@ const FULL_BOARD = 10; // with fewer ranked players than this, players with fewe
 type Category = { character?: string; ascension?: number; mode: string; version?: string };
 export type Board = Partial<Record<"character" | "ascension" | "mode" | "version", string>>;
 type Outcome = { run: string; account: string; at: number; outcome: "win" | "loss"; verdict: string; warnings: string[]; category: Category | null };
+const UNCHECKED = ["pending", "verifying", "error"];
 export type RunRow = {
   run: string; fingerprint: string; version: string; settings: string | null; result: string | null; abandoned: number;
   finished_at: number | null; status: string | null; warnings: string | null; proven: string | null;
@@ -44,9 +44,10 @@ function outcomes(rows: RunRow[]): Outcome[] {
     const status = r.status ?? "pending";
     // Runs registered before settings were sent have only what the verifier proved, once it is done.
     const settings: Settings | null = r.settings ? { ...JSON.parse(r.settings), version: r.version } : r.proven ? JSON.parse(r.proven) : null;
-    if (["pending", "verifying", "error"].includes(status) && (r.result === "win" || !r.settings)) continue;
+    if (UNCHECKED.includes(status) && !r.settings) continue;
+    const win = r.result === "win" && (status === "verified" || UNCHECKED.includes(status));
     const warnings: { room: string | null; text: string }[] = r.warnings ? JSON.parse(r.warnings) : [];
-    out.push({ run: r.run, account: r.fingerprint, at: r.finished_at ?? 0, outcome: status === "verified" && r.result === "win" ? "win" : "loss",
+    out.push({ run: r.run, account: r.fingerprint, at: r.finished_at ?? 0, outcome: win ? "win" : "loss",
       verdict: status, warnings: warnings.map(w => `${w.room || "run"}: ${w.text}`), category: settings && category(settings) });
   }
   return out.sort(by(o => o.at));
@@ -118,8 +119,7 @@ export function profile(rows: RunRow[], names: Names, account: string, board: Bo
   let last: string | null = null;
   if (finished.length) {
     const r = finished.reduce((a, b) => by<RunRow>(x => x.finished_at ?? 0, x => x.run)(a, b) >= 0 ? a : b), status = r.status ?? "pending";
-    last = r.abandoned ? "abandoned" : ["pending", "verifying"].includes(status) ? "checking" : status === "error" ? "error"
-      : r.result === "loss" && status === "verified" ? "loss" : status === "verified" ? "win" : "failed";
+    last = r.abandoned ? "abandoned" : status === "verified" || UNCHECKED.includes(status) ? r.result : "failed";
   }
   return { account, name: names.get(account) ?? null, overall: tally(runs), last,
     byAscension: Object.fromEntries(ascensions.map(a => [a, tally(runs.filter(o => matches(o.category, { ascension: a, mode: "standard" })))])),
@@ -127,7 +127,8 @@ export function profile(rows: RunRow[], names: Names, account: string, board: Bo
     boards: Object.fromEntries([...boards].sort(by(([n]) => n)).map(([n, c]) => [n, tally(runs.filter(o => matches(o.category, c)))])),
     view: view(account, board, all, names), inProgress: mine.filter(r => r.result === null).map(r => r.run),
     beingVerified: finished.filter(r => !counted.has(r.run)).map(r => r.run),
-    history: runs.map(o => ({ ...o, log: `/log?run=${o.run}`, secret: `/secret?run=${o.run}`, verdictUrl: `/verdict?run=${o.run}` })).reverse() };
+    history: runs.map(o => ({ ...o, log: `/log?run=${o.run}`, secret: `/secret?run=${o.run}`, verdictUrl: `/verdict?run=${o.run}`,
+      download: `/download?run=${o.run}` })).reverse() };
 }
 
 /** Players whose name contains the text, or whose fingerprint starts with it. */

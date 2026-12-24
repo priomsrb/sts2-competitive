@@ -78,6 +78,7 @@ Everything is kept in the log file, so restarting the server keeps it.
 """
 import argparse
 import base64
+import gzip
 import queue
 import re
 import subprocess
@@ -141,6 +142,15 @@ class Store:
             for line in log.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     self._apply(json.loads(line))
+
+    def archive(self, run: str) -> dict:
+        """A run's file, as server/ keeps it (Archive in server/src/common.ts): all anyone needs to check it."""
+        segments: dict[str, dict] = {}
+        for f in sorted((self.files / run / "segments").glob("*")):
+            segments.setdefault(f.name.split(".mcr")[0] + ".mcr", {})[f.name] = base64.b64encode(f.read_bytes()).decode()
+        save = self.saves / f"{run}.json"
+        return {"run": run, "secret": self.run_secret(run), "log": [{"type": "seed", **e} for e in self.entries(run)], "segments": segments,
+                "save": json.loads(save.read_text(encoding="utf-8")) if save.exists() else None}
 
     def run_secret(self, run: str) -> str:
         if secret := self.runs.get(run, {}).get("secret"):  # a run copied from another server
@@ -471,9 +481,10 @@ FULL_BOARD = 10  # with fewer players ranked by win rate than this, players with
 
 
 class Records:
-    """Records, streaks and boards from finished runs. A win counts only once verified; every other finished run
-    (a loss, abandoned, failed verification) is a loss. A claimed win still being verified counts for nothing yet; a
-    claimed loss counts at once, as nothing the verifier finds could make it anything else."""
+    """Records, streaks and boards from finished runs. A run counts as soon as it is finished, as what the
+    player's game said it was. A win that fails a check is a loss."""
+
+    UNCHECKED = ("pending", "verifying", "error")
 
     def __init__(self, store: Store):
         self.store = store
@@ -487,9 +498,9 @@ class Records:
             status = verdict["status"]
             # Runs registered before settings were sent have only what the verifier proved, once it is done.
             settings = {**r["settings"], "version": r["version"]} if r.get("settings") else verdict.get("settings")
-            if status in ("pending", "verifying", "error") and (r["result"] == "win" or not r.get("settings")):
+            if status in self.UNCHECKED and not r.get("settings"):
                 continue
-            win = status == "verified" and r["result"] == "win"
+            win = r["result"] == "win" and status in ("verified", *self.UNCHECKED)
             out.append({"run": run, "account": fingerprint(r["account"]), "at": r.get("finished_at", 0),
                         "outcome": "win" if win else "loss", "verdict": status, "warnings": [f"{w['room'] or 'run'}: {w['text']}" for w in verdict.get("warnings", [])],
                         "category": category(settings) if settings else None})
@@ -587,9 +598,7 @@ class Records:
         if finished:
             _, run, r = max(finished, key=lambda f: f[:2])
             status = self.store.verdict(run)["status"]
-            last = "abandoned" if r.get("abandoned") else "checking" if status in ("pending", "verifying") else \
-                "error" if status == "error" else "loss" if r["result"] == "loss" and status == "verified" else \
-                "win" if status == "verified" else "failed"
+            last = "abandoned" if r.get("abandoned") else r["result"] if status in ("verified", *self.UNCHECKED) else "failed"
         return {"account": account, "name": self.store.names.get(account), "overall": self.tally(runs), "last": last,
                 "byAscension": {str(a): self.tally([o for o in runs if matches(o["category"], {
                     "ascension": a, "mode": "standard"})]) for a in ascensions},
@@ -599,7 +608,8 @@ class Records:
                            for name, c in sorted(boards.items())},
                 "view": self.view(account, board, outcomes), "inProgress": active, "beingVerified": pending,
                 "history": [{**o, "log": f"/log?run={o['run']}", "secret": f"/secret?run={o['run']}",
-                             "verdictUrl": f"/verdict?run={o['run']}"} for o in reversed(runs)]}
+                             "verdictUrl": f"/verdict?run={o['run']}",
+                             "download": f"/download?run={o['run']}"} for o in reversed(runs)]}
 
 
 NAME = re.compile(r"[A-Za-z0-9_\-]([A-Za-z0-9 _\-]{1,18})[A-Za-z0-9_\-]")
@@ -871,6 +881,19 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
             run = query.get("run", [""])[0]
             if url.path == "/runs":
                 return self._send(200, store.summary())
+            if url.path == "/download":
+                if run not in store.runs:
+                    return self._send(404, {"error": "no such run"})
+                if store.runs[run]["result"] is None:
+                    return self._send(403, {"error": "a run can be downloaded once it is finished"})
+                data = gzip.compress(json.dumps(store.archive(run)).encode())
+                self.send_response(200)
+                self.send_header("Content-Type", "application/gzip")
+                self.send_header("Content-Disposition", f'attachment; filename="{run}.json.gz"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if url.path in ("/", "/index.html"):
                 page = Path(__file__).with_name("leaderboard.html").read_bytes()
                 self.send_response(200)

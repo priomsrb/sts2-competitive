@@ -7,6 +7,9 @@ v0.115.0.
 - 🟡 blocked by design, or tested only in part; the note says what is missing
 - ❌ still open
 
+**Runs aren't checked for now** (since 24 December 2026): they count as soon as they finish, and can be downloaded. Whatever below
+is caught by replaying a run is only caught once someone checks it.
+
 "Cheat check" is `python tools/cheatcheck.py --game EXE --out DIR`: bots really cheat, and it fails unless each is caught.
 "Server tests" is `python tools/seedserver_test.py`, and `python tools/cloudserver_test.py` for the server in `server/`. "By hand" means tried once, so a later change could break it unnoticed.
 

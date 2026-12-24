@@ -14,8 +14,12 @@ mod works with either.
 When a run ends, its object writes the file to R2, then the result to D1, and only then deletes its own copy. If any of that
 fails, an alarm tries again until it works.
 
-**It doesn't check runs**, as that takes the game. `tools/checkruns.py` does, on any PC with a pinned copy of it: it fetches the
-finished runs, checks them and sends the verdicts with the admin token. A win counts once it is verified.
+**Nobody checks runs for now** (since 24 December 2026). A run counts as soon as it is finished, as what the player's game said it
+was, and anyone can download it from the player's page. The file holds all that's needed to check it later. The plan is a tool
+players can run on a downloaded file.
+
+Checking takes the game. `tools/checkruns.py` does it on a PC with a pinned copy: it fetches the finished runs without a verdict,
+checks them and sends the verdicts with the admin token. A win that fails becomes a loss.
 
 ## On this PC
 
@@ -31,14 +35,14 @@ Other tools for it: `tools/copyruns.py` copies the runs of a `seedserver.py`, th
 
 ## On Cloudflare
 
-Live since 24 December 2026 at https://sts2-ranked.vimonline.workers.dev, on the free plan. To update it, run the tests, then:
+Live since 24 December 2026 at https://sts2-ranked.priomsrb.workers.dev, on the free plan. To update it, run the tests, then:
 
     npm exec -c "wrangler d1 migrations apply DB --remote"      # only after adding a migration
     npm run deploy
 
-The admin token is `play/cloud/admin.txt` on the PC that deployed it (not in git). Finished runs are checked by leaving this running:
+The admin token is `play/cloud/admin.txt` on the PC that deployed it (not in git). To check every finished run so far:
 
-    python tools/checkruns.py https://sts2-ranked.vimonline.workers.dev --admin-token-file play/cloud/admin.txt --game game-ref/v0.115.0/SlayTheSpire2.exe
+    python tools/checkruns.py https://sts2-ranked.priomsrb.workers.dev --admin-token-file play/cloud/admin.txt --game game-ref/v0.115.0/SlayTheSpire2.exe --once
 
 A new seed takes 48 ms (95% under 60 ms); 15 ms of that is saving it. For its first minutes a new address
 sometimes answers with Cloudflare's own 404 page ("error code: 1042"); the mod tries again.

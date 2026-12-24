@@ -326,7 +326,7 @@ class SeedServerTest(unittest.TestCase):
 
     @python_only
     def test_a_loss_cant_be_kept_from_being_checked(self):
-        """A run claimed as won counts for nothing until it is checked: what makes checking it endless fails it."""
+        """What makes checking a run endless fails it."""
         def claim(rooms: list[str]) -> tuple[str, dict]:
             run, segments = self.finished_run(Account(), "win", True)
             for f in segments.iterdir():
@@ -489,7 +489,7 @@ class SeedServerTest(unittest.TestCase):
         self.play(a, "loss", "abandoned", ascension=None, abandon=True)  # unproven: a loss on every board
         self.play(a, "win", "verified")
         self.play(a, "win", "verified", ascension=5)     # another board
-        self.play(a, "win", None)                         # still being verified: not counted
+        self.play(a, "win", None)                         # not checked: counts as it was claimed
         # b: 3 wins in 3 runs at A10; c: 9 wins, 1 loss at A10
         for _ in range(3):
             self.play(b, "win", "verified")
@@ -498,15 +498,15 @@ class SeedServerTest(unittest.TestCase):
 
         a10 = self.get("/leaderboard?ascension=10&mode=standard&min_runs=3")[1]
         rows = {r["account"]: r for r in a10["bestStreak"]}
-        self.assertEqual((rows[fa]["wins"], rows[fa]["losses"]), (6, 2))
-        self.assertEqual((rows[fa]["bestStreak"], rows[fa]["currentStreak"]), (3, 1))
+        self.assertEqual((rows[fa]["wins"], rows[fa]["losses"]), (7, 2))
+        self.assertEqual((rows[fa]["bestStreak"], rows[fa]["currentStreak"]), (3, 2))
         self.assertEqual([r["bestStreak"] for r in a10["bestStreak"]], [9, 3, 3], "longest streak first (c, then a and b)")
-        self.assertEqual([r["winRate"] for r in a10["winRate"]], [1.0, 0.9, 0.75], "highest win rate first (b, c, a)")
+        self.assertEqual([r["winRate"] for r in a10["winRate"]], [1.0, 0.9, 0.7778], "highest win rate first (b, c, a)")
         self.assertEqual([r["account"] for r in a10["bestStreak"]][1:], [fa, seedserver.fingerprint(b.id)],
                          "of two equal streaks, the one reached first")
         self.assertEqual([r["runs"] for r in self.get("/leaderboard?ascension=10")[1]["winRate"]], [10], "ten runs to be ranked")
         short = self.get("/leaderboard?ascension=10")[1]["fewerRuns"]
-        self.assertEqual([(r["wins"], r["runs"]) for r in short], [(3, 3), (6, 8)], "the rest fill a short board, best first")
+        self.assertEqual([(r["wins"], r["runs"]) for r in short], [(3, 3), (7, 9)], "the rest fill a short board, best first")
         for full, listed in ((2, 1), (1, 0)) if self.store else ():
             with mock.patch.object(seedserver, "FULL_BOARD", full):
                 self.assertEqual(len(self.get("/leaderboard?ascension=10")[1]["fewerRuns"]), listed, "only up to a full board")
@@ -518,13 +518,13 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual(sorted(r["account"] for r in silent), sorted([seedserver.fingerprint(c.id), fa]))
 
         profile = self.get("/profile?account=" + fa)[1]
-        self.assertEqual((profile["overall"]["wins"], profile["overall"]["losses"]), (7, 2))
-        self.assertEqual(len(profile["beingVerified"]), 1)
+        self.assertEqual((profile["overall"]["wins"], profile["overall"]["losses"]), (8, 2))
+        self.assertEqual((profile["beingVerified"], profile["history"][0]["verdict"]), ([], "pending"))
         self.assertEqual(profile["boards"]["IRONCLAD A10 standard v0.111.1"]["bestStreak"], 3)
         self.assertEqual(profile["history"][0]["outcome"], "win", "newest first")
         self.assertEqual({k: (v["wins"], v["losses"], v["currentStreak"]) for k, v in profile["byAscension"].items()},
-                         {"5": (1, 1, 1), "10": (6, 2, 1)})
-        self.assertEqual(profile["last"], "checking")
+                         {"5": (1, 1, 1), "10": (7, 2, 2)})
+        self.assertEqual(profile["last"], "win")
         self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(c.id))[1]["last"], "loss")
         self.play(a, "win", "failed")
         self.assertEqual(self.get("/profile?account=" + fa)[1]["last"], "failed")

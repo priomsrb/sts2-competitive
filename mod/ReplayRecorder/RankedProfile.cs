@@ -18,7 +18,7 @@ internal static class RankedProfile
         public string Name => Dread ? "Dread" : $"ascension {Ascension}";
     }
 
-    /// <param name="Last">The newest finished run: checking, win, loss, abandoned, failed or error; null if none.</param>
+    /// <param name="Last">The newest finished run: win, loss, abandoned or failed (a check); null if none.</param>
     public sealed record Data(string? Name, List<Board> Boards, string? Last)
     {
         /// <summary>The board to show: Dread once played, then ascension 10, else the highest played.</summary>
@@ -27,6 +27,8 @@ internal static class RankedProfile
 
     public static Data? Latest;
     public static bool Unreachable;
+    /// <summary>How the run that just ended here went (win, loss or abandoned), until the server's record has it too.</summary>
+    public static string? JustEnded;
     private static bool _loading;
     private static int _generation;
 
@@ -36,6 +38,7 @@ internal static class RankedProfile
         _generation++;
         _loading = false;
         Latest = null;
+        JustEnded = null;
         Unreachable = false;
     }
 
@@ -56,6 +59,7 @@ internal static class RankedProfile
         }
         _loading = true;
         int generation = _generation;
+        bool allSent = Outbox.PendingCount == 0;
         string url = RankedMode.Address!.TrimEnd('/') + "/profile?account=" + RankedAccount.Fingerprint;
         Task.Run(async () =>
         {
@@ -87,6 +91,10 @@ internal static class RankedProfile
                 _loading = false;
                 Unreachable = data == null;
                 Latest = data ?? Latest;
+                if (data != null && allSent)
+                {
+                    JustEnded = null;
+                }
                 RankedMenu.FillCard();
             }).CallDeferred();
         });

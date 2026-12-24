@@ -66,6 +66,11 @@ internal static class Outbox
             File.WriteAllBytes(path + ".tmp", raw);
             File.Move(path + ".tmp", path);
         }
+        if (op is "finish" or "abandon")
+        {
+            using JsonDocument ended = JsonDocument.Parse(raw);
+            RankedProfile.JustEnded = op == "abandon" ? "abandoned" : ended.RootElement.GetProperty("result").GetString();
+        }
         Kick(account);
     }
 

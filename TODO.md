@@ -19,6 +19,12 @@ Known before: weak fights and each act's encounter pool are fixed at run start.
 Accepted on 24 December 2026: a run left open for good never counts as a loss (see "Not trying to stop" in the checklist). If
 records frozen that way ever crowd the top of the board, show there that a run is in progress and when it was last played.
 
+## Checking runs
+
+- [ ] **A tool for players to check a downloaded run** (`/download` on the server; `tools/checkruns.py` has the parts).
+      Checking runs on our side is off until then, so a changed game can claim a win, or other settings than it was played
+      with. Runs keep all that's needed to find that out later.
+
 ## Testing
 
 - [ ] **The verifier's game sometimes crashes on a room** (it passes on the retry, but leaves a warning on an honest run).

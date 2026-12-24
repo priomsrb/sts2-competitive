@@ -148,7 +148,7 @@ footer p { margin: 0 0 4px; max-width: 80ch; }
   <div id="view" aria-live="polite"></div>
 </main>
 <footer class="wrap">
-  <p>Every win is checked by replaying the whole run. Abandoned runs and runs that fail the check count as losses.</p>
+  <p>Every finished run can be downloaded, with all that's needed to check it later. Runs aren't checked automatically for now. Abandoned runs count as losses.</p>
   <p>A fan project, not made or endorsed by Mega Crit. Slay the Spire 2 and its art belong to Mega Crit.</p>
 </footer>
 <script>
@@ -298,16 +298,15 @@ function runRow(h) {
       el("small", { text: !c ? "Counts as a loss everywhere" : c.mode === "dread" ? "Dread"
         : `Ascension ${c.ascension}` + (c.mode === "standard" ? "" : ", " + c.mode) })),
     el("span", {}, el("b", { class: h.outcome, text: h.outcome === "win" ? "Win" : "Loss" }), el("small", { text: h.at ? day(h.at) : "" })),
-    el("span", {}, el("small", { text: checks[h.verdict] || "Being checked" }),
+    el("span", {}, el("small", { text: checks[h.verdict] || "Not checked" }),
       h.warnings.length ? el("small", { class: "look", title: h.warnings.join("\n"), text: "⚠ needs a look" }) : null),
-    el("small", {}, el("a", { href: h.verdictUrl, text: "Verdict" }), " · ", el("a", { href: h.log, text: "Log" }), " · ",
-      el("a", { href: h.secret, text: "Secret" })));
+    el("small", {}, el("a", { href: h.download, text: "Download" }), " · ", el("a", { href: h.log, text: "Log" }),
+      checks[h.verdict] ? " · " : null, checks[h.verdict] ? el("a", { href: h.verdictUrl, text: "Check" }) : null));
 }
 
 function showPlayer(p) {
   const v = p.view, t = v.record, left = v.minRuns - t.runs;
-  const now = [p.inProgress.length ? "Playing a run now." : "",
-               p.beingVerified.length ? `${count(p.beingVerified.length, "run")} being checked.` : ""].filter(Boolean).join(" ");
+  const now = p.inProgress.length ? "Playing a run now." : "";
   showHeader(p.name || (p.history.length || now ? "Unnamed" : "No runs yet"), `${boardName()}. Player ID ${p.account}. ${now}`, state.character || t.character || p.overall.character);
   const figure = (value, label, extra, cls) => el("div", {}, el("b", { text: value }), el("span", { text: label }),
     extra ? el("small", { class: cls, text: extra }) : null);

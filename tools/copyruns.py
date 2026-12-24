@@ -7,7 +7,6 @@ Only reads the old server's files. Runs that are there already are left alone, s
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import sys
 import threading
@@ -17,16 +16,6 @@ from pathlib import Path
 
 import checkruns
 import seedserver
-
-
-def archive(store: seedserver.Store, run: str) -> dict:
-    log = [{"type": "seed", **e} for e in store.entries(run)]
-    segments: dict[str, dict] = {}
-    for f in sorted((store.files / run / "segments").glob("*")):
-        segments.setdefault(f.name.split(".mcr")[0] + ".mcr", {})[f.name] = base64.b64encode(f.read_bytes()).decode()
-    save = store.saves / f"{run}.json"
-    return {"run": run, "secret": store.run_secret(run), "log": log, "segments": segments,
-            "save": json.loads(save.read_text(encoding="utf-8")) if save.exists() else None}
 
 
 def differences(a, b, path: str = "") -> list[str]:
@@ -58,7 +47,7 @@ def main() -> None:
             continue
         verdict = store.files / run / "verdict.json"
         try:
-            checkruns.request(args.server, "/import", {"archive": archive(store, run), **(
+            checkruns.request(args.server, "/import", {"archive": store.archive(run), **(
                 {"verdict": json.loads(verdict.read_text(encoding="utf-8"))} if verdict.exists() else {})}, token)
             print(f"{run}: copied")
         except urllib.error.HTTPError as e:
