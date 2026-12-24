@@ -5,7 +5,7 @@
 The game runs from the pinned copy (game-ref/v0.115.0) with its own profile under play/appdata, Steam off, so nothing
 reaches your Steam account, your Steam Cloud saves or your installed game. The first time, the profile is seeded with
 copies of your settings and your modded progress (unlocks, ascensions); your own files are only read. Your ranked
-account key lives in that profile too (play/appdata/SlayTheSpire2/default/1/ranked/account.pem), so keep play/.
+account key lives in that profile too (play/appdata/SlayTheSpire2/ranked/default/1/profile1/account.pem), so keep play/.
 
 It plays on the server on Cloudflare (server/README.md). Runs there count at once, unchecked. To check them:
 
