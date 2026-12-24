@@ -24,7 +24,8 @@ records frozen that way ever crowd the top of the board, show there that a run i
 - [ ] **The verifier's game sometimes crashes on a room** (it passes on the retry, but leaves a warning on an honest run).
       One cause is fixed: the game could find its next job half written, and gave up. That was 3 of the 8 found in 935
       test verifications; the other 5 are unexplained. On 24 December a bot's own game crashed too (heap corruption, just
-      after upgrading a card at a rest site); it hasn't happened again.
+      after upgrading a card at a rest site), and another while closing after a won run (access violation; its last
+      uploads went out at the next launch).
 
 - [ ] **Older events: test their other options.** The 56 events from before v0.115.0 have mostly been tested with one
       option each. Read every option's code; then run, with `tools/eventsweep.py EVENT:OPTION`, the ones that roll

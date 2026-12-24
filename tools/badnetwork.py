@@ -46,6 +46,8 @@ def handler(server: str, delay: float, fail_uploads: float, drop_seeds: float, o
                 self.close_connection = True  # an outage: nothing gets an answer
                 return
             if op in ("segment", "save", "finish") and random.random() < fail_uploads:
+                if random.random() < 0.5:  # as Cloudflare does when it can't find the Worker for a moment
+                    return self.answer(404, "text/plain; charset=UTF-8", b"error code: 1042")
                 return self.answer(503, "application/json", b'{"error": "testing: upload failed on purpose"}')
             if op == "seed":
                 body = json.loads(raw)

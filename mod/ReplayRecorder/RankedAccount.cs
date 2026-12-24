@@ -165,14 +165,11 @@ internal static class RankedAccount
     /// <summary>Send a signed request off the main thread. Throws with the server's message if it refuses.</summary>
     public static async Task<JsonElement> PostAsync(string op, object body, string? folder = null)
     {
-        using HttpRequestMessage request = Signed(op, JsonSerializer.SerializeToUtf8Bytes(body), folder);
-        using HttpResponseMessage response = await Http.SendAsync(request).ConfigureAwait(false);
-        string text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        var (status, text) = await SendAsync(op, JsonSerializer.SerializeToUtf8Bytes(body), folder: folder).ConfigureAwait(false);
         using JsonDocument doc = JsonDocument.Parse(text);
-        if (!response.IsSuccessStatusCode)
+        if (status is < 200 or >= 300)
         {
-            throw new InvalidOperationException(doc.RootElement.TryGetProperty("error", out var e)
-                ? $"{(int)response.StatusCode}: {e.GetString()}" : $"{(int)response.StatusCode}");
+            throw new InvalidOperationException(doc.RootElement.TryGetProperty("error", out var e) ? $"{status}: {e.GetString()}" : $"{status}");
         }
         return doc.RootElement.Clone();
     }
@@ -183,7 +180,14 @@ internal static class RankedAccount
     {
         using HttpRequestMessage request = Signed(op, raw, folder);
         using HttpResponseMessage response = await Http.SendAsync(request, stop).ConfigureAwait(false);
-        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(stop).ConfigureAwait(false));
+        string text = await response.Content.ReadAsStringAsync(stop).ConfigureAwait(false);
+        if (!text.StartsWith('{'))
+        {
+            // Our server always answers with a JSON object. This is someone on the way: Cloudflare (a 404 page while it
+            // spreads a new version, say) or a hotel's Wi-Fi login. So the server wasn't reached, whatever the code says.
+            throw new HttpRequestException($"{(int)response.StatusCode}, not from the ranked server: {text[..Math.Min(text.Length, 80)]}");
+        }
+        return ((int)response.StatusCode, text);
     }
 
     /// <summary>The same, waiting for the answer: only at run start and Continue, which are loads anyway.</summary>

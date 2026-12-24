@@ -9,7 +9,7 @@
   "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "Run" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Run"] }],
   // players, and every run's result
-  "d1_databases": [{ "binding": "DB", "database_name": "sts2-ranked", "migrations_dir": "migrations" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "sts2-ranked", "database_id": "478590dd-ca17-4394-ab2e-fdcaa45a0c29", "migrations_dir": "migrations" }],
   // finished runs, one file each
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "sts2-ranked-runs" }],
   "vars": {

@@ -5,7 +5,8 @@
   "scripts": {
     "assets": "node assets.mjs",
     "dev": "node assets.mjs && wrangler d1 migrations apply DB --local && wrangler dev --ip 127.0.0.1 --port 8771",
-    "check": "wrangler types && tsc --noEmit"
+    "check": "wrangler types && tsc --noEmit",
+    "deploy": "node assets.mjs && wrangler deploy"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

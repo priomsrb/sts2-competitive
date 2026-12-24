@@ -29,6 +29,20 @@ Other tools for it: `tools/copyruns.py` copies the runs of a `seedserver.py`, th
 `tools/badnetwork.py` stands in front of it with lag, lost seeds and outages. `tools/cheatcheck.py` and `tools/eventsweep.py` take
 `--server`.
 
+## On Cloudflare
+
+Live since 24 December 2026 at https://sts2-ranked.vimonline.workers.dev, on the free plan. To update it, run the tests, then:
+
+    npm exec -c "wrangler d1 migrations apply DB --remote"      # only after adding a migration
+    npm run deploy
+
+The admin token is `play/cloud/admin.txt` on the PC that deployed it (not in git). Finished runs are checked by leaving this running:
+
+    python tools/checkruns.py https://sts2-ranked.vimonline.workers.dev --admin-token-file play/cloud/admin.txt --game game-ref/v0.115.0/SlayTheSpire2.exe
+
+A new seed takes 48 ms (95% under 60 ms); 15 ms of that is saving it. For its first minutes a new address
+sometimes answers with Cloudflare's own 404 page ("error code: 1042"); the mod tries again.
+
 ## Not yet
 
 - **Seeds are one web request and one database row each.** That is about 1,000 rows a run, so the free plan's 100,000 a day last
