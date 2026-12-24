@@ -916,6 +916,16 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
                 self.send_header("Content-Length", str(len(page)))
                 self.end_headers()
                 return self.wfile.write(page)
+            if url.path.startswith("/mod/"):  # the mod's releases (tools/packmod.py)
+                name = url.path[len("/mod/"):]
+                if not re.fullmatch(r"latest\.json|RankedSpire-[\w.-]+\.zip", name) or not (ART.parent / "mod" / name).is_file():
+                    return self._send(404, {"error": "no such download"})
+                data = (ART.parent / "mod" / name).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json" if name.endswith(".json") else "application/zip")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
             if url.path.startswith("/art/"):
                 name = url.path[len("/art/"):]
                 picture = ART / name

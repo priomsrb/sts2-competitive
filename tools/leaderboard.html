@@ -46,15 +46,34 @@ header { position: relative; isolation: isolate; }
 .title { padding-block: clamp(30px, 6vw, 84px) 30px; text-shadow: 0 2px 12px var(--bg), 0 0 3px var(--bg); }
 .title h1 { max-width: 620px; } .title p { margin: 10px 0 0; font-size: 18px; }
 
-#rules-link { margin-right: auto; padding-inline: 8px; text-shadow: 0 0 6px var(--bg), 0 0 3px var(--bg); } #rules-link:hover { text-decoration: underline; text-underline-offset: 5px; }
-#rules-link[aria-current] { color: var(--gold); }
+.top > .nav { padding-inline: 8px; text-shadow: 0 0 6px var(--bg), 0 0 3px var(--bg); } .nav:hover { text-decoration: underline; text-underline-offset: 5px; }
+.nav[aria-current] { color: var(--gold); } #rules-link { margin-right: auto; }
 
 /* The rules */
 #rules-page { max-width: 760px; }
 #rules-page .panel { padding: 24px clamp(18px, 4vw, 32px) 8px; margin-top: 0; margin-bottom: 24px; }
-#rules-page h2 { margin: 0; } #rules-page dl { margin: 14px 0 0; }
-#rules-page dt { font-weight: 700; font-size: 19px; line-height: 1.25; padding-top: 14px; border-top: 1px solid var(--line); text-wrap: balance; }
-#rules-page dd { margin: 3px 0 16px; color: var(--soft); max-width: 62ch; }
+#rules-page h2 { margin: 0; } #rules-page dl, #install-page dl { margin: 14px 0 0; }
+#rules-page dt, #install-page dt { font-weight: 700; font-size: 19px; line-height: 1.25; padding-top: 14px; border-top: 1px solid var(--line); text-wrap: balance; }
+#rules-page dd, #install-page dd { margin: 3px 0 16px; color: var(--soft); max-width: 62ch; }
+
+/* Installing the mod */
+#install-page { max-width: 760px; }
+#install-page .panel { padding: 24px clamp(18px, 4vw, 32px); margin: 0 0 24px; }
+#install-page .panel > * { margin-inline: 0; }
+#install-page p { margin: 8px 0 0; max-width: 62ch; }
+#install-page img { display: block; width: 100%; height: auto; margin-top: 14px; border-radius: 8px; border: 1px solid var(--line); }
+#install-page img.small { max-width: 440px; }
+#install-page pre { margin: 12px 0 0; padding: 12px 16px; border-radius: 8px; background: var(--bg); font: 15px/1.5 Consolas, Menlo, monospace; overflow-x: auto; }
+#install-page ol { list-style: none; counter-reset: step; margin: 0; padding: 0; }
+#install-page li { counter-increment: step; position: relative; padding: 20px 0 22px 50px; border-top: 1px solid var(--line); }
+#install-page li:first-child { margin-top: 18px; }
+#install-page li::before { content: counter(step); position: absolute; left: 0; top: 19px; width: 34px; height: 34px; border-radius: 50%;
+                           display: grid; place-items: center; background: var(--raise); color: var(--gold); font-weight: 700; }
+#install-page h3 { margin: 0; color: var(--ink); font-size: 20px; line-height: 1.3; }
+.get-mod { display: inline-flex; align-items: center; min-height: 52px; margin-top: 16px; padding: 8px 24px; border-radius: 8px; background: var(--gold);
+           color: #2a2010; font-weight: 700; font-size: 20px; }
+#install-page .link { color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
+.get-mod:hover { background: #ffdb6b; }
 
 /* Filters */
 .faces { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; max-width: 760px; }
@@ -124,6 +143,7 @@ footer p { margin: 0 0 4px; max-width: 80ch; } footer a { display: inline-block;
 @media (max-width: 640px) {
   #art { opacity: .5; }
   .top { gap: 10px 12px; flex-wrap: wrap; } .find { width: 100%; } .top > a { font-size: 17px; gap: 7px; white-space: nowrap; flex: none; }
+  #install-page li { padding-left: 0; } #install-page li::before { position: static; margin-bottom: 8px; }
   .title { padding-block: 24px 22px; } .title p { font-size: 16px; }
   .faces { gap: 6px; } .faces button { height: 56px; aspect-ratio: auto; } .faces img { object-position: 50% 30%; }
   .faces span { padding: 0; height: 1px; opacity: 0; overflow: hidden; } .faces .all img { width: 70%; margin: 0; }
@@ -142,7 +162,8 @@ footer p { margin: 0 0 4px; max-width: 80ch; } footer a { display: inline-block;
   <div class="wrap">
     <div class="top">
       <a href="#"><img src="/art/trophy.webp" alt="" onerror="this.remove()">Spire Leaderboard</a>
-      <a href="#rules" id="rules-link">Rules</a>
+      <a class="nav" href="#install" id="install-link">Install</a>
+      <a class="nav" href="#rules" id="rules-link">Rules</a>
       <form class="find" id="find" role="search">
         <input id="find-text" type="search" placeholder="Find a player" aria-label="Find a player" autocomplete="off"
           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="found">
@@ -153,6 +174,57 @@ footer p { margin: 0 0 4px; max-width: 80ch; } footer a { display: inline-block;
   </div>
 </header>
 <main class="wrap">
+  <article id="install-page" hidden>
+    <section class="panel">
+      <h2>Download</h2>
+      <p id="mod-about" class="soft"></p>
+      <a class="get-mod" id="mod-get" hidden download>Download Ranked Spire</a>
+      <p class="soft">For Slay the Spire 2 on Steam, on Windows.</p>
+    </section>
+    <section class="panel">
+      <h2>Install</h2>
+      <ol>
+        <li><h3>Switch to the public beta</h3>
+          <p>In Steam, right-click Slay the Spire 2 and choose Properties. Under Betas, pick <b>public-beta</b> and let the game update.</p></li>
+        <li><h3>Open the game's folder</h3>
+          <p>Close the game. Right-click it in Steam again and choose Manage, then Browse local files.</p></li>
+        <li><h3>Unzip the download there</h3>
+          <p>Extract the zip straight into that folder, next to <b>SlayTheSpire2.exe</b>. It should end up like this:</p>
+          <pre>Slay the Spire 2
+├─ SlayTheSpire2.exe
+└─ mods
+   └─ RankedSpire
+      ├─ RankedSpire.dll
+      └─ RankedSpire.json</pre></li>
+        <li><h3>Start the game and load the mod</h3>
+          <p>The game asks before it loads any mod. Press <b>Load Mods</b>, then start the game again.</p>
+          <img class="small" src="/art/install-warning.webp" width="640" height="480" alt="The game's Load Mods question, with Cancel and Load Mods buttons"></li>
+      </ol>
+    </section>
+    <section class="panel">
+      <h2>Play a ranked run</h2>
+      <ol>
+        <li><h3>Pick your name</h3>
+          <p>Your ranked card is at the bottom left of the main menu. Press <b>Edit</b> to choose the name others see. There's no sign-up.</p>
+          <img src="/art/install-menu.webp" width="640" height="360" loading="lazy" alt="The main menu, with the ranked card at the bottom left"></li>
+        <li><h3>Check that Ranked run is on</h3>
+          <p>Start a single-player run as usual. The switch is on the character screen. Turn it off for a run that doesn't count.</p>
+          <img src="/art/install-ranked.webp" width="640" height="360" loading="lazy" alt="Choosing a character, with the Ranked run switch on at the right"></li>
+        <li><h3>Play</h3>
+          <p>Your run shows up on the leaderboard when it ends. Read <a class="link" href="#rules">the rules</a> first: abandoning a run is a loss.</p></li>
+      </ol>
+    </section>
+    <section class="panel">
+      <h2>Good to know</h2>
+      <dl>
+        <dt>Your normal saves are safe</dt><dd>The game keeps separate saves for playing with mods. They start as a copy of your normal ones.</dd>
+        <dt>Everything is unlocked in ranked runs</dt><dd>It's the same for everyone, and your own unlocks don't change.</dd>
+        <dt>When the game updates</dt><dd>Ranked play turns off until the mod is updated too. The main menu tells you, and the new version will be here.</dd>
+        <dt>Updating the mod</dt><dd>Close the game, then unzip the new version over the old one. You keep your name and record.</dd>
+        <dt>Removing it</dt><dd>Close the game and delete the RankedSpire folder inside mods.</dd>
+      </dl>
+    </section>
+  </article>
   <article id="rules-page" hidden>
     <section class="panel">
       <h2>Playing</h2>
@@ -400,13 +472,31 @@ function showPlayer(p) {
     runs);
 }
 
+// ---- The mod's newest version (tools/packmod.py)
+async function showDownload() {
+  try {
+    const m = await getJson("/mod/latest.json");
+    $("mod-about").textContent = `Version ${m.version}, for game version ${m.game} (the public beta). ${Math.ceil(m.size / 1024)} KB.`;
+    $("mod-get").href = "/mod/" + encodeURIComponent(m.file);
+    $("mod-get").hidden = false;
+  } catch { $("mod-about").textContent = "The download isn't available right now. Try again later."; }
+}
+
+const PAGES = {
+  install: () => { showHeader("Install", "Get the Ranked Spire mod and start your first ranked run.", ""); showDownload(); },
+  rules: () => showHeader("Rules", "How ranked runs work, and what counts.", ""),
+};
+let shown = "";
 async function route() {
-  const before = state.account, rules = location.hash === "#rules", was = !$("rules-page").hidden;
-  $("rules-page").hidden = !rules;
-  $("records").hidden = rules;
-  if (rules) $("rules-link").setAttribute("aria-current", "page"); else $("rules-link").removeAttribute("aria-current");
-  if (rules !== was) scrollTo(0, 0);
-  if (rules) { asked++; showHeader("Rules", "How ranked runs work, and what counts.", ""); return; }
+  const before = state.account, page = Object.keys(PAGES).find(p => location.hash === "#" + p) || "";
+  for (const p of Object.keys(PAGES)) {
+    $(p + "-page").hidden = p !== page;
+    if (p === page) $(p + "-link").setAttribute("aria-current", "page"); else $(p + "-link").removeAttribute("aria-current");
+  }
+  $("records").hidden = !!page;
+  if (page !== shown) scrollTo(0, 0);
+  shown = page;
+  if (page) { asked++; PAGES[page](); return; }
   readAddress();
   showFilters();
   if (before !== state.account) scrollTo(0, 0);
