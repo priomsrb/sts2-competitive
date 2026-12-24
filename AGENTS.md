@@ -17,7 +17,6 @@ about the future is on the player's PC to read, and a finished run can be checke
 | `tools/run.html`, `tools/runfile.js` | the page of one run (`/run?run=SEED`), and what reads the run's recordings for it, in the browser |
 | `tools/gamedata.py` | the names, texts and pictures that page needs from the game, made into `play/art` |
 | `tools/` | tests, launcher, verifier. Each file's first lines say how to use it |
-| `worker-test/` | a small test of Cloudflare, no longer needed |
 | `docs/cheat-checklist.md` | every cheat considered, and how each was tested |
 | `docs/game-update-checklist.md` | what to do and test when the game updates |
 | `docs/spike-determinism.md` | long notes: how the game works and why things are built this way. Search it, don't read it through |
@@ -43,7 +42,8 @@ owner's ranked profile, account key, server secrets and pictures from the game).
 - **Other agents may be working in this folder at the same time.** Commit only your own files, by name (`git commit FILE...`, never
   `-a`). Look at `git status` before updating the live server: `npm run deploy` sends whatever is in the folder, finished or not.
   If anything there isn't yours, deploy from a clean copy of the commit, with `play/art` copied in for the pictures.
-- Commit each finished step and push it to `origin main`. Never force-push. The repo stays private.
+- Commit each finished step and push it to `origin main`. Never force-push. The repo is
+  public: nothing private in files, commit messages or the commit email.
 
 ## Commands
 

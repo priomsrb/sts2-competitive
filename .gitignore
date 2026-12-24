@@ -4,6 +4,9 @@ decompiled/
 *.pck
 game-ref/
 
+# Python cache
+__pycache__/
+
 # .NET build output
 bin/
 obj/
