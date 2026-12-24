@@ -38,6 +38,9 @@ owner's ranked profile, account key, server secrets and pictures from the game).
 - **Both servers follow the same rules.** Change `tools/seedserver.py` and `server/src/` together; most tests run on both.
 - **A mod change that alters how runs are played or judged** needs a new number in `InputSeeds.CurrentRules`, and older runs must
   still be judged by the rules they were played under.
+- **Other agents may be working in this folder at the same time.** Commit only your own files, by name (`git commit FILE...`, never
+  `-a`). Look at `git status` before updating the live server: `npm run deploy` sends whatever is in the folder, finished or not.
+  If anything there isn't yours, deploy from a clean copy of the commit, with `play/art` copied in for the pictures.
 - Commit each finished step and push it to `origin main`. Never force-push. The repo stays private.
 
 ## Commands
