@@ -95,7 +95,7 @@ The game trusts its own screens for these, so the verifier checks them itself.
 |---|---|---|---|
 | ✅ | Adding losses to another player's record | Every request is signed with the player's own key | Server tests |
 | ✅ | Changing or repeating someone's request | The signature covers the whole request, and each registration works once | Server tests |
-| ➖ | Using someone else's name | Allowed since 25 December 2026, so nobody can hoard names. Records belong to accounts, and where two players in a list share a name the website shows part of each account | Server tests |
+| ➖ | Using someone else's name | Allowed since 25 December 2026, so nobody can hoard names. Records belong to accounts, and where players found by a search share a name, the website shows part of each account | Server tests |
 | ❌ | Flooding the server | Rooms per run are limited; request size and log reads aren't yet. Runs are checked one at a time, so many bad ones make everyone else's wait | |
 
 ## Warnings

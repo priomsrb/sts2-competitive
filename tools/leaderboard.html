@@ -114,7 +114,6 @@ a.row:hover, button.row:hover { background: var(--raise); }
 .row b { display: block; font-size: 19px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .big { text-align: right; } .row .big b { font-size: 25px; }
 .row small { display: block; line-height: 1.25; }
-.row small.tag { display: inline; font-weight: 400; }
 .going { color: #ffb36b; }
 .more { width: 100%; height: 48px; margin-top: 6px; border: 0; border-radius: 8px; background: none; color: var(--gold); font-weight: 700; }
 .more:hover { background: var(--raise); }
@@ -289,7 +288,7 @@ function el(tag, attrs = {}, ...children) {
   e.append(...children.filter(c => c != null));
   return e;
 }
-// Names can repeat. Where different players in these lists share one, part of the account tells them apart.
+// Names can repeat. Where players found by a search share one, part of the account tells them apart.
 function nameTags(players) {
   const accounts = new Map(), key = (p) => (p.name || "").toLowerCase();
   for (const p of players) accounts.set(key(p), (accounts.get(key(p)) || new Set()).add(p.account));
@@ -388,12 +387,12 @@ function showHeader(heading, intro, character) {
 }
 
 // ---- The leaderboard
-function ranking(title, hint, rows, none, value, tag, fewer = [], fewerTitle = "") {
+function ranking(title, hint, rows, none, value, fewer = [], fewerTitle = "") {
   const panel = el("section", { class: "panel" }, el("h2", { text: title }), el("p", { class: "soft", text: hint }));
   if (!rows.length && !fewer.length) { panel.append(el("p", { class: "empty", text: none })); return panel; }
   const row = (r, i) => el("a", { class: i === null ? "row unranked" : "row", href: address({ account: r.account }) },
     el("i", { text: i === null ? "–" : i + 1 }), icon(r.character),
-    el("span", {}, el("b", { title: r.name }, r.name || "Unnamed", tag(r))),
+    el("span", {}, el("b", { text: r.name || "Unnamed", title: r.name })),
     el("span", { class: "big" }, ...value(r)));
   panel.append(...rows.slice(0, SHORT).map(row));
   if (rows.length > SHORT) {
@@ -407,15 +406,14 @@ function ranking(title, hint, rows, none, value, tag, fewer = [], fewerTitle = "
 
 function showBoard(d) {
   showHeader("Ranked leaderboard", `${filtered() ? boardName() + ". " : ""}${count(d.players, "player")}, ${count(d.runs, "finished run")}.`, state.character);
-  const tag = nameTags([...d.winRate, ...d.fewerRuns, ...d.bestStreak]);
   $("view").replaceChildren(el("div", { class: "two" },
     ranking("Highest win rate", `Players need ${count(d.minRuns, "finished run")} here to be ranked.`, d.winRate,
       "No finished runs here yet.",
       (r) => [el("b", { text: pct(r.winRate) }), el("small", { text: `${r.wins} of ${r.runs} won` })],
-      tag, d.fewerRuns, `Fewer than ${count(d.minRuns, "run")}`),
+      d.fewerRuns, `Fewer than ${count(d.minRuns, "run")}`),
     ranking("Longest streak", "Wins in a row, counting only runs that match these filters.", d.bestStreak, "No wins here yet.",
       (r) => [el("b", { text: count(r.bestStreak, "win") }), r.currentStreak === r.bestStreak
-        ? el("small", { class: "going", text: "Still going" }) : el("small", { text: day(r.bestStreakAt) })], tag)));
+        ? el("small", { class: "going", text: "Still going" }) : el("small", { text: day(r.bestStreakAt) })])));
 }
 
 // ---- One player
