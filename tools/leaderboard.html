@@ -43,8 +43,8 @@ header { position: relative; isolation: isolate; }
          box-shadow: 0 10px 30px #0009; }
 #found > * { display: block; padding: 10px 14px; overflow: hidden; text-overflow: ellipsis; }
 #found a:hover, #found a:focus { background: var(--line); }
-.title { padding-block: clamp(30px, 6vw, 84px) 30px; max-width: 620px; text-shadow: 0 2px 12px var(--bg), 0 0 3px var(--bg); }
-.title p { margin: 10px 0 0; font-size: 18px; max-width: 46ch; }
+.title { padding-block: clamp(30px, 6vw, 84px) 30px; text-shadow: 0 2px 12px var(--bg), 0 0 3px var(--bg); }
+.title h1 { max-width: 620px; } .title p { margin: 10px 0 0; font-size: 18px; }
 
 /* Filters */
 .faces { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; max-width: 760px; }
@@ -114,7 +114,7 @@ footer p { margin: 0 0 4px; max-width: 80ch; }
 @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   #art { opacity: .5; }
-  .title { padding-block: 24px 22px; }
+  .title { padding-block: 24px 22px; } .title p { font-size: 16px; }
   .faces { gap: 6px; } .faces button { height: 56px; aspect-ratio: auto; } .faces img { object-position: 50% 30%; }
   .faces span { padding: 0; height: 1px; opacity: 0; overflow: hidden; } .faces .all img { width: 70%; margin: 0; }
   .picks { gap: 12px 20px; margin-top: 18px; } .set button { min-width: 38px; padding-inline: 9px; }
@@ -248,11 +248,11 @@ function agoText(at, now = Date.now() / 1000) {
 }
 function ago(at) {
   const date = new Date(at * 1000), exact = date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+  const short = date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });  // fits on a phone's line
   const time = el("time", { datetime: date.toISOString(), text: agoText(at) });
   const button = el("button", { type: "button", class: "ago", title: exact, click: () => {
-    const showing = time.textContent === exact;
-    time.textContent = showing ? agoText(at) : exact;
-    button.title = showing ? exact : agoText(at);
+    const showing = time.textContent === short;
+    time.textContent = showing ? agoText(at) : short;
   } }, time);
   return button;
 }
