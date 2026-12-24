@@ -36,7 +36,6 @@ v0.115.0.
 | ✅ | Save and quit to replay a room with better luck | Continue picks up where the room was quit, with the same seeds | Cheat check (`skip-resume`); event sweep, shops, rest sites |
 | ✅ | Quitting after a start-of-fight choice (Gambling Chip) to redraw the hand | Same; found in a real run on 23 December, and open until then. Runs registered before the fix (rules 2) are still judged without it | Cheat check (`redraw`) |
 | ✅ | Giving up a bad run without a loss | An abandoned run is a loss at once; one run at a time per account | Server tests |
-| ❌ | Leaving a run that is about to be lost open for good | The account can't start another run, but its record stays on the board as it was. Not decided yet (`TODO.md`) | |
 | ✅ | Starting a run again until it looks good | Same: each start counts | Server tests |
 | ✅ | Quitting after a won fight and going on differently: other rolls for a reward, or for the next room | Continue makes the same moves again with the same seeds, and a run that doesn't fails (rules 4). Under rules 3 it is only a warning: some honest games still gave new seeds then | Cheat check (`rewards-again`) |
 
@@ -113,6 +112,9 @@ players compete, decide which ones should fail a run or hold it back until someo
 ## Not trying to stop
 
 - **Help from other people, or from a program that suggests moves.** It can't be detected from the moves.
+- **Leaving a run that is about to be lost open for good.** It hides one loss per account, and only if that account never plays
+  ranked again: starting another run gives up the open one, which is a loss. The best streak isn't affected, and the
+  player's page lists the run as in progress. It matters most while few runs are needed for the win rate board.
 - **Many accounts to hunt for a streak.** Each account's full win-loss record is public.
 
 ## Honest runs must still pass
