@@ -1,0 +1,16 @@
+{
+  "name": "sts2-ranked-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets": "node assets.mjs",
+    "dev": "node assets.mjs && wrangler d1 migrations apply DB --local && wrangler dev --ip 127.0.0.1 --port 8771",
+    "check": "wrangler types && tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "node": "22.24.0",
+    "typescript": "7.1.2",
+    "wrangler": "4.177.0"
+  }
+}

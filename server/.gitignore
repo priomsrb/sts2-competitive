@@ -1,0 +1,6 @@
+node_modules/
+.wrangler/
+.dev.vars*
+worker-configuration.d.ts
+# made by assets.mjs; the pictures are Mega Crit's, never commit them
+public/

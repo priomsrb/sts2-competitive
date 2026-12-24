@@ -158,11 +158,13 @@ def main() -> None:
     p.add_argument("--timeout", type=float, default=480, help="seconds per bot run (a sweep run takes about one minute)")
     p.add_argument("--reuse", action="store_true", help="keep bot runs already in OUT; only verify them again")
     p.add_argument("--port", type=int, default=8790, help="for the sweep's own seed server")
+    p.add_argument("--server", help="use this running server instead")
     args = p.parse_args()
     args.out = args.out.resolve()
-    args.server = f"http://127.0.0.1:{args.port}"
+    own_server = not args.server
+    args.server = args.server or f"http://127.0.0.1:{args.port}"
     args.out.mkdir(parents=True, exist_ok=True)
-    server = subprocess.Popen([sys.executable, str(ROOT / "tools" / "seedserver.py"), "--secret", "event-sweep", "--port", str(args.port),
+    server = own_server and subprocess.Popen([sys.executable, str(ROOT / "tools" / "seedserver.py"), "--secret", "event-sweep", "--port", str(args.port),
                                "--delay-ms", "100", "--log", str(args.out / "seeds.jsonl")], stdout=subprocess.DEVNULL)
     events = [e.upper() for e in args.events] or list(EVENTS)
     results = []
@@ -174,7 +176,8 @@ def main() -> None:
                   + (f"  resume errors {len(r['resumeErrors'])}" if r["resumeErrors"] else "")
                   + (f"  MISSED {r['missed']}" if r["missed"] else "") + "  " + ",".join(dict.fromkeys(r["taken"]))
                   + (f"  bot: {r['botFailed'][0][:80]}" if r["botFailed"] else ""), flush=True)
-    server.kill()
+    if server:
+        server.kill()
     (args.out / "summary.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
 
 

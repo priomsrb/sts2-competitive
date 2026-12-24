@@ -8,7 +8,7 @@ v0.115.0.
 - ❌ still open
 
 "Cheat check" is `python tools/cheatcheck.py --game EXE --out DIR`: bots really cheat, and it fails unless each is caught.
-"Server tests" is `python tools/seedserver_test.py`. "By hand" means tried once, so a later change could break it unnoticed.
+"Server tests" is `python tools/seedserver_test.py`, and `python tools/cloudserver_test.py` for the server in `server/`. "By hand" means tried once, so a later change could break it unnoticed.
 
 ## Knowing what comes next
 

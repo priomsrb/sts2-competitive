@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import checkruns
 import seedserver
 from eventsweep import problems
 
@@ -122,7 +123,7 @@ def gap(segments: Path, log: list[dict]) -> None:
 SENT = {
     "sent:unchanged": ("the lost run as it was", lambda s, log: None, None),
     "sent:loss-as-win": ("says the lost run was won", claim_win, "did not replay|doesn't end in a win"),
-    "sent:early-win": ("quits after four rooms and says it won", quit_early, "doesn't end in a win|drawn before the quit weren't used again"),
+    "sent:early-win": ("quits after four rooms and says it won", quit_early, "doesn't end in a win|drawn (before|between the save and) the quit weren't used again"),
     "sent:damaged-end": ("a damaged end file", lambda s, log: next(s.glob("*_end*.json")).write_text("{"), "damaged"),
     "sent:damaged-room": ("a damaged room file", lambda s, log: next(s.glob("003*.json")).write_text("{"), "damaged"),
     "sent:no-inputs": ("a room without its inputs", lambda s, log: next(s.glob("003*.json")).unlink(), "damaged"),
@@ -139,6 +140,10 @@ def lose_a_run(args: argparse.Namespace) -> str | None:
                     "--work", str(args.out / "lost" / "work"), "--jobs", "1", "--timeout", str(args.timeout),
                     f"--game-arg=--ranked-server={args.server}", "CHEAT-lost"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     lost = [f.name for f in (args.out / "lost" / "replays").glob("*")]
+    if not args.own_server:  # fetch the run, as if the server had been ours
+        for run, r in checkruns.get(args.server, "/runs").items():
+            if r["result"] == "loss" and any(run in name for name in lost):
+                checkruns.unpack(checkruns.download(args.server, run), args.out)
     runs = [json.loads(line) for line in (args.out / "seeds.jsonl").read_text(encoding="utf-8").splitlines()]
     return next((e["run"] for e in runs if e.get("type") == "finish" and e["result"] == "loss" and not e.get("abandoned")
                  and any(e["run"] in name for name in lost)), None)
@@ -225,6 +230,7 @@ def main() -> None:
     p.add_argument("--jobs", type=int, default=5)
     p.add_argument("--timeout", type=float, default=480, help="seconds per bot run")
     p.add_argument("--port", type=int, default=8795, help="for its own seed server")
+    p.add_argument("--server", help="use this running server instead (server/ behind tools/badnetwork.py, say)")
     args = p.parse_args()
     if unknown := set(args.cases) - set(CASES) - set(SENT):
         p.error(f"unknown: {' '.join(sorted(unknown))}")
@@ -232,8 +238,9 @@ def main() -> None:
     if args.out.exists() and any(args.out.iterdir()):
         p.error(f"{args.out} isn't empty")
     args.out.mkdir(parents=True, exist_ok=True)
-    args.server = f"http://127.0.0.1:{args.port}"
-    server = subprocess.Popen([sys.executable, str(ROOT / "tools" / "seedserver.py"), "--secret", SECRET, "--port", str(args.port),
+    args.own_server = not args.server
+    args.server = args.server or f"http://127.0.0.1:{args.port}"
+    server = args.own_server and subprocess.Popen([sys.executable, str(ROOT / "tools" / "seedserver.py"), "--secret", SECRET, "--port", str(args.port),
                                "--delay-ms", "100", "--log", str(args.out / "seeds.jsonl")], stdout=subprocess.DEVNULL)
     results = []
     cases = args.cases or [*CASES, *SENT]
@@ -254,7 +261,8 @@ def main() -> None:
                 for line in (r["bad"][:2] + r["botFailed"]):
                     print(f"    {line[:230]}")
     finally:
-        server.kill()
+        if server:
+            server.kill()
     (args.out / "summary.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     sys.exit(any(r["verdict"] not in ("caught", "warned", "ignored", "passes") for r in results))
 

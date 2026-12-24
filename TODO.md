@@ -5,8 +5,8 @@
 Found in a sweep on 23 December 2026 (v0.115.0). What is blocked, and how each was tested: `docs/cheat-checklist.md`.
 
 - [ ] **Decide what the other warnings do** before real players compete (`docs/cheat-checklist.md`).
-- [ ] **Limits on the server:** size of a request before its signature is checked, `/log` reading the whole log each
-      time, and one account's runs holding up everyone else's checks. For the Worker version.
+- [ ] **Limits on the server in `server/`:** how often one account or address may ask, and one account's runs holding up
+      everyone else's checks (`/queue` is oldest first).
 - [ ] **A real potion used in the middle of something else:** an event option or a reward that rolls after an animation
       rolls from the latest seed. A changed game could see the outcome coming and use up a potion to change it. It costs a
       potion each time, and the replay may well go another way; look at each case.
@@ -21,9 +21,10 @@ records frozen that way ever crowd the top of the board, show there that a run i
 
 ## Testing
 
-- [ ] **The verifier's game sometimes crashes on a room** (4 of 4,145 rooms in tests; it passes on the retry). It leaves a
-      warning on an honest run; find out why. On 24 December a bot's own game crashed too (heap corruption, just after
-      upgrading a card at a rest site); it hasn't happened again.
+- [ ] **The verifier's game sometimes crashes on a room** (it passes on the retry, but leaves a warning on an honest run).
+      One cause is fixed: the game could find its next job half written, and gave up. That was 3 of the 8 found in 935
+      test verifications; the other 5 are unexplained. On 24 December a bot's own game crashed too (heap corruption, just
+      after upgrading a card at a rest site); it hasn't happened again.
 
 - [ ] **Older events: test their other options.** The 56 events from before v0.115.0 have mostly been tested with one
       option each. Read every option's code; then run, with `tools/eventsweep.py EVENT:OPTION`, the ones that roll

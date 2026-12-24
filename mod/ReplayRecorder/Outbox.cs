@@ -155,7 +155,8 @@ internal static class Outbox
             {
                 answer = (0, e.Message);
             }
-            if (answer.status is >= 200 and < 300 || answer.status is >= 400 and < 500)
+            // 408 and 429 are about the server being busy (Cloudflare's own answer when a quota is used up), not about this upload.
+            if (answer.status is >= 200 and < 300 || answer.status is >= 400 and < 500 and not (408 or 429))
             {
                 Sent(op, raw, answer.status, answer.text);
                 lock (Gate)

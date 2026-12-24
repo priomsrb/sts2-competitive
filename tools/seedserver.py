@@ -143,13 +143,15 @@ class Store:
                     self._apply(json.loads(line))
 
     def run_secret(self, run: str) -> str:
+        if secret := self.runs.get(run, {}).get("secret"):  # a run copied from another server
+            return secret
         return hmac.new(self.master.encode(), f"run:{run}".encode(), hashlib.sha256).hexdigest()
 
     def _apply(self, e: dict):
         kind = e.get("type", "seed")
         if kind == "register":
             self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None, "settings": e.get("settings"),
-                                   "rules": e.get("rules", 1), "version": e.get("version", FIRST_VERSION)}
+                                   "rules": e.get("rules", 1), "version": e.get("version", FIRST_VERSION), "secret": e.get("secret")}
             self.active[e["account"]] = e["run"]
             self.nonces.add(e["nonce"])
         elif kind == "name":

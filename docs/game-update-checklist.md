@@ -30,7 +30,8 @@ takes and shows what needs a test; only running shows whether quitting and repla
 Everything runs headless and silent, in private profiles, against a server with 100 ms of lag. Independent parts can run
 at the same time; about 6 to 8 games at once worked.
 
-- [ ] **Server:** `python tools/seedserver_test.py` (12 seconds) and `python tools/seedchain_test.py`.
+- [ ] **Server:** `python tools/seedserver_test.py`, `python tools/cloudserver_test.py` (the server in `server/`; about 20 seconds
+  each) and `python tools/seedchain_test.py`. Add the new version to `GAME_VERSIONS` in `server/wrangler.jsonc`.
 - [ ] **New and changed events, every option:** `python tools/eventsweep.py --game EXE --out DIR EVENT:OPTION ...`. Add
       new events to `EVENTS` in it first. Read `rolls.txt`: each random number must come from the click that causes it,
       or from entering if the player sees it at once.
