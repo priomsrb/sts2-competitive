@@ -17,11 +17,14 @@
     <GameDataDir>$(GameDir)\data_sts2_windows_x86_64</GameDataDir>
     <!-- The mod only runs on the game version it was built against (Compatibility.cs). -->
     <GameVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(GameDir)\release_info.json')), 'v[0-9.]+').Value)</GameVersion>
+    <!-- The server ranked runs are played on, unless the game is started with its own (RankedMode.Address). -->
+    <RankedServer Condition="'$(RankedServer)' == ''">https://sts2-ranked.priomsrb.workers.dev</RankedServer>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
   <ItemGroup>
     <AssemblyMetadata Include="GameVersion" Value="$(GameVersion)" />
+    <AssemblyMetadata Include="RankedServer" Value="$(RankedServer)" />
   </ItemGroup>
 
   <!-- Compile against the game's own assemblies; never copy them into the output. -->

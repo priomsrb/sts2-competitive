@@ -106,6 +106,10 @@ sends a server forged and damaged files. `tools/oddities.py FOLDER` lists what i
 Recordings of `--bot-survive` runs and event sweeps need `verify.py --allow-bot` (for a server,
 `--verify-arg=--replay-allow-bot`): their console commands and jumps across the map are cheating for anyone else.
 
+The live server's address is built into the mod (`RankedServer` in the `.csproj`), so players need no launch option.
+`--ranked-server=URL` picks another one. A game started with `--force-steam=off`, a bot or the verifier never uses the
+built-in one: without `--ranked-server` it has no server.
+
 Ranked randomness prototype: `--ranked-secret=S` (on the bot and on the verifier) makes every player decision draw a
 fresh seed, `HMAC(S, runSeed|k)` for a per-run counter `k`, and reseeds the game's RNG streams from it. Segments record
 which `k` each input drew; checking with any other secret goes off course at the first input. With `--ranked-server=URL` instead, the game gets each seed from

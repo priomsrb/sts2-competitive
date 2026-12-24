@@ -18,8 +18,24 @@ namespace Sts2Competitive.ReplayRecorder;
 /// </summary>
 internal static class RankedMode
 {
-    /// <summary>The ranked server's address, whatever kind of run is being played.</summary>
-    public static string? Address => CommandLineHelper.GetValue("ranked-server");
+    /// <summary>
+    /// The ranked server's address, whatever kind of run is being played: --ranked-server=URL, else the one built in (see
+    /// the .csproj). Null if there is none.
+    /// </summary>
+    public static string? Address { get; } = FindAddress();
+
+    private static string? FindAddress()
+    {
+        if (CommandLineHelper.TryGetValue("ranked-server", out string? given))
+        {
+            return given;
+        }
+        // The built-in server holds real records. Test games, which all run with Steam off, must name a server to get one.
+        bool test = string.Equals(CommandLineHelper.GetValue("force-steam"), "off", StringComparison.OrdinalIgnoreCase)
+            || CommandLineHelper.HasArg(BotRun.Arg) || CommandLineHelper.HasArg(ReplayCheck.Arg) || CommandLineHelper.HasArg(ReplayCheck.WatchArg);
+        return test ? null : typeof(RankedMode).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .First(a => a.Key == "RankedServer").Value;
+    }
 
     /// <summary>There is a ranked server to play on (false in the verifier).</summary>
     public static bool Available => !string.IsNullOrEmpty(Address) && !ReplayCheck.Active && Compatibility.Problem == null;
