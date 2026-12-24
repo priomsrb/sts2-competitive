@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sts2-seed-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "public" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "RUNS", "class_name": "TestRun" },
+      { "name": "RESULTS", "class_name": "Results" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TestRun", "Results"] }],
+  // per visitor: enough for every region from one PC, not enough to use up a day's quota
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "8790", "simple": { "limit": 40, "period": 60 } }],
+  "observability": { "enabled": true }
+}

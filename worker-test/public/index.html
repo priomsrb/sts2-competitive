@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Seed delay test</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1512);--ink:light-dark(#0d1f1b,#e9f2ee);--soft:light-dark(#4a5e58,#a3b7b0);--line:light-dark(#c9d6d1,#2b413a);--key:light-dark(#00463c,#cfe89a);--on:light-dark(#fff,#0d1f1b)}
+*{box-sizing:border-box}body{margin:0 auto;max-width:720px;padding:32px 18px;background:var(--bg);color:var(--ink);font:16.5px/1.55 system-ui,sans-serif}
+h1{font-size:32px;line-height:1.1;margin:0 0 12px}h2{font-size:21px;margin:36px 0 8px}
+button{font:600 17px system-ui,sans-serif;min-height:48px;padding:0 24px;border:0;border-radius:8px;background:var(--key);color:var(--on);cursor:pointer}button:disabled{opacity:.55;cursor:default}
+progress{width:100%;height:14px;margin-top:18px;accent-color:var(--key)}dl{display:grid;grid-template-columns:1fr auto;gap:6px 16px}dd{margin:0;font-weight:600;text-align:end}
+.soft{color:var(--soft);font-size:15px}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:start;padding:7px 12px 7px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+</style></head><body>
+<h1>How long does a seed take from where you are?</h1>
+<p>This plays a pretend game for about a minute and a half and times the server. Keep this tab in front until it's done, with no big downloads running.</p>
+<button id="go">Start the test</button>
+<progress id="bar" max="1" value="0" hidden></progress>
+<p id="say" role="status"></p>
+<dl id="out" hidden></dl>
+<p class="soft">Saved with your result: your country, the nearest Cloudflare data centre and today's date. No name or address is saved. Results are visible to anyone with this link.</p>
+<h2>Results so far</h2>
+<div class="scroll"><table><thead><tr><th>Country</th><th>Server</th><th>Seed</th><th>After a sleep</th><th>Slept</th></tr></thead><tbody id="rows"></tbody></table></div>
+<script type="module">
+import { shortTest } from "./run.js";
+const $ = i => document.getElementById(i);
+const row = (cells, tag) => { const e = document.createElement("tr"); for (const c of cells) { const d = document.createElement("td"); d.textContent = c; e.append(d); } return e; };
+async function results() {
+  try {
+    const list = await (await fetch("results")).json();
+    $("rows").replaceChildren(...list.map(r => row([r.country, r.region === "auto" ? r.colo : `${r.colo} (${r.region})`, `${Math.round(r.warm)} ms`, r.slept ? `${Math.round(r.asleep)} ms` : "–", `${r.slept} of ${r.naps}`])));
+    if (!list.length) $("rows").replaceChildren(row(["None yet"]));
+  } catch { $("rows").replaceChildren(row(["Couldn't load the results"])); }
+}
+$("go").onclick = async () => {
+  $("go").disabled = true; $("bar").hidden = false; $("out").hidden = true;
+  try {
+    const r = await shortTest(location.href, "auto", (text, done) => { $("say").textContent = text; $("bar").value = done; });
+    $("bar").value = 1;
+    $("out").replaceChildren(...[["Seed, usually", `${Math.round(r.warm)} ms`], ["Seed, slowest 5%", `${Math.round(r.warm95)} ms or more`], ["Seed after a sleep", r.slept ? `${Math.round(r.asleep)} ms` : "it never slept"], ["To the nearest Cloudflare data centre", `${Math.round(r.edge)} ms`], ["Your server's data centre", r.colo], ["Every move kept", r.ok ? "Yes" : `No: ${r.problems.join("; ")}`]]
+      .flatMap(([a, b]) => { const t = document.createElement("dt"), d = document.createElement("dd"); t.textContent = a; d.textContent = b; return [t, d]; }));
+    $("out").hidden = false;
+    const { problems, rows, ...send } = r;
+    const saved = await fetch("results", { method: "POST", body: JSON.stringify(send) });
+    $("say").textContent = saved.ok ? "Done, and saved. Thank you!" : `Done, but not saved: ${await saved.text()}`;
+    await results();
+  } catch (e) { $("say").textContent = `The test failed: ${e.message}. Reload the page and try again.`; }
+  $("go").disabled = false;
+};
+results();
+</script></body></html>
