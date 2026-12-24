@@ -958,7 +958,7 @@ finish) and `--bot-delete-profile=F` (delete the profile mid-run, then continue)
 
 ## Part 19: game version v0.115.0 (public beta) and moving to the next one
 
-The mod is now built for the beta, v0.115.0 (commit 5b7e59a8). Earlier parts describe v0.111.1; commit `5f12221` is the
+The mod is now built for the beta, v0.115.0 (commit 5b7e59a8). Earlier parts describe v0.111.1; commit `ad02ea8` is the
 last build for it.
 
 **What the update broke.** The build found the renamed code; starting the game found one hook whose method now returns
