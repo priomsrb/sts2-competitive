@@ -68,8 +68,7 @@ internal static class Outbox
         }
         if (op is "finish" or "abandon")
         {
-            using JsonDocument ended = JsonDocument.Parse(raw);
-            RankedProfile.JustEnded = op == "abandon" ? "abandoned" : ended.RootElement.GetProperty("result").GetString();
+            RankedProfile.Behind = true;
         }
         Kick(account);
     }

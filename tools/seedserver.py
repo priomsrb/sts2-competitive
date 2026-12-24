@@ -542,7 +542,8 @@ class Records:
                 continue
             win = r["result"] == "win" and status in ("verified", *self.UNCHECKED)
             out.append({"run": run, "account": fingerprint(r["account"]), "at": r.get("finished_at", 0),
-                        "outcome": "win" if win else "loss", "verdict": status, "warnings": [f"{w['room'] or 'run'}: {w['text']}" for w in verdict.get("warnings", [])],
+                        "outcome": "win" if win else "loss", "abandoned": bool(r.get("abandoned")),
+                        "verdict": status, "warnings": [f"{w['room'] or 'run'}: {w['text']}" for w in verdict.get("warnings", [])],
                         "category": category(settings) if settings else None})
         out.sort(key=lambda o: o["at"])
         return out

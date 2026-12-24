@@ -178,8 +178,10 @@ internal static class RankedSwitch
     private static Control? _updateRow;
     private static Label? _updateText;
     private static Button? _update, _stats;
-    private static Label? _board, _rate, _streak, _last;
-    private static Control? _rows;
+    private static Label? _board, _rate, _streak, _last, _ago;
+    private static TextureRect? _lastIcon;
+    private static NAscensionPanel? _picker;
+    private static string? _shown;
     private static bool _dread;
 
     public static void Show(Control screen, bool singleplayer)
@@ -194,6 +196,12 @@ internal static class RankedSwitch
                 RankedProfile.Load();
             }
             return;
+        }
+        // Each screen is kept and used again, but this class knows one panel: the one from an earlier visit goes.
+        if (screen.GetNodeOrNull("RankedSwitch") is { } old)
+        {
+            screen.RemoveChild(old);
+            old.QueueFree();
         }
         if (!singleplayer || !RankedMode.Available)
         {
@@ -211,7 +219,7 @@ internal static class RankedSwitch
         _box = RankedUi.Button("On", 26, Toggle);
         _box.CustomMinimumSize = new Vector2(84, 0);
         _box.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        var words = new VBoxContainer { CustomMinimumSize = new Vector2(330, 0) };
+        var words = new VBoxContainer { CustomMinimumSize = new Vector2(225, 0) }; // for the longer status texts
         words.AddThemeConstantOverride("separation", 0);
         words.AddChild(RankedUi.Text("Ranked run", 28, RankedUi.Gold));
         _status = RankedUi.Text("", 20, RankedUi.Cream);
@@ -229,17 +237,34 @@ internal static class RankedSwitch
         _updateRow = Line(_updateText, _update);
         _updateRow.Visible = false;
         _dread = screen is NDreadScreen;
-        _board = RankedUi.Text("", 20, RankedUi.Dim);
-        var rows = new VBoxContainer();
-        rows.AddThemeConstantOverride("separation", 0);
-        rows.AddChild(Stat("Win rate", out _rate));
-        rows.AddChild(Stat("Win streak", out _streak));
-        _rows = rows;
+        _picker = Traverse.Create(screen).Field("_ascensionPanel").GetValue<NAscensionPanel>();
+        _board = RankedUi.Text("", 20, RankedUi.Gold);
+        var grid = new GridContainer { Columns = 2 };
+        grid.AddThemeConstantOverride("h_separation", 18);
+        grid.AddThemeConstantOverride("v_separation", 0);
+        _rate = Stat(grid, "Win rate");
+        _streak = Stat(grid, "Win streak");
+        // The last run: the character's icon, how it went, how long ago. As tall without an icon, so the panel doesn't jump.
+        _lastIcon = new TextureRect
+        {
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            CustomMinimumSize = new Vector2(30, 30),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _last = RankedUi.Text("", 20, RankedUi.Cream);
+        _ago = RankedUi.Text("", 20, RankedUi.Cream);
+        var lastRun = new HBoxContainer { CustomMinimumSize = new Vector2(0, 30) };
+        lastRun.AddThemeConstantOverride("separation", 6);
+        lastRun.AddChild(_lastIcon);
+        lastRun.AddChild(_last);
+        lastRun.AddChild(_ago);
+        grid.AddChild(RankedUi.Text("Last run", 20, RankedUi.Dim));
+        grid.AddChild(lastRun);
         var stats = new VBoxContainer();
         stats.AddThemeConstantOverride("separation", 0);
         stats.AddChild(_board);
-        stats.AddChild(rows);
-        stats.AddChild(Stat("Last run", out _last));
+        stats.AddChild(grid);
         _stats = RankedUi.Button("My stats", 20, () => RankedUi.OpenPage("/#profile=" + RankedAccount.Fingerprint));
         _stats.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
         var lines = new VBoxContainer();
@@ -254,7 +279,7 @@ internal static class RankedSwitch
         int ticks = 0;
         again.Timeout += () =>
         {
-            if (panel.IsVisibleInTree() && (++ticks % 5 == 0 || RankedProfile.JustEnded != null))
+            if (panel.IsVisibleInTree() && (++ticks % 5 == 0 || RankedProfile.Behind))
             {
                 RankedProfile.Load();
             }
@@ -291,49 +316,60 @@ internal static class RankedSwitch
         });
     }
 
-    private static HBoxContainer Stat(string what, out Label value)
+    /// <summary>One line of the record: what it is, and the value right after it.</summary>
+    private static Label Stat(GridContainer grid, string what)
     {
-        Label name = RankedUi.Text(what, 20, RankedUi.Cream);
-        name.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        value = RankedUi.Text("", 20, RankedUi.Cream);
-        return Line(name, value);
+        Label value = RankedUi.Text("", 20, RankedUi.Cream);
+        grid.AddChild(RankedUi.Text(what, 20, RankedUi.Dim));
+        grid.AddChild(value);
+        return value;
     }
 
-    /// <summary>Show what the server last said (see <see cref="RankedProfile"/>).</summary>
+    /// <summary>Show what the server last said (see <see cref="RankedProfile"/>) about the mode and ascension picked here.</summary>
     public static void FillStats()
     {
         if (_panel == null || !GodotObject.IsInstanceValid(_panel))
         {
             return;
         }
+        int ascension = _picker != null && GodotObject.IsInstanceValid(_picker) ? _picker.Ascension : 0;
         RankedProfile.Data? p = RankedProfile.Latest;
-        RankedProfile.Board? board = p?.Main(_dread);
-        _rows!.Visible = board != null;
+        RankedProfile.Board? board = RankedProfile.At(ascension, _dread);
+        RankedProfile.Finished? last = p?.Last(ascension, _dread);
+        string where = _dread ? "Dread" : $"Ascension {ascension}";
         _board!.Text = p == null ? (RankedProfile.Unreachable ? "Can't reach the ranked server" : "Loading your record…")
-            : (board != null ? $"Your record, {board.Name}" : _dread ? "No finished ranked Dread runs yet" : "No finished ranked runs yet")
-              + (RankedProfile.Unreachable ? " (offline)" : "");
-        if (board != null)
+            : where + (RankedProfile.Unreachable ? " (offline)" : RankedProfile.Behind || Outbox.PendingCount > 0 ? " (uploading…)" : "");
+        _rate!.Text = board == null ? "–"
+            : (100.0 * board.Wins / Math.Max(1, board.Wins + board.Losses)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+              + $"% ({board.Wins} W, {board.Losses} L)";
+        _streak!.Text = board == null ? "–" : board.Best > board.Streak ? $"{board.Streak} (best {board.Best})" : $"{board.Streak}";
+        string text = last == null ? "–" : last.Result switch
         {
-            _rate!.Text = (100.0 * board.Wins / Math.Max(1, board.Wins + board.Losses)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + $"% ({board.Wins} W, {board.Losses} L)";
-            _streak!.Text = board.Best > board.Streak ? $"{board.Streak} (best {board.Best})" : $"{board.Streak}";
+            "win" => "Win",
+            "abandoned" => "Abandoned",
+            "failed" => "Failed check",
+            _ => "Loss",
+        } + ",";
+        _ago!.Text = last == null ? "" : Ago(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - last.At);
+        string all = $"{_board.Text}; {_rate.Text}; streak {_streak.Text}; last run {last?.Character} {text} {_ago.Text}";
+        if (_shown != all)
+        {
+            _shown = all;
+            Log.Info($"[{RankedSpireMod.Id}] ranked panel: {all}; {Outbox.PendingCount} upload(s) waiting");
         }
-        string? last = RankedProfile.JustEnded ?? (Outbox.PendingCount > 0 ? "uploading" : p?.Last);
-        var (text, color) = last switch
-        {
-            "uploading" => ("Uploading…", RankedUi.Gold),
-            "win" => ("Win", RankedUi.Gold),
-            "loss" => ("Loss", RankedUi.Cream),
-            "abandoned" => ("Abandoned, a loss", RankedUi.Cream),
-            "failed" => ("Didn't pass the check, a loss", RankedUi.Red),
-            _ => ("None", RankedUi.Dim),
-        };
-        if (_last!.Text != text)
-        {
-            Log.Info($"[{RankedSpireMod.Id}] ranked panel: {_board.Text}; {_rate!.Text}; streak {_streak!.Text}; last run {text}; {Outbox.PendingCount} upload(s) waiting");
-        }
-        _last.Text = text;
-        _last.AddThemeColorOverride("font_color", color);
-        ((Control)_last.GetParent()).Visible = last != null;
+        _lastIcon!.Texture = last == null ? null
+            : MegaCrit.Sts2.Core.Models.ModelDb.AllCharacters.FirstOrDefault(c => c.Id.Entry == last.Character)?.IconTexture;
+        _lastIcon.Visible = _lastIcon.Texture != null;
+        _last!.Text = text;
+        _last.AddThemeColorOverride("font_color", last?.Result switch { "win" => RankedUi.Gold, "failed" => RankedUi.Red, _ => RankedUi.Cream });
+    }
+
+    private static string Ago(double seconds)
+    {
+        string Of(double n, string unit) => $"{(int)n} {unit}{((int)n == 1 ? "" : "s")} ago";
+        double minutes = seconds / 60, hours = minutes / 60, days = hours / 24;
+        return minutes < 1 ? "just now" : hours < 1 ? Of(minutes, "minute") : days < 1 ? Of(hours, "hour")
+            : days < 60 ? Of(days, "day") : days < 730 ? Of(days / 30.44, "month") : Of(days / 365.25, "year");
     }
 
     private static HBoxContainer Line(params Control[] parts)
@@ -369,6 +405,13 @@ internal static class RankedSwitch
 
     public static void PressForTest(string which) =>
         (which == "my-stats" ? _stats : _update)!.EmitSignal(BaseButton.SignalName.Pressed);
+
+    /// <summary>As the picker's arrows do. (A new profile has no levels to pick yet, and the picker is hidden.)</summary>
+    public static void PickAscensionForTest(int level)
+    {
+        _picker!.SetMaxAscension(10);
+        _picker.SetAscensionLevel(level);
+    }
 
     public static void ToggleForTest() => _box!.EmitSignal(BaseButton.SignalName.Pressed);
 }
@@ -421,4 +464,10 @@ internal static class AbandonWarningPatch
         ____verticalPopup.YesButton.SetText("Take the loss");
         ____verticalPopup.NoButton.SetText("Keep playing");
     }
+}
+
+[HarmonyPatch(typeof(NAscensionPanel), nameof(NAscensionPanel.SetAscensionLevel))]
+internal static class RankedStatsFollowAscensionPatch
+{
+    private static void Postfix() => RankedSwitch.FillStats();
 }

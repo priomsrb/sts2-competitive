@@ -3,7 +3,7 @@
   "name": "Ranked Spire",
   "author": "sts2-competitive",
   "description": "Ranked play: win rates and win streaks on a public leaderboard, with a server giving each run its randomness.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "has_dll": true,
   "has_pck": false,
   "dependencies": [],

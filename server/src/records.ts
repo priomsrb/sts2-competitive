@@ -9,7 +9,7 @@ const FULL_BOARD = 10; // with fewer ranked players than this, players with fewe
 
 type Category = { character?: string; ascension?: number; mode: string; version?: string };
 export type Board = Partial<Record<"character" | "ascension" | "mode" | "version", string>>;
-type Outcome = { run: string; account: string; at: number; outcome: "win" | "loss"; verdict: string; warnings: string[]; category: Category | null };
+type Outcome = { run: string; account: string; at: number; outcome: "win" | "loss"; abandoned: boolean; verdict: string; warnings: string[]; category: Category | null };
 const UNCHECKED = ["pending", "verifying", "error"];
 export type RunRow = {
   run: string; fingerprint: string; version: string; settings: string | null; result: string | null; abandoned: number;
@@ -47,7 +47,7 @@ function outcomes(rows: RunRow[]): Outcome[] {
     if (UNCHECKED.includes(status) && !r.settings) continue;
     const win = r.result === "win" && (status === "verified" || UNCHECKED.includes(status));
     const warnings: { room: string | null; text: string }[] = r.warnings ? JSON.parse(r.warnings) : [];
-    out.push({ run: r.run, account: r.fingerprint, at: r.finished_at ?? 0, outcome: win ? "win" : "loss",
+    out.push({ run: r.run, account: r.fingerprint, at: r.finished_at ?? 0, outcome: win ? "win" : "loss", abandoned: !!r.abandoned,
       verdict: status, warnings: warnings.map(w => `${w.room || "run"}: ${w.text}`), category: settings && category(settings) });
   }
   return out.sort(by(o => o.at));

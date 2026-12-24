@@ -109,7 +109,7 @@ internal static class RankedUi
 /// <summary>
 /// Testing: <c>--test-ui-screenshots=FOLDER</c> saves a picture of the game every 2 seconds, named by the time since
 /// the start; <c>--test-ui-steps=SEC:STEP,...</c> does things a player would do, at those times.
-/// Steps: singleplayer, dread, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, my-stats, get-update, quit, lose, close.
+/// Steps: singleplayer, dread, ascension-N, back, embark, toggle, badge (hover it), pause-abandon, menu-abandon, yes, no, my-stats, get-update, quit, lose, close.
 /// </summary>
 internal static class UiTest
 {
@@ -185,6 +185,10 @@ internal static class UiTest
                 MegaCrit.Sts2.Core.Saves.SaveManager.Instance.MarkFtueAsComplete("dread_disclaimer"); // or its rules cover the screen
                 AccessTools.Method(typeof(MegaCrit.Sts2.Core.Nodes.Screens.MainMenu.NSingleplayerSubmenu), "OpenDreadScreen")
                 .Invoke(menu!.OpenSingleplayerSubmenu(), new object?[] { null }); break;
+            case "ascension-0" or "ascension-3" or "ascension-5" or "ascension-10":
+                RankedSwitch.PickAscensionForTest(int.Parse(step[10..]));
+                break;
+            case "back": menu!.SubmenuStack.Pop(); break;
             case "embark":
                 Press(Field(Find<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>(), "_embarkButton"));
                 break;
