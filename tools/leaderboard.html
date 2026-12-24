@@ -229,6 +229,7 @@ function showFilters(versions) {
   $("version").value = state.version;
 }
 
+const filtered = () => state.character || state.level !== "" || state.version;
 function boardName() {
   const parts = [state.character ? "The " + nameOf(state.character) : "All characters"];
   parts.push(state.level === "" ? "every ascension and Dread" : state.level === "dread" ? "Dread" : "ascension " + state.level);
@@ -250,7 +251,7 @@ function ranking(title, hint, rows, none, value, fewer = [], fewerTitle = "") {
   if (!rows.length && !fewer.length) { panel.append(el("p", { class: "empty", text: none })); return panel; }
   const row = (r, i) => el("a", { class: i === null ? "row unranked" : "row", href: address({ account: r.account }) },
     el("i", { text: i === null ? "–" : i + 1 }), icon(r.character),
-    el("span", {}, el("b", { text: r.name || "Unnamed", title: r.name }), el("small", { text: r.account })),
+    el("span", {}, el("b", { text: r.name || "Unnamed", title: r.name })),
     el("span", { class: "big" }, ...value(r)));
   panel.append(...rows.slice(0, SHORT).map(row));
   if (rows.length > SHORT) {
@@ -263,7 +264,7 @@ function ranking(title, hint, rows, none, value, fewer = [], fewerTitle = "") {
 }
 
 function showBoard(d) {
-  showHeader("Ranked leaderboard", `${boardName()}. ${count(d.players, "player")}, ${count(d.runs, "finished run")}.`, state.character);
+  showHeader("Ranked leaderboard", `${filtered() ? boardName() + ". " : ""}${count(d.players, "player")}, ${count(d.runs, "finished run")}.`, state.character);
   $("view").replaceChildren(el("div", { class: "two" },
     ranking("Highest win rate", `Players need ${count(d.minRuns, "finished run")} here to be ranked.`, d.winRate,
       "No finished runs here yet.",
@@ -307,7 +308,9 @@ function runRow(h) {
 function showPlayer(p) {
   const v = p.view, t = v.record, left = v.minRuns - t.runs;
   const now = p.inProgress.length ? "Playing a run now." : "";
-  showHeader(p.name || (p.history.length || now ? "Unnamed" : "No runs yet"), `${boardName()}. Player ID ${p.account}. ${now}`, state.character || t.character || p.overall.character);
+  const last = p.history.length && p.history[0].at ? `Last played ${day(p.history[0].at)}.` : "";
+  showHeader(p.name || (p.history.length || now ? "Unnamed" : "No runs yet"),
+    `Player stats${filtered() ? ": " + boardName() : ""}. ${now || last}`, state.character || t.character || p.overall.character);
   const figure = (value, label, extra, cls) => el("div", {}, el("b", { text: value }), el("span", { text: label }),
     extra ? el("small", { class: cls, text: extra }) : null);
   const shown = new Set(v.runs), history = p.history.filter(h => shown.has(h.run));
@@ -366,7 +369,7 @@ async function search() {
   try { players = await getJson("/players?q=" + encodeURIComponent(text)); } catch { players = []; }
   if (mine !== typing) return players;
   box.replaceChildren(...(players.length ? players.map(p => el("a", { href: "#profile=" + encodeURIComponent(p.account), click: closeSearch },
-    p.name || "Unnamed", " ", el("small", { text: p.account }))) : [el("span", { class: "soft", text: "No player found" })]));
+    p.name || "Unnamed")) : [el("span", { class: "soft", text: "No player found" })]));
   box.hidden = false;
   return players;
 }
