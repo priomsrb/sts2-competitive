@@ -114,6 +114,7 @@ footer p { margin: 0 0 4px; max-width: 80ch; }
 @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   #art { opacity: .5; }
+  .top { gap: 12px; } .top > a { font-size: 17px; gap: 7px; white-space: nowrap; flex: none; } .find { min-width: 0; }
   .title { padding-block: 24px 22px; } .title p { font-size: 16px; }
   .faces { gap: 6px; } .faces button { height: 56px; aspect-ratio: auto; } .faces img { object-position: 50% 30%; }
   .faces span { padding: 0; height: 1px; opacity: 0; overflow: hidden; } .faces .all img { width: 70%; margin: 0; }
@@ -131,7 +132,7 @@ footer p { margin: 0 0 4px; max-width: 80ch; }
   <div id="art"><img id="art-img" alt=""></div>
   <div class="wrap">
     <div class="top">
-      <a href="#"><img src="/art/trophy.webp" alt="" onerror="this.remove()">Leaderboard</a>
+      <a href="#"><img src="/art/trophy.webp" alt="" onerror="this.remove()">Spire Leaderboard</a>
       <form class="find" id="find" role="search">
         <input id="find-text" type="search" placeholder="Find a player" aria-label="Find a player" autocomplete="off">
         <div id="found" hidden></div>
