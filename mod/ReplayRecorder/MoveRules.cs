@@ -8,6 +8,7 @@ using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
@@ -20,6 +21,7 @@ using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Replay;
+using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 
@@ -420,6 +422,28 @@ internal static class MoveRules
             {
                 Observe(__result, chosen => Judge(__originalMethod.Name, chosen.ToList(), __state));
             }
+        }
+    }
+
+    /// <summary>
+    /// A card reward's answer must be a card or an option it offers now. The game keeps the list of options it made at
+    /// first, so an answer that names the one reroll a second time would roll the cards again.
+    /// </summary>
+    public static void OnCardRewardAnswer(CardReward reward, int? index)
+    {
+        if (!Checking)
+        {
+            return;
+        }
+        int cards = reward.Cards.Count(), options = CardRewardAlternative.Generate(reward).Count;
+        const string skipped = "skipped a card reward that can't be skipped";
+        if (index is { } i && (i < 0 || i >= cards + options))
+        {
+            Break($"took option {i + 1} of a card reward with {cards} cards and {options} other options (a reroll already used, say)");
+        }
+        else if (index == null && !reward.CanSkip && !LeftOpen(skipped))
+        {
+            Break(skipped);
         }
     }
 

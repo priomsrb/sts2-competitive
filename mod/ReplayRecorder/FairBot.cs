@@ -119,6 +119,13 @@ internal static class FairBot
     private static bool Rich => MegaCrit.Sts2.Core.Helpers.CommandLineHelper.HasArg("bot-rich");
 
     /// <summary>
+    /// --bot-cards=CARD,potion:POTION,...: gives the bot these on each of a fight's first four turns (recorded console
+    /// commands), with energy to play them, and it plays them first.
+    /// </summary>
+    private static readonly string[] Given =
+        (MegaCrit.Sts2.Core.Helpers.CommandLineHelper.GetValue("bot-cards") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
     /// --bot-direct-console=CMD: tamper test. At the start of the second fight, run CMD the way the console does in
     /// single-player (directly, outside the action queue, so it isn't recorded).
     /// </summary>
@@ -174,6 +181,20 @@ internal static class FairBot
                 rm.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, "block 999", true));
                 await Idle(ct);
             }
+            if (turn <= 4 && Given.Length > 0)
+            {
+                foreach (string command in Given.Select(g => g.StartsWith("potion:") ? "potion " + g[7..] : $"card {g} hand").Append("energy 9"))
+                {
+                    rm.ActionQueueSynchronizer.RequestEnqueue(new MegaCrit.Sts2.Core.DevConsole.ConsoleCmdGameAction(player, command, true));
+                    await Idle(ct);
+                }
+                if (player.Potions.FirstOrDefault(p => Given.Contains("potion:" + p.Id.Entry)) is { } potion)
+                {
+                    potion.EnqueueManualUse(player.Creature);
+                    await Task.Delay(300, ct);
+                    await Idle(ct);
+                }
+            }
             for (int plays = 0; plays < 40; plays++)
             {
                 await Idle(ct);
@@ -188,7 +209,7 @@ internal static class FairBot
                 {
                     break;
                 }
-                CardModel card = random.NextItem(cards)!;
+                CardModel card = cards.FirstOrDefault(c => Given.Contains(c.Id.Entry)) ?? random.NextItem(cards)!;
                 tried.Add(card);
                 Creature? target = null;
                 if (card.TargetType == TargetType.AnyEnemy)

@@ -15,6 +15,7 @@ v0.115.0.
 | | Cheat | What stops it | Tested |
 |---|---|---|---|
 | 🟡 | Reading upcoming cards, rolls or enemy moves from memory | They don't exist on the player's PC yet: the server gives a new seed for each move | By design; which seed each roll uses was checked in the event sweep and full runs |
+| ✅ | Reading the top of the draw pile before playing it (Havoc, Cascade, The Devil, Distilled Chaos, Ki Chant), or before a choice made in the middle of a draw (Stratagem) | The move's or choice's seed reshuffles the pile before a card is taken or shown (rules 6). Until 24 December the order from before the move was used, and nothing in a recording shows that someone read it | The pile in memory compared with the cards that came: right every time without the fix, no better than chance with it (`--test-peek`). Lost Lute, Mayhem and I Am Invincible: same code, not measured on their own |
 | 🟡 | Working out future seeds | Each run has its own secret, shown only when the run is over | Server tests (the secret is withheld); the cryptography is standard and wasn't attacked |
 | ✅ | Asking for a seed, then changing the move | The server logs the move before giving its seed; the replay must make the same move | By hand (changed and blank moves); server tests (a used seed refuses another move) |
 | ✅ | Asking for seeds and hiding them: fights started over, their seeds listed where nothing is replayed | The seeds are followed in order through the rooms (`tools/seedchain.py`), which leaves no choice about any number. Open until 24 December | Cheat check (`hide-end`, `hide-rooms`, `sent:end-seeds`, `sent:gap`) |
@@ -35,6 +36,7 @@ v0.115.0.
 | ✅ | Save and quit to replay a room with better luck | Continue picks up where the room was quit, with the same seeds | Cheat check (`skip-resume`); event sweep, shops, rest sites |
 | ✅ | Quitting after a start-of-fight choice (Gambling Chip) to redraw the hand | Same; found in a real run on 23 December, and open until then. Runs registered before the fix (rules 2) are still judged without it | Cheat check (`redraw`) |
 | ✅ | Giving up a bad run without a loss | An abandoned run is a loss at once; one run at a time per account | Server tests |
+| ❌ | Leaving a run that is about to be lost open for good | The account can't start another run, but its record stays on the board as it was. Not decided yet (`TODO.md`) | |
 | ✅ | Starting a run again until it looks good | Same: each start counts | Server tests |
 | ✅ | Quitting after a won fight and going on differently: other rolls for a reward, or for the next room | Continue makes the same moves again with the same seeds, and a run that doesn't fails (rules 4). Under rules 3 it is only a warning: some honest games still gave new seeds then | Cheat check (`rewards-again`) |
 
@@ -60,6 +62,7 @@ The game trusts its own screens for these, so the verifier checks them itself.
 | ✅ | Going to a map room no path leads to | Cheat check (`map-jump`) |
 | ✅ | Taking the same reward twice | Cheat check (`reward-twice`) |
 | ✅ | Choosing more cards than allowed, or ones not on offer | Cheat check (`greedy-choice`: more than allowed) |
+| ✅ | Rerolling a card reward more than once with Driftwood | Cheat check (`many-rerolls`). Until 24 December only a bug hid this: any run with a reroll failed, honest or not |
 | ✅ | Skipping a choice that can't be skipped, and quitting so that it isn't looked at again | Cheat check (`skip-and-quit`). Quitting excused every skipped choice in the room until 24 December; now only the one still open, with nothing done after it |
 | 🟡 | Throwing away or using a potion that isn't there | Cheat check (`empty-discard`); using one was never tried |
 | 🟡 | Leaving a fight or an event early | Written, never tried |
@@ -124,6 +127,8 @@ A check that turns down honest players is as bad as a missing one.
 | ✅ | The later of those two wins again under rules 5's checks | Verified, no move turned down |
 | ✅ | A bot that clicks a second room, and throws potions away, at the moments the game now ignores it, with and without quits | Verified |
 | ✅ | Whole runs under rules 5: three wins and three losses, most with server outages, up to 12 quits, or 0.6 s of lag | Verified without warnings. The first tries found three bugs that failed honest runs: a move queued behind End Turn, unsent moves sent twice at the menu, and a click overtaking a chest's relic (fixed 24 December) |
+| ✅ | Bots that use Driftwood's one reroll on each card reward, with quits after it and while the new cards are on screen | Verified. Until 24 December every run with a reroll failed |
+| ✅ | Whole runs under rules 6: two wins and two losses with 11 to 15 quits each, two with server outages, one with Driftwood's rerolls and one with Havoc, Ki Chant and Distilled Chaos | Verified. One got a warning, as the verifier's game crashed on a room and passed on the retry |
 | ✅ | A bot that saves and quits, one that quits again while the room is being played back, and one that loses by itself | All pass |
 | ✅ | A bot's full Dread win (ascension 10, 49 rooms), and two standard runs lost after act 1 | All verified |
 | ❌ | A standard run at a high ascension, registered with its settings | Not tried yet |

@@ -1,9 +1,13 @@
 using System.Collections.Generic;
+using System.Reflection;
+using System.Threading.Tasks;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Models.Enchantments;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Runs;
@@ -35,6 +39,8 @@ internal static class DrawOrder
             Pinned.Add(card);
         }
     }
+
+    public static bool IsPinned(CardModel card) => Pinned.Contains(card);
 
     public static void Unpin(CardModel card) => Pinned.Remove(card);
 
@@ -71,6 +77,70 @@ internal static class DrawOrder
     }
 
     public static void Clear() => Pinned.Clear();
+}
+
+/// <summary>
+/// Whatever takes cards off the top of the draw pile must do so in the order the latest input's seed gives it: until
+/// then the pile has the order from before the input, which a memory reader already knows. The game reads the pile
+/// directly, with no random number that would apply the seed. A draw does so as it starts (<see cref="ResolveBeforeStatePatch"/>);
+/// from rules 6 on also: cards played from the pile (Havoc, Distilled Chaos, Mayhem...), Ki Chant and I Am Invincible,
+/// which look at its top themselves, and the rest of a draw after a choice made in the middle of it (Stratagem, on the
+/// shuffle).
+/// </summary>
+internal static class DrawPileTop
+{
+    private static bool On => InputSeeds.Enabled && InputSeeds.Rules >= 6;
+
+    /// <summary>Each step of a draw, or of playing cards from the pile, calls ShuffleIfNecessary just before it takes a card.</summary>
+    [HarmonyPatch]
+    private static class AfterShufflePatch
+    {
+        private static IEnumerable<MethodBase> TargetMethods() => new[]
+        {
+            AccessTools.Method(typeof(CardPileCmd), nameof(CardPileCmd.ShuffleIfNecessary)),
+            AccessTools.Method(typeof(CardPileCmd), nameof(CardPileCmd.Shuffle)),
+        };
+
+        private static void Postfix(ref Task __result)
+        {
+            if (On)
+            {
+                __result = __result.IsCompletedSuccessfully ? Fresh() : FreshAfter(__result);
+            }
+        }
+    }
+
+    private static async Task FreshAfter(Task shuffling)
+    {
+        await shuffling;
+        await Fresh();
+    }
+
+    /// <summary>Ask for the seed if none was asked for yet, and apply it once it is here; the game goes on meanwhile.</summary>
+    private static Task Fresh()
+    {
+        InputSeeds.Need();
+        return InputSeeds.HasPending ? InputSeeds.WaitForSeeds("draw pile") : Task.CompletedTask;
+    }
+
+    [HarmonyPatch]
+    private static class BeforeLookPatch
+    {
+        private static IEnumerable<MethodBase> TargetMethods() => new[]
+        {
+            AccessTools.Method(typeof(KiChant), "OnPlay"),
+            AccessTools.Method(typeof(IAmInvincible), nameof(IAmInvincible.AfterAutoPostPlayPhaseEntered)),
+        };
+
+        private static void Prefix()
+        {
+            if (On)
+            {
+                InputSeeds.Need();
+                InputSeeds.Resolve("draw pile");
+            }
+        }
+    }
 }
 
 [HarmonyPatch(typeof(CardPile), nameof(CardPile.MoveToTopInternal))]

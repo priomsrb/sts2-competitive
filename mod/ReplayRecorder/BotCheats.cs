@@ -9,6 +9,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
@@ -17,6 +18,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Replay;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
@@ -361,6 +363,61 @@ internal static class BotCheats
                 ThrowAway("on the rewards screen");
             }
         }
+    }
+
+    /// <summary>
+    /// With Driftwood: one-reroll uses each card reward's reroll, which is honest; reroll-quit does too, and quits with the
+    /// new cards on screen (floors 2 and 3); many-rerolls sends the same answer three times, for three sets of new cards.
+    /// </summary>
+    [HarmonyPatch(typeof(NCardRewardSelectionScreen), nameof(NCardRewardSelectionScreen.OptionSelected))]
+    private static class RerollCardsPatch
+    {
+        private static CardReward? _reward;
+        private static int _reroll, _times;
+        private static readonly HashSet<int> QuitOn = new();
+
+        private static bool Prepare() => Cheat is "one-reroll" or "reroll-quit" or "many-rerolls";
+
+        private static bool Prefix(ref Task<int?> __result)
+        {
+            if (CardRewardOpenPatch.Open is not { } reward)
+            {
+                return true;
+            }
+            if (_reward != reward)
+            {
+                (_reward, _times) = (reward, 0);
+                _reroll = CardRewardAlternative.Generate(reward).ToList().FindIndex(a => a.OptionId == "REROLL");
+            }
+            if (_reroll >= 0 && _times < (Cheat == "many-rerolls" ? 3 : 1))
+            {
+                _times++;
+                Say($"reroll {_times} of {string.Join(", ", reward.Cards.Select(c => c.Id.Entry))}");
+                __result = Soon(reward.Cards.Count() + _reroll);
+                return false;
+            }
+            if (Cheat == "reroll-quit" && _times > 0 && Floor is 2 or 3 && QuitOn.Add(Floor))
+            {
+                BotSaveQuit.QuitNow($"with the new cards on screen: {string.Join(", ", reward.Cards.Select(c => c.Id.Entry))}");
+            }
+            return true;
+        }
+
+        private static async Task<int?> Soon(int answer)
+        {
+            await Task.Delay(60);
+            return answer;
+        }
+    }
+
+    [HarmonyPatch(typeof(CardReward), "OnSelect")]
+    private static class CardRewardOpenPatch
+    {
+        public static CardReward? Open;
+
+        private static bool Prepare() => Cheat is "one-reroll" or "reroll-quit" or "many-rerolls";
+
+        private static void Prefix(CardReward __instance) => Open = __instance;
     }
 
     /// <summary>skip-and-quit: no answer to a choice that must be made (on floor 2), then a quit on the fight's rewards.</summary>

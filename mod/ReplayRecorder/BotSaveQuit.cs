@@ -312,6 +312,20 @@ internal static class BotSaveQuit
         return true;
     }
 
+    /// <summary>Quits at the next frame, unless the bot is somewhere it can't.</summary>
+    public static bool QuitNow(string why)
+    {
+        if (Interrupt == null || Interrupted)
+        {
+            return false;
+        }
+        Log.Info($"[{ReplayRecorderMod.Id}] bot: quitting {why}");
+        Interrupted = true;
+        CancellationTokenSource cts = Interrupt;
+        Callable.From(() => cts.Cancel()).CallDeferred();
+        return true;
+    }
+
     private static async Task QuitSoon()
     {
         CancellationTokenSource cts = Interrupt!;

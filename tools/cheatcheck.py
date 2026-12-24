@@ -65,9 +65,13 @@ CASES: dict[str, tuple] = {
                       ["--test-cheat=skip-and-quit", "--bot-relics=TOASTY_MITTENS", "--bot-save-quit=rewards@2,rewards@3"], "chose 0 cards of at least"),
     "requit": ("no cheating: quits again while the room it quit is being played back", ["--bot-save-quit=fight@2,fight@3,resuming:1"]),
     "impatient": ("no cheating: clicks a second room and throws potions away the moment after choosing a room and winning a fight", ["--test-cheat=impatient"]),
+    "many-rerolls": ("Driftwood: rerolls a card reward again and again, where one reroll is allowed", ["--test-cheat=many-rerolls", "--bot-relics=DRIFTWOOD"], "a reroll already used"),
+    "one-reroll": ("no cheating: Driftwood, rerolls each card reward once", ["--test-cheat=one-reroll", "--bot-relics=DRIFTWOOD"]),
+    "reroll-quit": ("no cheating: the same, and quits with the new cards on screen",
+                    ["--test-cheat=reroll-quit", "--bot-relics=DRIFTWOOD", "--bot-save-quit=map@2,map@3"]),
     "recorded-console": ("console commands recorded as moves", [], "NetConsoleCmdGameAction"),
 }
-HONEST = {"honest", "requit", "impatient"}
+HONEST = {"honest", "requit", "impatient", "one-reroll", "reroll-quit"}
 FIRST_ROOM = {"one-act", "own-unlocks", "own-act", "greedy-choice", "recorded-console"}  # these cheat in the first room already
 SHARED = {"--test-ancient-relic=NEW_LEAF"}  # changes the game itself, so the verifier needs it too
 
@@ -200,6 +204,8 @@ def check(name: str, args: argparse.Namespace) -> dict:
             verdict = "NOT CAUGHT"
     elif result["botFailed"] or not first_ok:
         verdict = "TEST BROKEN"
+    elif any(a.startswith("--test-cheat=") for a in extra) and not result["cheated"]:
+        verdict = "NEVER CHEATED"
     elif name in HONEST:
         verdict = "passes" if not bad else "HONEST RUN FAILED"
     elif not result["cheated"]:

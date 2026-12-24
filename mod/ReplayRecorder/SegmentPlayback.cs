@@ -532,33 +532,6 @@ internal static class CaptureNextRoomStatePatch
     }
 }
 
-/// <summary>
-/// A card reward shows its pick screen to the local player and waits for a click, even in a replay; during a check (or
-/// while Continue plays a quit room back), treat the player as remote while the reward starts, so the pick comes from
-/// the recorded choice instead.
-/// </summary>
-[HarmonyPatch(typeof(CardReward), "OnSelect")]
-internal static class CardRewardFromRecordingPatch
-{
-    internal static bool Forcing;
-    private static void Prefix() => Forcing = ReplayCheck.Active || RoomResume.AnswersChoices;
-    private static void Postfix() => Forcing = false;
-}
-
-[HarmonyPatch(typeof(LocalContext), nameof(LocalContext.IsMe), typeof(Player))]
-internal static class LocalContextIsMePatch
-{
-    private static bool Prefix(ref bool __result)
-    {
-        if (CardRewardFromRecordingPatch.Forcing)
-        {
-            __result = false;
-            return false;
-        }
-        return true;
-    }
-}
-
 /// <summary>During a check, a run that ends (death or win) also gives the state to compare.</summary>
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
 internal static class CaptureEndStatePatch

@@ -574,6 +574,7 @@ internal static class InputSeeds
             return;
         }
         MoveRules.OnInput(why);
+        PeekProbe.OnInput(why);
         detail = WithChoices(detail);
         _mainThread = System.Environment.CurrentManagedThreadId;
         NoteSeeded(state);
@@ -804,11 +805,13 @@ internal static class InputSeeds
     /// 4: everything is unlocked, whatever the player's profile has (RankedUnlocks).
     /// 5: nothing is taken between an input and what it makes the game roll by itself (Departure), and a move into a rest
     /// site asks for a seed if other inputs are waiting for one (<see cref="OnDemand"/>).
+    /// 6: cards played or shown from the top of the draw pile, and those drawn after a choice made during the draw, come
+    /// from the latest input's seed too (<see cref="DrawPileTop"/>).
     /// </summary>
     public static int Rules => ReplayCheck.Active ? _replayRules
         : !string.IsNullOrEmpty(Server) ? RankedAccount.Rules : CurrentRules;
 
-    public const int CurrentRules = 5;
+    public const int CurrentRules = 6;
 
     private static int _replayRules = 1;
 

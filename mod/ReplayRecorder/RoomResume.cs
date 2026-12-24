@@ -590,8 +590,7 @@ internal static class ResumeChoiceAnswerPatch
     [HarmonyPriority(Priority.First)]
     private static bool Prefix(Player player, uint choiceId, ref Task<PlayerChoiceResult> __result)
     {
-        // A card reward's pick is asked as a remote player's while it is answered from the recording.
-        if (!RoomResume.AnswersChoices || (!LocalContext.IsMe(player) && !CardRewardFromRecordingPatch.Forcing))
+        if (!RoomResume.AnswersChoices || !LocalContext.IsMe(player))
         {
             return true;
         }

@@ -1102,6 +1102,19 @@ move queued just after End Turn, which the game cancels but the recording keeps,
 the same mistake, and worse: it made that move in the next turn with another move's seed, so an honest run with a late
 click and then a quit in the same fight would fail. Both now leave such moves out (`RoomResume.CancelledByEndTurn`).
 
+**The top of the draw pile (rules 6).** A third outside test read the draw pile from memory and knew what Havoc and Distilled
+Chaos would play, every time. A card asks for its seed as it is played, but the seed is applied where something random
+first needs it, and these take the top card without a random number, so they took it in the order from before the move. The
+seed is now applied before each such step, in one place that every draw and automatic play goes through
+(`DrawPileTop` in `DrawOrder.cs`), and before Ki Chant and I Am Invincible look at the pile themselves. That place also covers a
+gap the test didn't name: Stratagem asks for a card in the middle of a draw, and the rest of the draw came in an order
+known before the choice. `--test-peek` counts how often the pile in memory was right.
+
+**Rerolled card rewards.** Driftwood lets each card reward be rerolled once. The verifier took only the reward's first answer
+from the recording, so the pick after a reroll was never made and an honest run failed; Continue had the same mistake. Every
+answer now comes from the recording (`CardRewardAnswers.cs`). The game also keeps the list of options it made at first, so a
+changed game could send the reroll again and again; each answer must now be a card or option on offer at that moment.
+
 **Quitting while the server was away could fail an honest run.** Moves whose seed requests never got through are sent at the
 main menu. The menu can check the server twice at the same time, and then each check sent them and noted their seeds, so
 Continue gave every later move the wrong one. The checks now run one after the other.
