@@ -53,6 +53,8 @@ A display name is 3 to 20 letters, digits, spaces, _ or -, unique ignoring case,
 next to the account's fingerprint, the part nobody can fake.
 
     GET /                       -> the leaderboard page (tools/leaderboard.html)
+    GET /run?run=SEED           -> one run's page (tools/run.html): its floors, fights, deck and relics
+    GET /about?run=SEED         -> whose run it is, how it went and when, for that page
     GET /runs                   -> every run: account fingerprint, seeds handed out, active or result, verdict
     GET /leaderboard?ascension=10&mode=standard[&character=..&version=..&min_runs=10]
                                 -> the highest win rates (of players with enough runs) and longest streaks on that board
@@ -161,7 +163,8 @@ class Store:
         kind = e.get("type", "seed")
         if kind == "register":
             self.runs[e["run"]] = {"account": e["account"], "next": 0, "result": None, "settings": e.get("settings"),
-                                   "rules": e.get("rules", 1), "version": e.get("version", FIRST_VERSION), "secret": e.get("secret")}
+                                   "rules": e.get("rules", 1), "version": e.get("version", FIRST_VERSION), "secret": e.get("secret"),
+                                   "registered_at": e.get("at", 0)}
             self.active[e["account"]] = e["run"]
             self.nonces.add(e["nonce"])
         elif kind == "name":
@@ -378,6 +381,16 @@ class Store:
         if r["result"] is None:
             return {"status": "active"}
         return {"status": "verifying" if (self.files / run / "verifying").exists() else "pending"}
+
+    def about(self, run: str) -> dict | None:
+        with self.lock:
+            r = self.runs.get(run)
+            if r is None or not r["account"]:
+                return None
+            account = fingerprint(r["account"])
+            return {"run": run, "account": account, "name": self.names.get(account), "version": r["version"],
+                    "settings": r.get("settings"), "result": r["result"] or "active", "abandoned": r.get("abandoned", False),
+                    "verdict": self.verdict(run)["status"], "startedAt": r["registered_at"], "finishedAt": r.get("finished_at")}
 
     def summary(self) -> dict:
         with self.lock:
@@ -620,7 +633,8 @@ SEGMENT_NAME = re.compile(r"\d{3}_(act\d_floor\d\d|end)\.mcr")
 MAX_ROOMS = 300
 CHECK_SECONDS, CHECK_SECONDS_PER_ROOM = 300, 30  # how long checking a run may take
 ART = Path(__file__).resolve().parent.parent / "play" / "art"  # the page's pictures (tools/gameart.py)
-ART_NAME = re.compile(r"[a-z\-]{1,40}\.webp")
+ART_NAME = re.compile(r"[a-z0-9_.\-]{1,80}\.(webp|json)")  # .json: names and texts (tools/gamedata.py)
+PAGES = {"/": "leaderboard.html", "/index.html": "leaderboard.html", "/run": "run.html", "/runfile.js": "runfile.js"}
 MAX_SEGMENT_BYTES = 16 * 1024 * 1024
 
 
@@ -894,10 +908,11 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
                 self.end_headers()
                 self.wfile.write(data)
                 return
-            if url.path in ("/", "/index.html"):
-                page = Path(__file__).with_name("leaderboard.html").read_bytes()
+            if url.path in PAGES:
+                name = PAGES[url.path]
+                page = Path(__file__).with_name(name).read_bytes()
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Type", f"text/{'javascript' if name.endswith('.js') else 'html'}; charset=utf-8")
                 self.send_header("Content-Length", str(len(page)))
                 self.end_headers()
                 return self.wfile.write(page)
@@ -908,7 +923,7 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
                     return self._send(404, {"error": "no such picture"})
                 data = picture.read_bytes()
                 self.send_response(200)
-                self.send_header("Content-Type", "image/webp")
+                self.send_header("Content-Type", "application/json" if name.endswith(".json") else "image/webp")
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "max-age=86400")
                 self.end_headers()
@@ -923,6 +938,9 @@ def handler(store: Store, delay: float = 0.0, admin_token: str | None = None, fa
                 return self._send(200, Records(store).profile(query.get("account", [""])[0], board))
             if url.path == "/players":
                 return self._send(200, Records(store).find(query.get("q", [""])[0]))
+            if url.path == "/about":
+                about = store.about(run)
+                return self._send(200, about) if about else self._send(404, {"error": "no such run"})
             if url.path == "/verdict":
                 return self._send(200, store.verdict(run))
             if url.path == "/log":

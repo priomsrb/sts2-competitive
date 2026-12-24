@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<!-- One run, at /run?run=SEED: its floors, fights, deck and relics. The browser reads the run's file (/download) itself, with
+     runfile.js. Names, texts and pictures come from /art (tools/gamedata.py). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ranked run</title>
+<link rel="icon" href="/art/trophy.webp">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kreon:wght@400;700&display=swap">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #1d282c; --panel: #27353a; --raise: #324349; --line: #40545b; --ink: #f6ecd6; --soft: #b9c0b6;
+  --gold: #f2c84b; --win: #93d977; --loss: #ff9a83; --hp: #6f9f67;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 Kreon, Rockwell, Georgia, serif;
+       font-variant-numeric: lining-nums tabular-nums; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-inline: max(16px, 3vw); }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; text-align: left; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+h1, h2, h3 { margin: 0; line-height: 1.1; }
+h1 { font-size: 40px; overflow-wrap: anywhere; } h2 { font-size: 28px; } h3 { font-size: 17px; color: var(--soft); margin: 18px 0 6px; }
+small, .soft { color: var(--soft); font-size: 15px; }
+.win { color: var(--win); } .loss { color: var(--loss); }
+.panel { background: var(--panel); border-radius: 12px; padding: 20px 22px; }
+
+/* Header */
+.top { display: flex; align-items: center; padding-block: 16px; }
+.top a { font-weight: 700; font-size: 19px; display: flex; gap: 9px; align-items: center; min-height: 44px; }
+.top img { width: 28px; height: 28px; }
+.head { display: flex; gap: 18px; align-items: center; padding: 8px 0 22px; }
+.head > img { width: 72px; } .head p { margin: 6px 0 0; } .head h1 a:hover, .head .links a:hover { text-decoration: underline; }
+.head .res { font-size: 21px; } .head .links a { color: var(--gold); }
+.say { padding: 26px 22px; } .say p { margin: 0; }
+
+/* Timeline */
+.strip { display: flex; gap: 18px; background: var(--panel); border-radius: 12px; padding: 14px 16px 10px; }
+.acts { flex: var(--n) 1 0; } .acts h3 { font-size: 15px; margin: 0 0 6px; font-weight: 400; }
+.cols { display: flex; gap: 1px; }
+.cols button { flex: 1; max-width: 48px; padding: 4px 0 3px; border-radius: 5px; transition: opacity .15s; }
+.cols button:hover { background: var(--raise); }
+.cols img { display: block; width: min(100%, 30px); aspect-ratio: 1; object-fit: contain; margin: 0 auto 5px; }
+.cols .hp { display: flex; flex-direction: column; justify-content: end; height: 62px; margin: 0 2px; background: var(--bg); border-radius: 2px; overflow: hidden; }
+.cols .hp i { display: block; background: var(--hp); } .cols .hp u { display: block; background: var(--loss); }
+.cols small { display: block; text-align: center; font-size: 12px; line-height: 17px; }
+.cols .on { background: var(--raise); box-shadow: 0 0 0 2px var(--gold); }
+.dim .cols button:not(.hit) { opacity: .16; } .dim .cols .hit { background: var(--raise); }
+.cols button:focus-visible { opacity: 1 !important; }
+.legend { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 6px; }
+.legend button { display: flex; gap: 7px; align-items: center; min-height: 42px; padding: 4px 12px 4px 7px; border-radius: 21px; background: var(--panel); }
+.legend button:hover { background: var(--raise); } .legend img { width: 28px; height: 28px; object-fit: contain; }
+.legend [aria-pressed=true] { background: #11191c; box-shadow: inset 0 0 0 2px var(--gold); }
+.key { margin: 0 0 24px 4px; } .key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin: 0 6px 0 12px; }
+
+/* Deck and relics */
+.over { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 22px; align-items: start; }
+.name { display: flex; gap: 12px; align-items: center; } .name img { width: 52px; height: 52px; object-fit: contain; }
+.deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 18px 14px; margin-top: 14px; }
+.relics { margin-top: 12px; }
+.rl { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: 8px; margin-bottom: 2px; }
+.rl:has([aria-expanded=true]) { background: var(--raise); }
+.rb { display: flex; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 8px; min-height: 54px; }
+.rb:hover { background: var(--raise); } .rb img { flex: none; width: 44px; height: 44px; object-fit: contain; } .rb b { line-height: 1.15; }
+.fl { color: var(--gold); font-size: 15px; padding: 0 8px; min-height: 44px; border-radius: 8px; white-space: nowrap; }
+.fl:hover { text-decoration: underline; }
+.rl p { grid-column: 1 / -1; margin: 0; padding: 2px 12px 12px; font-size: 16px; line-height: 1.35; white-space: pre-line; }
+.t-gold { color: #efc851; } .t-blue { color: #87ceeb; } .t-green { color: #7fff00; } .t-purple { color: #ee82ee; } .t-red { color: #ff7a6b; }
+.sym { height: 1.2em; vertical-align: -.25em; }
+
+/* A card, put together like the game does (scenes/cards/card.tscn): in a box of 336 x 446, sizes in % and cqw of it */
+.gc { position: relative; container-type: inline-size; aspect-ratio: 336 / 446; } .gc > * { position: absolute; } .gc > img { display: block; object-fit: contain; }
+.gc .pt { left: 12.8%; top: 13.68%; width: 74.4%; height: 42.6%; object-fit: cover; }
+.gc .fr { left: 5.36%; top: 4.04%; width: 89.29%; height: 94.62%; }
+.gc .bo { left: 9.08%; top: 14.57%; width: 81.85%; height: 47.09%; }
+.gc .ba { left: 1.49%; top: 4.93%; width: 97.32%; height: 18.61%; }
+.gc .en { left: .6%; top: .45%; width: 19.05%; height: 14.35%; }
+.gc .st { left: -5.36%; top: 8.97%; width: 17.26%; height: 13%; }
+.gc .pa { left: 4.46%; top: 3.14%; width: 88.99%; height: 94.39%; object-fit: cover; border-radius: 5cqw; }
+.gc .ta { left: 10.42%; top: 46.41%; width: 77.98%; height: 45.52%; filter: brightness(0); opacity: .66; }
+.gc .be { left: 4.17%; top: 1.35%; width: 91.07%; height: 98.65%; opacity: .5; mix-blend-mode: plus-lighter; }
+.gc .ti, .gc .co, .gc .sc, .gc .ty { display: grid; place-items: center; font-weight: 700; line-height: 1; color: #fff6e2; white-space: nowrap; }
+.gc .ti { left: 18.75%; top: 5.61%; width: 62.5%; height: 12.11%; font-size: var(--size, 7.74cqw); text-shadow: 1.04cqw 0 0 var(--o), -1.04cqw 0 0 var(--o), 0 1.04cqw 0 var(--o), 0 -1.04cqw 0 var(--o), .73cqw .73cqw 0 var(--o), -.73cqw .73cqw 0 var(--o), .73cqw -.73cqw 0 var(--o), -.73cqw -.73cqw 0 var(--o), .42cqw .94cqw 0 var(--o), -.42cqw .94cqw 0 var(--o), .42cqw -.94cqw 0 var(--o), -.42cqw -.94cqw 0 var(--o); }
+.gc .co { left: .6%; top: .45%; width: 19.05%; height: 14.35%; font-size: 10.12cqw; }
+.gc .sc { left: -5.36%; top: 8.97%; width: 17.26%; height: 13%; font-size: 7cqw; }
+.gc .co, .gc .sc { text-shadow: 1.34cqw 0 0 var(--o), -1.34cqw 0 0 var(--o), 0 1.34cqw 0 var(--o), 0 -1.34cqw 0 var(--o), .94cqw .94cqw 0 var(--o), -.94cqw .94cqw 0 var(--o), .94cqw -.94cqw 0 var(--o), -.94cqw -.94cqw 0 var(--o), .54cqw 1.21cqw 0 var(--o), -.54cqw 1.21cqw 0 var(--o), .54cqw -1.21cqw 0 var(--o), -.54cqw -1.21cqw 0 var(--o); }
+.gc .up { color: #7fff00; --o: #1b6131 !important; }
+.gc .ty { left: 39.88%; top: 51.57%; width: 20.24%; height: 8.3%; font-size: 4.76cqw; color: #000c; background: center / 100% 100% no-repeat; }
+.gc .de { left: 13.69%; top: 59.64%; width: 72.32%; height: 30.49%; display: grid; place-content: center; text-align: center; font-size: var(--size);
+          line-height: 1.12; color: #fff6e2; white-space: pre-line; text-shadow: .6cqw .6cqw 0 #0004; }
+.gc .tab { left: .6%; top: 25.34%; width: 21.43%; height: 12.11%; } .gc .ei { left: 4.76%; top: 27.35%; width: 10.42%; height: 7.85%; }
+.gc .el { left: 8.33%; top: 31.39%; width: 11.9%; height: 5.83%; display: grid; place-items: center; font-size: 5.36cqw; font-weight: 700;
+          text-shadow: 0 0 .7cqw #090f1c, .5cqw .5cqw 0 #090f1c, -.5cqw -.5cqw 0 #090f1c, .5cqw -.5cqw 0 #090f1c, -.5cqw .5cqw 0 #090f1c; }
+.gc .x { right: -3%; top: -1%; padding: 1px 9px; border-radius: 14px; background: var(--gold); color: #2a2010; font-weight: 700; font-size: 19px;
+         line-height: 26px; box-shadow: 0 0 0 3px var(--panel); }
+
+/* One floor */
+.two { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.step { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 12px; }
+.step button { min-height: 42px; padding: 6px 14px; background: var(--raise); border-radius: 6px; } .step button:hover { background: var(--line); }
+.step button:disabled { opacity: .35; cursor: default; }
+.turn { display: grid; grid-template-columns: 70px minmax(0, 1fr) 190px; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); align-items: baseline; }
+.turn > :last-child { text-align: right; font-size: 15px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; background: var(--raise); border: 1px solid var(--line); border-radius: 5px;
+        padding: 3px 9px 3px 4px; margin: 2px 4px 2px 0; font-size: 15px; vertical-align: top; }
+.chip img { height: 26px; border-radius: 3px; } .chip.potion { border-style: dashed; }
+.chip.text { padding: 5px 11px; border-color: var(--gold); color: var(--gold); }
+.offer { display: flex; gap: 8px 10px; flex-wrap: wrap; }
+.offer div { width: 88px; font-size: 14px; line-height: 1.15; text-align: center; color: var(--soft); }
+.offer img { display: block; width: 100%; height: 66px; object-fit: contain; border-radius: 5px; margin-bottom: 4px; opacity: .45; }
+.offer .p { color: var(--gold); } .offer .p img { opacity: 1; }
+footer { color: var(--soft); font-size: 15px; padding-block: 46px 40px; } footer p { margin: 0; max-width: 80ch; }
+
+@media (max-width: 860px) {
+  .head { align-items: flex-start; } .head > img { width: 56px; } h1 { font-size: 34px; }
+  .strip { flex-direction: column; gap: 14px; padding: 12px 8px; } .acts { flex: none; } .cols .hp { height: 38px; } .cols small { font-size: 11px; }
+  .over, .two { grid-template-columns: minmax(0, 1fr); } .panel { padding: 16px 14px; }
+  .deck { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px 8px; }
+  .turn { grid-template-columns: 64px minmax(0, 1fr); } .turn > :last-child { grid-column: 2; text-align: left; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><a href="/"><img src="/art/trophy.webp" alt="" onerror="this.remove()">Spire Leaderboard</a></div>
+  <header class="head" id="head"></header>
+  <main><div id="top"></div><div id="view" aria-live="polite"><div class="panel say"><p class="soft">Loading the run…</p></div></div></main>
+</div>
+<footer class="wrap"><p>A fan project, not made or endorsed by Mega Crit. Slay the Spire 2 and its art belong to Mega Crit.</p></footer>
+<script type="module">
+import { readRun } from "/runfile.js";
+
+const $ = (id) => document.getElementById(id);
+// The page is put together as text. Names of players and everything in a run's file come from players: always through esc.
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const art = (name) => `/art/${encodeURIComponent(name.toLowerCase())}.webp`;
+const img = (name, cls = "", alt = "") => `<img src="${art(name)}" alt="${esc(alt)}"${cls && ` class="${cls}"`} data-art>`;
+const nice = (id) => { const s = String(id ?? "").replaceAll("_", " ").toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const seed = new URLSearchParams(location.search).get("run") ?? "";
+
+const KINDS = { monster: ["Fights", "Fight", "monster"], elite: ["Elites", "Elite", "elite"], boss: ["Bosses", "Boss", "vantom_boss"],
+  event: ["Events", "Event", "event"], shop: ["Shops", "Shop", "shop"], rest_site: ["Rest sites", "Rest site", "rest_site"],
+  treasure: ["Chests", "Chest", "treasure"], ancient: ["Ancients", "Ancient", "neow"] };
+const ROOMS = { Monster: "monster", Elite: "elite", Boss: "boss", Event: "event", Shop: "shop", RestSite: "rest_site", Treasure: "treasure" };
+let game, run, about, at = -1, only = "", open = -1;
+
+// ---- Names and texts
+const plain = (s) => String(s ?? "").replace(/\[[^\]]*\]/g, "");
+const blanks = (s) => s.replace(/ ?#?\w*\{[^}]*\}/g, ""); // "Test Subject #C{Count}": the count isn't recorded
+/** The game's own markup: [gold]…[/gold], and pictures for energy and stars. */
+function rich(text) {
+  return esc(text).replace(/\[img\][^[]*?(\w+?)(_energy)?_icon\.png\[\/img\]/g, (_, name, energy) => img("text-" + name, "sym", energy ? "Energy" : "Star"))
+    .replace(/\[(gold|blue|green|purple|red)\]/g, '<span class="t-$1">').replace(/\[\/(gold|blue|green|purple|red)\]/g, "</span>").replace(/\[\/?\w+[^\]]*\]/g, "");
+}
+const named = (kind, id) => { const x = game[kind][id]; return blanks(plain(typeof x === "string" ? x : x?.name)) || nice(id); };
+const cardName = (c) => named("cards", c.id) + "+".repeat(Math.min(c.up ?? 0, 9));
+const monster = (id) => named("monsters", id);
+function option(o) {
+  const text = game.options[o.table]?.[o.key];
+  if (!text) return nice(o.key.replace(/\.title$/, "").split(".").at(-1));
+  return plain(text).replace(/\{(\w+)[^}]*\}/g, (_, name) => { const v = o.values?.[name]; return typeof v === "number" ? Math.round(v) : v ?? ""; });
+}
+const rest = (id) => plain(game.options.rest_site_ui[`OPTION_${id}.name`]) || nice(id);
+
+// ---- Floors
+const kindOf = (f) => f.point === "Ancient" ? "ancient" : ROOMS[f.rooms[0]?.kind] ?? "event";
+const title = (f) => { const r = f.rooms[0], k = kindOf(f);
+  return r?.id ? named(k === "event" || k === "ancient" ? "events" : "encounters", r.id) : KINDS[k][1]; };
+function floorIcon(f) {
+  const k = kindOf(f), id = f.rooms[0]?.id;
+  if (id && (k === "boss" || k === "ancient")) return "icon-" + id;
+  return "icon-" + (f.point === "Unknown" && k !== "event" && k !== "rest_site" ? "unknown_" + k : k);
+}
+function did(f) {
+  const out = [], k = kindOf(f), took = f.cards.filter(c => c.picked);
+  const ancient = f.ancient.filter(a => a.picked);
+  if (ancient.length) out.push("Chose " + ancient.map(a => named("relics", a.key.split(".")[0])).join(", "));
+  else if (f.options.length) out.push("Chose “" + option(f.options.at(-1)) + "”");
+  if (f.fight) out.push(count(f.fight.at(-1).turn, "turn"));
+  if (f.rest.length) out.push(f.rest.map(rest).join(", "));
+  if (f.upgraded.length) out.push("Upgraded " + f.upgraded.map(id => named("cards", id)).join(", "));
+  if (took.length) out.push((k === "shop" ? "Bought " : "Took ") + took.map(cardName).join(", "));
+  else if (f.fight && f.cards.length) out.push("Skipped the card");
+  const relics = ancient.length ? [] : f.relics.filter(r => r.picked).map(r => named("relics", r.id));
+  if (relics.length) out.push((k === "shop" ? "Bought " : "Got ") + relics.join(", "));
+  if (f.removed.length) out.push("Removed " + f.removed.map(cardName).join(", "));
+  if (!out.length && k === "shop") out.push("Bought nothing");
+  return out.join(" · ");
+}
+
+function showTop() {
+  const F = run.floors, most = Math.max(1, ...F.map(f => f.max)), acts = [...new Set(F.map(f => f.act))];
+  const longest = Math.max(...acts.map(a => F.filter(f => f.act === a).length));
+  $("top").className = only ? "dim" : "";
+  $("top").innerHTML = `<div class="strip">${acts.map(a => { const x = F.filter(f => f.act === a);
+    return `<div class="acts" style="--n:${acts.length > 1 ? x.length : longest}"><h3>Act ${a}</h3><div class="cols">${x.map(f => `<button data-at="${f.n - 1}"
+      class="${at === f.n - 1 ? "on " : ""}${kindOf(f) === only ? "hit" : ""}" title="Floor ${f.n}: ${esc(title(f))}\n${f.hp}/${f.max} HP${f.damage ? ", lost " + f.damage : ""}"
+      aria-label="Floor ${f.n}, ${esc([...new Set([KINDS[kindOf(f)][1], title(f)])].join(": "))}">${img(floorIcon(f))}<span class="hp">${f.damage ? `<u style="height:${Math.min(1, f.damage / most) * 100}%"></u>` : ""
+      }<i style="height:${f.hp / most * 100}%"></i></span><small>${f.n}</small></button>`).join("")}</div></div>`; }).join("")}</div>
+    <div class="legend" role="group" aria-label="Highlight">${Object.entries(KINDS).map(([k, [many, , icon]]) => { const n = F.filter(f => kindOf(f) === k).length;
+      return n ? `<button data-kind="${k}" aria-pressed="${k === only}">${img("icon-" + icon)}${many} <small>${n}</small></button>` : ""; }).join("")}</div>
+    <p class="key"><small>Bars show HP after each floor<i style="background:var(--hp)"></i>left<i style="background:var(--loss)"></i>lost there</small></p>`;
+}
+
+// ---- The deck and relics at the end
+const OUTLINE = { Uncommon: "#005c75", Rare: "#6b4b00", Curse: "#550b9e", Quest: "#7e3e15", Status: "#4f522f", Event: "#1b6131" };
+function cardPicture(c) {
+  const g = game.cards[c.id], name = cardName(c);
+  const label = `${c.count > 1 ? c.count + " x " : ""}${name}${c.enchant ? ", " + named("enchantments", c.enchant.id) : ""}`, times = c.count > 1 ? `<b class="x">${c.count} x</b>` : "";
+  if (!g) return `<div class="gc panel" role="img" aria-label="${esc(label)}">${esc(name)}${times}</div>`;
+  const level = g.levels[Math.min(c.up, g.levels.length - 1)], ancient = g.rarity === "Ancient";
+  const kind = ["Attack", "Power"].includes(g.type) ? g.type.toLowerCase() : "skill", quest = g.type === "Quest";
+  const rarity = ["Uncommon", "Rare", "Curse", "Event", "Quest", "Status", "Ancient"].includes(g.rarity) ? g.rarity.toLowerCase() : "common";
+  const pool = ["defect", "silent", "ironclad", "necrobinder", "regent", "fool", "curse"].includes(g.pool) ? g.pool : "colorless";
+  const length = plain((level.text ?? "").replace(/\[img\].*?\[\/img\]/g, "@")).length;
+  const size = length <= 78 ? 6.25 : length <= 110 ? 5.36 : length <= 150 ? 4.76 : 4.1, wide = name.length > 20 ? 5.4 : name.length > 16 ? 6.4 : 7.74;
+  const costs = !/^-/.test(level.cost ?? "-"), cheaper = Number(level.cost) < Number(g.levels[0].cost);
+  const layers = ancient ? [["pa", "card-" + c.id], ["ta", "ancient-text-" + kind], ["be", "border-ancient"], ["ba", "banner-ancient"]]
+    : [["pt", "card-" + c.id], ["fr", quest ? "frame-quest-quest" : `frame-${kind}-${pool}`], ["bo", `border-${kind}-${rarity}`], ["ba", "banner-" + rarity]];
+  const text = [c.enchant && `${named("enchantments", c.enchant.id)}${c.enchant.amount > 1 ? " " + c.enchant.amount : ""}`].filter(Boolean).join("");
+  return `<div class="gc" role="img" aria-label="${esc(label)}" title="${esc(text)}" style="--o:#${esc(g.outline ?? "4d4b40")}">${layers.map(([cls, name]) => img(name, cls)).join("")
+    }<span class="ti ${c.up ? "up" : ""}" style="--o:${OUTLINE[g.rarity] ?? "#4d4b40"};--size:${wide}cqw">${esc(name)}</span>${
+    g.type === "None" ? "" : `<span class="ty" style="background-image:url(${art("plaque-" + rarity)})">${esc(g.type)}</span>`
+    }<span class="de" style="--size:${size}cqw"><span>${rich(level.text)}</span></span>${costs ? `${img("energy-" + (g.energy ?? "colorless"), "en")}<span class="co ${cheaper ? "up" : ""}">${esc(level.cost)}</span>` : ""
+    }${level.stars ? `${img("text-star", "st")}<span class="sc">${esc(level.stars)}</span>` : ""}${c.enchant ? `${img("enchant-tab", "tab")}${img("enchantment-" + c.enchant.id, "ei")}${
+    c.enchant.amount > 1 ? `<span class="el">${c.enchant.amount}</span>` : ""}` : ""}${times}</div>`;
+}
+
+function deckAndRelics() {
+  // Copies are shown once. A card stands where its first copy came in, with its upgraded and enchanted copies beside it.
+  const groups = new Map(), first = new Map();
+  run.deck.forEach((c, i) => {
+    const key = [c.id, c.up, c.enchant?.id, c.enchant?.amount].join(), when = (c.floor ?? 0) * 1000 + i;
+    if (groups.has(key)) groups.get(key).count++; else groups.set(key, { ...c, count: 1, when });
+    first.set(c.id, Math.min(first.get(c.id) ?? when, when));
+  });
+  const cards = [...groups.values()].sort((a, b) => first.get(a.id) - first.get(b.id) || a.when - b.when);
+  return `<div class="over"><section class="panel"><div class="name">${img("icon-deck")}<h2>Deck <small>${count(run.deck.length, "card")} at the end</small></h2></div>
+    <div class="deck">${cards.map(cardPicture).join("")}</div></section>
+    <section class="panel"><h2>Relics <small>${run.relics.length}</small></h2><div class="relics">${run.relics.map((r, i) => `<div class="rl"><button class="rb" data-relic="${i}"
+      aria-expanded="${i === open}" aria-controls="relic${i}">${img("relic-" + r.id)}<b>${esc(named("relics", r.id))}</b></button>${r.floor && run.floors[r.floor - 1]
+      ? `<button class="fl" data-at="${r.floor - 1}" aria-label="Go to floor ${r.floor}">Floor ${r.floor}</button>` : "<span></span>"
+      }<p id="relic${i}"${i === open ? "" : " hidden"}>${rich(game.relics[r.id]?.text)}</p></div>`).join("")}</div></section></div>`;
+}
+
+// ---- One floor
+const chip = (p) => `<span class="chip ${p.kind}">${img(`${p.kind}-${p.id}`)}${esc(p.kind === "card" ? cardName(p) : p.id ? named("potions", p.id) : "Potion")}</span>`;
+const offer = (heading, list, kind, name) => !list.length ? "" : `<h3>${heading}</h3><div class="offer">${list.map(x =>
+  `<div class="${x.picked ? "p" : ""}">${img(`${kind}-${x.id}`)}${esc(name(x))}</div>`).join("")}</div>`;
+function turn(t, last, f) {
+  const left = !t.enemies.length ? "Fight won" : last && run.hp <= 0 && f.n === run.floors.length ? (about.abandoned ? "Gave up here" : "Died here") // giving up leaves 0 HP too
+    : t.enemies.map(e => `${monster(e.id)} ${e.hp}`).join(", ") + " left";
+  return `<div class="turn"><b>Turn ${t.turn}</b><span>${t.plays.map(chip).join("") || "<small>Played nothing</small>"}</span><span>Dealt ${t.dealt}${
+    t.lost ? ` · <span class="loss">lost ${t.lost} HP</span>` : ""}<br><small>${esc(left)}</small></span></div>`;
+}
+function floor() {
+  const f = run.floors[at], relic = (x) => named("relics", x.id), ids = (list) => list.map(id => ({ id, picked: true }));
+  const ancient = f.ancient.map(a => ({ id: a.key.split(".")[0], picked: a.picked }));
+  const main = f.fight ? f.fight.map((t, i) => turn(t, i === f.fight.length - 1, f)).join("") : ancient.length ? offer("Offered", ancient, "relic", relic)
+    : f.options.map(o => `<span class="chip text">${esc(option(o))}</span>`).join("");
+  return `<div class="two"><section class="panel"><div class="step"><button data-at="-1">‹ Deck and relics</button><span><button data-at="${at - 1}" ${at ? "" : "disabled"}
+      aria-label="Floor before">‹</button> <button data-at="${at + 1}" ${at < run.floors.length - 1 ? "" : "disabled"} aria-label="Next floor">›</button></span></div>
+    <div class="name">${img(floorIcon(f))}<div><small>${KINDS[kindOf(f)][1]}, act ${f.act}, floor ${f.n}</small><h2>${esc(title(f))}</h2></div></div><p class="soft">${esc(did(f))}</p>${main}</section>
+    <aside class="panel"><h3 style="margin-top:0">After this floor</h3>HP ${f.hp}<small>/${f.max}</small> ${f.damage ? `<small class="loss">−${f.damage}</small>` : ""} ${f.healed ? `<small class="win">+${f.healed}</small>` : ""
+    }<br>Gold ${f.gold} ${f.goldGained ? `<small class="win">+${f.goldGained}</small>` : ""} ${f.goldSpent + f.goldLost + f.goldStolen ? `<small class="loss">−${f.goldSpent + f.goldLost + f.goldStolen}</small>` : ""}${
+    offer("Cards offered", f.cards, "card", cardName)}${ancient.length ? "" : offer("Relics", f.relics, "relic", relic)}${offer("Potions", f.potions, "potion", x => named("potions", x.id))}${
+    offer("Upgraded", ids(f.upgraded), "card", x => named("cards", x.id))}${offer("Enchanted", f.enchanted.map(c => ({ ...c, picked: true })), "card", c => `${cardName(c)}: ${named("enchantments", c.with)}`)}${
+    offer("Transformed", f.transformed.map(t => ({ ...t.to, from: t.from, picked: true })), "card", c => `${cardName(c.from)} into ${cardName(c)}`)}${offer("Removed", f.removed, "card", cardName)}</aside></div>`;
+}
+
+// ---- Putting it on the page. The floor is in the address, so that Back works and a floor can be linked to.
+function readAddress() {
+  const n = Number(new URLSearchParams(location.hash.slice(1)).get("floor"));
+  at = Number.isInteger(n) && n >= 1 && n <= run.floors.length ? n - 1 : -1;
+}
+function show() { showTop(); $("view").innerHTML = at < 0 ? deckAndRelics() : floor(); }
+function go(n) { if (n === at) return; history.pushState(null, "", n < 0 ? location.pathname + location.search : "#floor=" + (n + 1)); at = n; show(); }
+
+document.querySelector("main").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.kind) {
+    only = only === b.dataset.kind ? "" : b.dataset.kind;
+    showTop();
+    $("top").querySelector(`[data-kind=${b.dataset.kind}]`).focus();
+  } else if (b.dataset.relic) {
+    open = open === Number(b.dataset.relic) ? -1 : Number(b.dataset.relic);
+    document.querySelectorAll(".rb").forEach((x, i) => { x.setAttribute("aria-expanded", i === open); $("relic" + i).hidden = i !== open; });
+  } else if (b.dataset.at) {
+    const n = Number(b.dataset.at), strip = b.closest(".cols"), relic = b.closest(".relics"), step = b.getAttribute("aria-label");
+    go(strip && n === at ? -1 : n); // a second click on a floor goes back to the deck
+    if (relic) $("top").scrollIntoView({ block: "start" });
+    if (strip) {
+      $("top").querySelector(`[data-at="${n}"]`).focus();
+      if ($("view").getBoundingClientRect().top > innerHeight * .7) $("view").scrollIntoView(); // on a phone it opens out of sight
+    }
+    else ($("view").querySelector(step && !relic ? `[aria-label="${step}"]:enabled` : "button") ?? $("view").querySelector("button")).focus({ preventScroll: true });
+  }
+});
+addEventListener("popstate", () => { if (run) { readAddress(); show(); } });
+// A picture that isn't there (art is optional) leaves its text.
+document.addEventListener("error", (e) => { if (e.target.dataset && "art" in e.target.dataset) e.target.remove(); }, true);
+
+// ---- Loading
+const say = (text) => { $("view").innerHTML = `<div class="panel say"><p>${esc(text)}</p></div>`; };
+async function get(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw Object.assign(new Error(`${r.status} ${r.statusText}`), { status: r.status });
+  return r;
+}
+function showHead(a, more) {
+  const name = a.name || "Unnamed", won = a.result === "win" && a.verdict !== "failed", s = a.settings;
+  const result = a.result === "active" ? "<b>Still being played</b>" : `<b class="${won ? "win" : "loss"}">${won ? "Win" : a.abandoned ? "Abandoned" : "Loss"}</b>`;
+  const when = new Date((a.finishedAt ?? a.startedAt) * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+  const level = !s ? "" : ` with ${nice(s.character)}, ${s.gameMode.toLowerCase() === "dread" ? "Dread" : "Ascension " + s.ascension}`;
+  document.title = `${name}: ${won ? "win" : a.result === "active" ? "run" : "loss"}${level}`;
+  $("head").innerHTML = `${s ? img(s.character + "-icon", "", nice(s.character)) : ""}<div><h1><a href="/#profile=${encodeURIComponent(a.account)}" title="All of ${esc(name)}'s runs">${esc(name)}</a></h1>
+    <p class="res">${result}${esc(level)}</p><p class="soft links">${esc([when, a.version, ...more].join(" · "))}${a.result === "active" ? "" : ` · <a href="/download?run=${encodeURIComponent(a.run)}">Download</a>`}</p></div>`;
+}
+
+async function load() {
+  try { about = await (await get("/about?run=" + encodeURIComponent(seed))).json(); } catch (e) {
+    return say(e.status === 404 ? "There is no such run." : "Couldn't load the run. Try again.");
+  }
+  showHead(about, []);
+  if (about.result === "active") return say("This run is still being played. Its floors can be seen once it is finished.");
+  let archive;
+  try {
+    [archive, game] = await Promise.all([
+      get("/download?run=" + encodeURIComponent(seed)).then(r => new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).json()),
+      get(`/art/game-${encodeURIComponent(about.version)}.json`).then(r => r.json()).catch(e => { if (e.status === 404) return null; throw e; })]);
+  } catch (e) { console.error(e); return say("Couldn't load the run. Try again."); }
+  if (!game) return say(`Runs on ${about.version} can't be shown here yet. The download has everything that was recorded.`);
+  try { run = readRun(archive, game); } catch (e) { console.error(e); return say("This run's recordings can't be read here. The download has everything that was recorded."); }
+  about.settings ??= { character: run.character, ascension: run.ascension, gameMode: "standard" }; // runs from before settings were sent
+  const fights = run.floors.filter(f => f.fight).length;
+  showHead(about, [`${Math.max(1, Math.round(run.seconds / 60))} min`, count(run.floors.length, "floor"), count(fights, "fight")]);
+  readAddress();
+  show();
+}
+load();
+</script>
+</body>
+</html>

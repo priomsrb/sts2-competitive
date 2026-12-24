@@ -9,7 +9,7 @@ mod works with either.
 | Durable Object, one per run | the run's secret, seeds, save and recordings while it is played | `src/run.ts` |
 | D1 | players, and every run's settings, result and verdict | `migrations/` |
 | R2 | each finished run as one file | |
-| Website | `tools/leaderboard.html`, put together with its pictures by `assets.mjs` | `public/` (made, not kept in git) |
+| Website | `tools/leaderboard.html` and `tools/run.html`, put together with their pictures by `assets.mjs` | `public/` (made, not kept in git) |
 
 When a run ends, its object writes the file to R2, then the result to D1, and only then deletes its own copy. If any of that
 fails, an alarm tries again until it works.

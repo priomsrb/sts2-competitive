@@ -599,6 +599,25 @@ class SeedServerTest(unittest.TestCase):
         self.restart()  # it keeps names
         self.assertEqual(self.get("/profile?account=" + fa)[1]["name"], "Defect Enjoyer")
 
+    def test_run_page(self):
+        a = Account()
+        self.post(a, {"op": "name", "name": "Page Tester"})
+        _, reg = self.register(a)
+        status, about = self.get("/about?run=" + reg["run"])
+        self.assertEqual((status, about["result"], about["verdict"], about["finishedAt"]), (200, "active", "active", None))
+        self.assertEqual((about["name"], about["account"]), ("Page Tester", seedserver.fingerprint(a.id)))
+        self.assertEqual(about["settings"]["character"], SETTINGS["character"])
+        self.assertGreater(about["startedAt"], 1.7e9, "seconds")
+        self.assertEqual(self.post(a, {"op": "abandon", "run": reg["run"]})[0], 200)
+        about = self.get("/about?run=" + reg["run"])[1]
+        self.assertEqual((about["result"], about["abandoned"]), ("loss", True))
+        self.assertGreaterEqual(about["finishedAt"], about["startedAt"])
+        self.assertEqual(self.get("/about?run=NOSUCHRUN")[0], 404)
+        self.assertEqual(self.get("/about")[0], 404)
+        for path, kind in (("/run?run=" + reg["run"], "text/html"), ("/runfile.js", "text/javascript")):
+            with urllib.request.urlopen(self.url + path) as r:
+                self.assertTrue(r.headers["Content-Type"].startswith(kind), path)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

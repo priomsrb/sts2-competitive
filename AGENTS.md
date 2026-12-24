@@ -14,6 +14,8 @@ about the future is on the player's PC to read, and a finished run can be checke
 | `server/` | the live server, TypeScript on Cloudflare (`README.md`) |
 | `tools/seedserver.py` | the older Python server: a backup, and what most tests run against. Its first lines describe the requests |
 | `tools/leaderboard.html` | the website, used by both servers |
+| `tools/run.html`, `tools/runfile.js` | the page of one run (`/run?run=SEED`), and what reads the run's recordings for it, in the browser |
+| `tools/gamedata.py` | the names, texts and pictures that page needs from the game, made into `play/art` |
 | `tools/` | tests, launcher, verifier. Each file's first lines say how to use it |
 | `worker-test/` | a small test of Cloudflare, no longer needed |
 | `docs/cheat-checklist.md` | every cheat considered, and how each was tested |
@@ -54,6 +56,7 @@ dotnet build -c Release mod/ReplayRecorder -p:InstallToGame=true   # and put it 
 python tools/seedserver_test.py                       # Python server, about 20 s
 python tools/cloudserver_test.py -j 6                 # Cloudflare server, about 20 s (npm install in server/ first)
 python tools/seedchain_test.py
+node tools/runfile_test.mjs                           # the run page's reader, on the owner's runs
 python tools/cheatcheck.py --game EXE --out DIR       # bots really cheat; each must be caught
 python tools/eventsweep.py --game EXE --out DIR       # save and quit, and the randomness, in every event
 python tools/botrun.py --game EXE --out DIR SEED      # one bot run

@@ -52,6 +52,10 @@ at the same time; about 6 to 8 games at once worked.
 - [ ] **Move rules still match the game:** `MoveRules.cs` repeats what the game's screens allow. If the update changed
       map travel, the rewards screen, card selection (`CardSelectCmd`) or the kinds of game action, compare them.
 - [ ] **Version check:** the new build in the old game copy must turn itself off, and say so in the menu.
+- [ ] **Run page:** `python tools/gamedata.py --game EXE` (needs Pillow) makes the new version's names, texts and pictures.
+      Keep the older versions' `play/art/game-*.json`: their runs need them. If the diff changed a `Serialize` method that
+      recordings use, change `tools/runfile.js` too and keep reading the old form. `node tools/runfile_test.mjs` must say
+      0 wrong, on a run played on the new version.
 - [ ] **By hand:** the ranked switch, menu and messages with mouse and controller; one real run with a save and quit.
 
 A run passes only if every room replays, every quit room resumes and every seed is used exactly once.
