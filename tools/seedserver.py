@@ -979,7 +979,7 @@ def main():
                    help="testing: the first time a run asks for seed K, answer nothing for this long; with :logged that "
                         "request is still logged, so only its answer is lost")
     p.add_argument("--verify-game", type=Path, action="append", default=[],
-                   help="pinned game exe with ReplayRecorder: verify finished runs of its version with it, and only allow "
+                   help="pinned game exe with RankedSpire: verify finished runs of its version with it, and only allow "
                         "new runs on such a version; once per game version")
     p.add_argument("--verify-arg", action="append", default=[], metavar="ARG", help="extra game argument for verifying")
     args = p.parse_args()

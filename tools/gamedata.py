@@ -3,7 +3,7 @@
     pip install pillow
     python tools/gamedata.py --game EXE [--redo]
 
-EXE must be a copy of the game with the ReplayRecorder mod, and not the one the owner plays from. The game starts headless
+EXE must be a copy of the game with the RankedSpire mod, and not the one the owner plays from. The game starts headless
 for a few seconds with its own user folder, and writes the names and texts (GameData.cs). They go to
 play/art/game-VERSION.json; the pictures go next to it as .webp. Run it once for each game version that has runs: a picture
 that is already there is kept, so do the newest version first (--redo makes all of them again).
@@ -143,7 +143,7 @@ def main():
         subprocess.run([str(exe), "--headless", "--force-steam=off", "--mute", "--log-file", str(Path(work) / "game.log"), f"--game-data={out}"],
                        cwd=exe.parent, env=isolated_env(Path(work)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
         if not out.exists():
-            raise SystemExit("the game wrote nothing: does this copy have a ReplayRecorder mod with --game-data?")
+            raise SystemExit("the game wrote nothing: does this copy have a RankedSpire mod with --game-data?")
         game = json.loads(out.read_text(encoding="utf-8"))
     missing = []
     with exe.with_suffix(".pck").open("rb") as f:

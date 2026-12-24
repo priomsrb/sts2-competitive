@@ -1,6 +1,6 @@
 """Check archived combat replays with a long-lived headless game, retrying fights that crash it.
 
-Starts the pinned game copy in ReplayRecorder's watch mode, sends it one replay at a time, and restarts it when it
+Starts the pinned game copy in RankedSpire's watch mode, sends it one replay at a time, and restarts it when it
 dies or stops responding. A fight whose first attempt crashes is retried once in a fresh process; a second crash is
 reported as "crashed". Writes the combined results as JSON and prints a summary.
 
@@ -253,7 +253,7 @@ def print_audit(report: dict) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("replay_dirs", nargs="+", type=Path)
-    parser.add_argument("--game", type=Path, required=True, help="pinned game exe with ReplayRecorder in mods/")
+    parser.add_argument("--game", type=Path, required=True, help="pinned game exe with RankedSpire in mods/")
     parser.add_argument("--out", type=Path, default=Path("verify-results.json"))
     parser.add_argument("--timescale", default="16")
     parser.add_argument("--visible", action="store_true", help="show the game window, to watch the replay")

@@ -1,0 +1,12 @@
+{
+  "id": "RankedSpire",
+  "name": "Ranked Spire",
+  "author": "sts2-competitive",
+  "description": "Ranked play: win rates and win streaks on a public leaderboard, with a server giving each run its randomness.",
+  "version": "0.1.0",
+  "has_dll": true,
+  "has_pck": false,
+  "dependencies": [],
+  "affects_gameplay": false,
+  "min_game_version": "0.111.1"
+}

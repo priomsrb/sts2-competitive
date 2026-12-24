@@ -10,7 +10,7 @@ about the future is on the player's PC to read, and a finished run can be checke
 
 | Path | What |
 | --- | --- |
-| `mod/ReplayRecorder/` | the C# mod: ranked play, recording, replaying, the test bot (`README.md`) |
+| `mod/RankedSpire/` | the C# mod: ranked play, recording, replaying, the test bot (`README.md`) |
 | `server/` | the live server, TypeScript on Cloudflare (`README.md`) |
 | `tools/seedserver.py` | the older Python server: a backup, and what most tests run against. Its first lines describe the requests |
 | `tools/leaderboard.html` | the website, used by both servers |
@@ -50,8 +50,8 @@ owner's ranked profile, account key, server secrets and pictures from the game).
 From the repo's root unless noted. The PC runs Windows.
 
 ```
-dotnet build -c Release mod/ReplayRecorder            # build the mod
-dotnet build -c Release mod/ReplayRecorder -p:InstallToGame=true   # and put it in game-ref/v0.115.0 (game closed)
+dotnet build -c Release mod/RankedSpire            # build the mod
+dotnet build -c Release mod/RankedSpire -p:InstallToGame=true   # and put it in game-ref/v0.115.0 (game closed)
 
 python tools/seedserver_test.py                       # Python server, about 20 s
 python tools/cloudserver_test.py -j 6                 # Cloudflare server, about 20 s (npm install in server/ first)

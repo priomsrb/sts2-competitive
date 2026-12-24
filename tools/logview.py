@@ -83,8 +83,9 @@ def read_lines(log: Path, offset: int) -> tuple[list[dict], int]:
     end = data.rfind(b"\n") + 1
     out = []
     for raw in data[:end].decode("utf-8", "replace").splitlines():
-        if "[ReplayRecorder]" in raw:
-            out.append({"src": "recorder", "text": raw.split("[ReplayRecorder]", 1)[1].strip(),
+        raw = raw.replace("[ReplayRecorder]", "[RankedSpire]")  # the mod's name in older builds
+        if "[RankedSpire]" in raw:
+            out.append({"src": "recorder", "text": raw.split("[RankedSpire]", 1)[1].strip(),
                         "level": "warn" if "[WARN]" in raw else "error" if "[ERROR]" in raw else "info"})
         elif raw.startswith("[") and GAME_LINES.search(raw):
             out.append({"src": "game", "text": re.sub(r"^\[\w+\]\s*", "", raw).strip(),

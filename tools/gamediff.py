@@ -73,7 +73,7 @@ def to_test(old_root: Path, new_root: Path) -> None:
     changed = [n for n in new if old.get(n) != new[n]]
     print("\n# To read: changed code that inputs, saves and replays go through")
     print("\n".join("  " + n.replace("MegaCrit.Sts2.Core.", "") + ("" if n in old else "  (new)") for n in sorted(changed) if INPUTS.search(n)))
-    mod = "\n".join(f.read_text(encoding="utf-8") for f in (Path(__file__).parent.parent / "mod" / "ReplayRecorder").glob("*.cs"))
+    mod = "\n".join(f.read_text(encoding="utf-8") for f in (Path(__file__).parent.parent / "mod" / "RankedSpire").glob("*.cs"))
     hooked = {m.split(".")[-1] for m in re.findall(r"HarmonyPatch\(typeof\(([\w.]+)\)", mod)}
     print("\n# To read: changed classes the mod hooks")
     print("\n".join("  " + n.replace("MegaCrit.Sts2.Core.", "") for n in sorted(changed) if Path(n).stem in hooked))

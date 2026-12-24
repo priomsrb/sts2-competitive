@@ -9,7 +9,7 @@ What to do when the game updates, and what to test. Add to it whenever an update
 2. Let Steam update, copy the game to `game-ref/vNEW` without its `mods` folder, and add `steam_appid.txt`.
 3. Decompile `sts2.dll` into `decompiled/sts2-vNEW` (the command is at the top of `tools/gamediff.py`).
 4. Run `python tools/gamediff.py decompiled/sts2-vOLD decompiled/sts2-vNEW > diff.txt`.
-5. Set `GameDir` in `ReplayRecorder.csproj` and the default `--game` in `tools/playranked.py`, and build.
+5. Set `GameDir` in `RankedSpire.csproj` and the default `--game` in `tools/playranked.py`, and build.
 6. Start the game once. The log must say `loaded; patched N method(s)` with no hook errors.
 
 ## 2. Read the diff

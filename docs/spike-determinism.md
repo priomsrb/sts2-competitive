@@ -104,7 +104,7 @@ its 27 actions are cancelled. That is a harness gap, not a divergence: zero mism
 
 ### What was built
 
-- `mod/ReplayRecorder` records: after every single-player combat it archives the game's own `replays/latest.mcr`
+- `mod/RankedSpire` records: after every single-player combat it archives the game's own `replays/latest.mcr`
   to `replays/archive/<seed>/NNN_actA_floorFF.mcr` with an `index.jsonl` line (sha256, character, ascension,
   act, floor, HP).
 - The same mod verifies: `--replay-check=<folder>` (and optional `--replay-timescale=<n>`) plays every `.mcr`

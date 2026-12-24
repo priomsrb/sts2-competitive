@@ -83,7 +83,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("server")
     p.add_argument("--admin-token-file", type=Path, required=True)
-    p.add_argument("--game", type=Path, action="append", required=True, help="pinned game exe with ReplayRecorder; once per version")
+    p.add_argument("--game", type=Path, action="append", required=True, help="pinned game exe with RankedSpire; once per version")
     p.add_argument("--work", type=Path, default=Path("play/checking"))
     p.add_argument("--keep", action="store_true", help="keep each run's working files")
     p.add_argument("--once", action="store_true")
