@@ -40,6 +40,6 @@ records frozen that way ever crowd the top of the board, show there that a run i
 
 ## Leaderboard site
 
-- [ ] Raise the runs needed to be ranked by win rate (`MIN_RUNS` in `tools/seedserver.py`, 10 for now) once enough people play.
+- [ ] Raise the runs needed to be ranked by win rate (`MIN_RUNS` in `tools/seedserver.py` and `server/src/records.ts`, and the rules page; 10 for now) once enough people play.
 - [ ] Open the leaderboard on Dread again (`BOARD` in `tools/leaderboard.html`; every ascension for now) once there are enough runs.
 - [ ] Before hosting it publicly: ask Mega Crit about using their art, and serve the Kreon font ourselves instead of from Google.
