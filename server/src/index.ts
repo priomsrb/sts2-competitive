@@ -5,6 +5,7 @@
 // tools/checkruns.py fetches the finished ones, checks them and sends the verdicts.
 //
 //     GET  /download?run=RUN   a finished run's file: its log, secret and recordings (gzipped JSON)
+//     GET  /about?run=RUN      whose run it is, how it went and when, for the run page
 //     GET  /queue              finished runs without a verdict yet, oldest first
 //     POST /verdict            {"run", "verdict"}      with X-Admin
 //     POST /import             a run from another server, with X-Admin (tools/copyruns.py)
@@ -203,6 +204,15 @@ async function names(env: Env): Promise<Names> {
   return new Map(results.map(r => [r.fingerprint, r.name]));
 }
 
+async function about(env: Env, run: string): Promise<unknown> {
+  const r = RUN.test(run) ? await env.DB.prepare(`SELECT r.fingerprint, p.name, r.version, r.settings, r.result, r.abandoned, r.registered_at, r.finished_at, r.status
+    FROM runs r LEFT JOIN players p ON p.account = r.account WHERE r.run = ?`).bind(run).first<{ fingerprint: string; name: string | null; version: string;
+      settings: string | null; result: string | null; abandoned: number; registered_at: number; finished_at: number | null; status: string | null }>() : null;
+  if (!r) throw new Refused(404, "no such run");
+  return { run, account: r.fingerprint, name: r.name, version: r.version, settings: r.settings && JSON.parse(r.settings), result: r.result ?? "active",
+    abandoned: Boolean(r.abandoned), verdict: r.status ?? (r.result ? "pending" : "active"), startedAt: r.registered_at, finishedAt: r.finished_at };
+}
+
 async function archive(env: Env, run: string): Promise<Archive | null> {
   const file = await env.FILES.get(archiveKey(run));
   return file && new Response(file.body.pipeThrough(new DecompressionStream("gzip"))).json();
@@ -239,6 +249,7 @@ async function get(request: Request, env: Env): Promise<Response> {
       return json(results);
     }
   }
+  if (url.pathname === "/about") return json(await about(env, run));
   if (!["/verdict", "/log", "/secret", "/download"].includes(url.pathname)) throw new Refused(404, "not found");
   const row = RUN.test(run) ? await env.DB.prepare("SELECT result, verdict FROM runs WHERE run = ?").bind(run).first<{ result: string | null; verdict: string | null }>() : null;
   switch (url.pathname) {

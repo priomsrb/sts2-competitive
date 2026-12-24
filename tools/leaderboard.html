@@ -348,9 +348,9 @@ function showPlayer(p) {
   if (!history.length) runs.append(el("p", { class: "empty", text: "No finished runs here." }));
   $("view").replaceChildren(
     el("div", { class: "figures" },
-      figure(pct(t.winRate), "win rate", v.rank.winRate ? `Number ${v.rank.winRate} here`
+      figure(pct(t.winRate), "win rate", v.rank.winRate ? `#${v.rank.winRate} Rank`
         : `${count(left, "more run")} to be ranked`, v.rank.winRate ? "rank" : ""),
-      figure(t.bestStreak, "longest streak", v.rank.bestStreak ? `Number ${v.rank.bestStreak} here` : "", "rank"),
+      figure(t.bestStreak, "longest streak", v.rank.bestStreak ? `#${v.rank.bestStreak} Rank` : "", "rank"),
       figure(t.currentStreak, "current streak", t.bestStreak && t.currentStreak === t.bestStreak ? "Their best so far" : ""),
       figure(`${t.wins}–${t.losses}`, "wins and losses")),
     el("div", { class: "two" },
