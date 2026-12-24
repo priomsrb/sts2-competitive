@@ -82,7 +82,8 @@ Check these first; each one has bitten us.
 
 1. Install the build in the new game copy, while neither the game nor the verifier is using it.
 2. Start the server with `--verify-game` for the new version, and for the old one while its runs are still open.
-3. Write up what broke in `docs/spike-determinism.md`, and add anything new to this file.
+3. Release the mod ("Releasing a version" in `mod/RankedSpire/README.md`), and set `GAME_VERSIONS` in `server/wrangler.jsonc`.
+4. Write up what broke in `docs/spike-determinism.md`, and add anything new to this file.
 
 ## Not tested yet on v0.115.0
 

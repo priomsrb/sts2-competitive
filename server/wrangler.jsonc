@@ -14,7 +14,10 @@
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "sts2-ranked-runs" }],
   "vars": {
     // the game versions new runs may be played on, separated by commas; empty for any
-    "GAME_VERSIONS": "v0.115.0"
+    "GAME_VERSIONS": "v0.115.0",
+    // the oldest version of the mod that may start new runs; empty for any. Raise it only when an update is major or fixes
+    // something important: players on older ones just see that there is an update. Runs in progress can always be finished.
+    "MIN_MOD": ""
   },
   // ADMIN_TOKEN, for the verifier: "wrangler secret put ADMIN_TOKEN", or in .dev.vars on this PC
   "secrets": { "required": ["ADMIN_TOKEN"] },

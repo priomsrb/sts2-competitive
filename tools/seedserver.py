@@ -107,6 +107,16 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 FIRST_VERSION = "v0.111.1"  # the game version of runs registered before clients sent theirs
+
+
+def older_mod(mod, than: str) -> bool:
+    """Whether a mod's version ("0.10.2") comes before another. One that isn't a version, or wasn't sent, comes before all."""
+    if not isinstance(mod, str) or not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){1,3}", mod):
+        return True
+    a, b = ([*map(int, v.split(".")), 0, 0, 0][:4] for v in (mod, than))
+    return a < b
+
+
 RULES = 6  # the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
 SEED_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # the game's seed alphabet (SeedHelper)
 
@@ -131,6 +141,7 @@ class Store:
         self.master = master
         self.log = log
         self.lock = threading.Condition()
+        self.min_mod = ""  # the oldest version of the mod that may start new runs; empty for any
         self.versions: set[str] | None = None  # game versions new runs may be played on; None for any
         self.runs: dict[str, dict] = {}
         self.active: dict[str, str] = {}  # account -> its active run
@@ -219,6 +230,8 @@ class Store:
                     raise RequestError(409, "need a fresh nonce")
                 if body.get("rules", 1) != RULES:
                     raise RequestError(426, f"new runs use ranked rules {RULES}: update the mod")
+                if self.min_mod and older_mod(body.get("mod"), self.min_mod):
+                    raise RequestError(426, f"new runs need Ranked Spire {self.min_mod} or newer: update the mod")
                 version = body.get("version", FIRST_VERSION)
                 if self.versions is not None and version not in self.versions:
                     raise RequestError(426, f"no ranked runs on game version {str(version)[:20]}, only on {', '.join(sorted(self.versions))}")
@@ -988,6 +1001,7 @@ def main():
     p.add_argument("--outage-at", action="append", default=[], metavar="K:SECONDS[:logged]",
                    help="testing: the first time a run asks for seed K, answer nothing for this long; with :logged that "
                         "request is still logged, so only its answer is lost")
+    p.add_argument("--min-mod", default="", metavar="VERSION", help="refuse new runs from older versions of the mod")
     p.add_argument("--verify-game", type=Path, action="append", default=[],
                    help="pinned game exe with RankedSpire: verify finished runs of its version with it, and only allow "
                         "new runs on such a version; once per game version")
@@ -998,6 +1012,7 @@ def main():
     args.log = args.log.resolve()  # the verifier's game runs from its own folder, so every path it gets is absolute
     games = {json.loads(g.with_name("release_info.json").read_text(encoding="utf-8"))["version"]: g.resolve() for g in args.verify_game}
     store = Store(args.secret, args.log)
+    store.min_mod = args.min_mod
     outages = {int(o[0]): (float(o[1]), o[2:] == ["logged"]) for o in (a.split(":") for a in args.outage_at)}
     ThreadingHTTPServer.request_queue_size = 128  # the default, 5, refuses players who connect at the same moment
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, args.delay_ms / 1000, args.admin_token,

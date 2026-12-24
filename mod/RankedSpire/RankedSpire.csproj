@@ -17,6 +17,8 @@
     <GameDataDir>$(GameDir)\data_sts2_windows_x86_64</GameDataDir>
     <!-- The mod only runs on the game version it was built against (Compatibility.cs). -->
     <GameVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(GameDir)\release_info.json')), 'v[0-9.]+').Value)</GameVersion>
+    <!-- This mod's version: raise it in RankedSpire.json for every release (Updates.cs, tools/packmod.py). -->
+    <ModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)RankedSpire.json')), '"version": "([0-9.]+)"').Groups[1].Value)</ModVersion>
     <!-- The server ranked runs are played on, unless the game is started with its own (RankedMode.Address). -->
     <RankedServer Condition="'$(RankedServer)' == ''">https://sts2-ranked.priomsrb.workers.dev</RankedServer>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -24,6 +26,7 @@
 
   <ItemGroup>
     <AssemblyMetadata Include="GameVersion" Value="$(GameVersion)" />
+    <AssemblyMetadata Include="ModVersion" Value="$(ModVersion)" />
     <AssemblyMetadata Include="RankedServer" Value="$(RankedServer)" />
   </ItemGroup>
 

@@ -168,7 +168,9 @@ internal static class RankedMenu
     private static Control? _card;
     private static Label? _name, _board, _record, _streak, _last, _nameStatus;
     private static Control? _rows, _editRow;
-    private static Button? _edit, _boards;
+    private static Button? _edit, _boards, _update;
+    private static Control? _updateRow;
+    private static Label? _updateText;
     private static LineEdit? _nameEdit;
 
     /// <summary>Bottom left of the main menu.</summary>
@@ -185,6 +187,11 @@ internal static class RankedMenu
         Outbox.KickAll();
         RankedProfile.Load();
         LinkFocus(menu);
+        Updates.Check(() =>
+        {
+            FillCard();
+            LinkFocus(menu);
+        });
     }
 
     private static void BuildCard(NMainMenu menu)
@@ -207,6 +214,11 @@ internal static class RankedMenu
             row.AddChild(right);
             return row;
         }
+        _updateText = RankedUi.Text("", 20, RankedUi.Cream);
+        _update = RankedUi.Button("Get it", 20, Updates.OpenPage);
+        _updateRow = Row(_updateText, _update);
+        _updateRow.Visible = false;
+        lines.AddChild(_updateRow);
         _name = RankedUi.Text("", 30, RankedUi.Gold);
         _edit = RankedUi.Button("Edit", 20, () => Editing(_editRow is { Visible: false }));
         lines.AddChild(Row(_name, _edit));
@@ -261,6 +273,8 @@ internal static class RankedMenu
         {
             return;
         }
+        _updateRow!.Visible = Updates.Newer != null;
+        _updateText!.Text = $"Update available: {Updates.Newer}";
         RankedProfile.Data? p = RankedProfile.Latest;
         _name!.Text = p?.Name ?? (p == null ? "Ranked" : "No name yet");
         _edit!.Text = _editRow!.Visible ? "Cancel" : p?.Name == null ? "Pick a name" : "Edit";
@@ -315,7 +329,7 @@ internal static class RankedMenu
     /// <summary>Controller: left from the menu's buttons to the card, right from the card back.</summary>
     private static void LinkFocus(NMainMenu menu)
     {
-        if (_edit == null || _boards == null || !_boards.IsInsideTree())
+        if (_edit == null || _boards == null || _update == null || !GodotObject.IsInstanceValid(_boards) || !_boards.IsInsideTree())
         {
             return;
         }
@@ -326,10 +340,12 @@ internal static class RankedMenu
         }
         if (buttons.FirstOrDefault(b => b.IsEnabled) is { } first)
         {
-            _boards.FocusNeighborRight = _edit.FocusNeighborRight = first.GetPath();
+            _boards.FocusNeighborRight = _edit.FocusNeighborRight = _update.FocusNeighborRight = first.GetPath();
         }
         _boards.FocusNeighborTop = _edit.GetPath();
         _edit.FocusNeighborBottom = _boards.GetPath();
+        _edit.FocusNeighborTop = Updates.Newer != null ? _update.GetPath() : new NodePath();
+        _update.FocusNeighborBottom = _edit.GetPath();
     }
 
     public static void HideCardUnderSubmenus(NMainMenu menu)

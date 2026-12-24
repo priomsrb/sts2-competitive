@@ -83,9 +83,13 @@ internal static class RegisterRankedRunPatch
                     Go(lobby, run, modifiers);
                     return;
                 }
-                bool again = !BotRun.Active && (other == null
-                    ? await Ask("Can't start a ranked run", RankedAccount.NeedsUpdate
-                        ? "The ranked server doesn't take runs from this version of the game or the ranked mod."
+                bool tooOld = other == null && RankedAccount.ModTooOld;
+                bool again = !BotRun.Active && (tooOld
+                    ? await Ask("Update Ranked Spire", $"Version {Updates.Mine} is too old for new ranked runs. Close the game and " +
+                        "install the new version.", "Get the update", "Play unranked")
+                    : other == null
+                    ? await Ask("Can't start a ranked run", RankedAccount.WrongGame
+                        ? "The ranked server doesn't take runs from this version of the game."
                         : "The ranked server isn't answering.", "Try again", "Play unranked")
                     : await Ask("You have a ranked run in progress",
                         "Give it up to start a new one? It counts as a loss.",
@@ -95,6 +99,10 @@ internal static class RegisterRankedRunPatch
                     RankedMode.Begin(ranked: false);
                     Go(lobby, ownSeed, modifiers);
                     return;
+                }
+                if (tooOld)
+                {
+                    Updates.OpenPage(); // and ask again: they may still want to play unranked meanwhile
                 }
                 if (other != null)
                 {

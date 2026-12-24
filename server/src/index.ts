@@ -10,7 +10,7 @@
 //     POST /verdict            {"run", "verdict"}      with X-Admin
 //     POST /import             a run from another server, with X-Admin (tools/copyruns.py)
 import { timingSafeEqual, randomInt } from "node:crypto";
-import { archiveKey, cleanSettings, FIRST_VERSION, now, Refused, RULES, sha256, type Answer, type Archive, type Body, type Registration } from "./common";
+import { archiveKey, cleanSettings, FIRST_VERSION, now, olderMod, Refused, RULES, sha256, type Answer, type Archive, type Body, type Registration } from "./common";
 import { category, find, leaderboard, MIN_RUNS, profile, RANKED_MODES, type Board, type Names, type RunRow } from "./records";
 export { Run } from "./run";
 
@@ -127,6 +127,8 @@ async function register(env: Env, account: string, fingerprint: string, body: Bo
   if (nonce.length < 16 || nonce.length > 100 || await env.DB.prepare("SELECT 1 FROM runs WHERE nonce = ?").bind(nonce).first())
     throw new Refused(409, "need a fresh nonce");
   if ((body.rules ?? 1) !== RULES) throw new Refused(426, `new runs use ranked rules ${RULES}: update the mod`);
+  const oldest = String(env.MIN_MOD);
+  if (oldest && olderMod(body.mod, oldest)) throw new Refused(426, `new runs need Ranked Spire ${oldest} or newer: update the mod`);
   const version = String(body.version ?? FIRST_VERSION), versions = String(env.GAME_VERSIONS).split(",").filter(v => v);
   if (versions.length ? !versions.includes(version) : version.length > 20)
     throw new Refused(426, `no ranked runs on game version ${version.slice(0, 20)}, only on ${versions.sort().join(", ")}`);

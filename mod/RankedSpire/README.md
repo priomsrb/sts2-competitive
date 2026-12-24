@@ -23,6 +23,16 @@ To move to a new game version, follow part 19 of `docs/spike-determinism.md`.
 The first time the game sees a mod it shows a mods warning. Mods load only after you accept it and
 restart the game.
 
+## Releasing a version
+
+1. Raise `version` in `RankedSpire.json` and build. The mod sends that number with each new ranked run.
+2. `python tools/packmod.py` makes the zip and `latest.json` in `play/mod/`. Deploying the server puts them on the website.
+3. Players on an older version see "Update available" on the main menu, with a button to the Install page (`Updates.cs`).
+4. Only if the update is major or fixes something important: set `MIN_MOD` in `server/wrangler.jsonc` (`--min-mod` for
+   `tools/seedserver.py`). Older versions then can't start ranked runs. Runs in progress can always be finished.
+
+Builds from before 25 December 2026 don't send a version or show the notice; any `MIN_MOD` turns them away.
+
 ## Output
 
 Under the game's profile folder (`%APPDATA%\SlayTheSpire2\<platform>\<user id>\profileN\replays\`):

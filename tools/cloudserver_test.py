@@ -35,6 +35,7 @@ EMPTY = Path(tempfile.mkdtemp()) / "empty"  # a server's files with an empty dat
 
 class CloudServerTest(SeedServerTest):
     store = None
+    min_mod = ""
 
     def setUp(self):
         if getattr(getattr(self, self._testMethodName), "python_only", False):
@@ -52,7 +53,8 @@ class CloudServerTest(SeedServerTest):
         self.output = (self.dir / "output.txt").open("a", encoding="utf-8")
         self.process = subprocess.Popen(
             [*WRANGLER, "dev", "--ip", "127.0.0.1", "--port", str(port), "--inspector-port", "0", "--persist-to", str(self.dir / "state"),
-             "--var", "ADMIN_TOKEN:admin", "--var", "GAME_VERSIONS:v0.111.1,v0.115.0", "--show-interactive-dev-session=false"],
+             "--var", "ADMIN_TOKEN:admin", "--var", "GAME_VERSIONS:v0.111.1,v0.115.0", *(["--var", "MIN_MOD:" + self.min_mod] if self.min_mod else []),
+             "--show-interactive-dev-session=false"],
             cwd=SERVER, env=ENV, stdin=subprocess.DEVNULL, stdout=self.output, stderr=subprocess.STDOUT)
         for _ in range(240):
             try:
@@ -77,6 +79,10 @@ class CloudServerTest(SeedServerTest):
     def restart(self):
         self.stop()
         self.start()
+
+    def set_min_mod(self, version: str):
+        self.min_mod = version
+        self.restart()
 
     def tearDown(self):
         self.stop()

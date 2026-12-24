@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 
 export const FIRST_VERSION = "v0.111.1"; // the game version of runs registered before clients sent theirs
+/** Whether a mod's version ("0.10.2") comes before another. One that isn't a version, or wasn't sent, comes before all. */
+export function olderMod(mod: unknown, than: string): boolean {
+  const parts = (v: string) => v.split(".").map(Number);
+  if (typeof mod !== "string" || !/^\d{1,6}(\.\d{1,6}){1,3}$/.test(mod)) return true;
+  const a = parts(mod), b = parts(than);
+  for (let i = 0; i < 4; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
+  return false;
+}
 export const RULES = 6; // the ranked rules new runs are played under (InputSeeds.CurrentRules in the mod)
 
 /** An error with the status code the client gets. */

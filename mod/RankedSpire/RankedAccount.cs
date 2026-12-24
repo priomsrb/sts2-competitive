@@ -210,8 +210,11 @@ internal static class RankedAccount
     public static void TakeRules(JsonElement answer) =>
         Rules = answer.TryGetProperty("rules", out var r) ? r.GetInt32() : 1;
 
-    /// <summary>The server turned the last registration down because of this mod or game version.</summary>
-    public static bool NeedsUpdate;
+    /// <summary>The server turned the last registration down because of this game version.</summary>
+    public static bool WrongGame;
+
+    /// <summary>The server turned the last registration down because this mod is too old.</summary>
+    public static bool ModTooOld;
 
     /// <summary>
     /// A new ranked run: register it, with the settings that decide which boards it counts on, and play the seed the server picked. Null if that failed, with
@@ -230,7 +233,7 @@ internal static class RankedAccount
             JsonElement answer = Post("register", new
             {
                 op = "register", nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), rules = InputSeeds.CurrentRules,
-                version = Compatibility.BuiltFor, settings,
+                version = Compatibility.BuiltFor, mod = Updates.Mine, settings,
             });
             Run = answer.GetProperty("run").GetString();
             NextK = 0;
@@ -243,7 +246,8 @@ internal static class RankedAccount
         {
             var active = System.Text.RegularExpressions.Regex.Match(e.Message, @"^409: .*active run \((\w+)\)");
             activeRun = active.Success ? active.Groups[1].Value : null;
-            NeedsUpdate = e.Message.StartsWith("426");
+            ModTooOld = e.Message.StartsWith("426") && e.Message.Contains("update the mod");
+            WrongGame = e.Message.StartsWith("426") && !ModTooOld;
             Log.Error($"[{RankedSpireMod.Id}] ranked: could not register a run ({e.Message})");
             return null;
         }

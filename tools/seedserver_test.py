@@ -89,6 +89,9 @@ class SeedServerTest(unittest.TestCase):
         self.server.server_close()
         self.start()
 
+    def set_min_mod(self, version: str):
+        self.store.min_mod = version
+
     def register_old(self, account: Account, rules: int | None = seedserver.RULES) -> str:
         """A run from before clients sent their settings."""
         run = os.urandom(6).hex().upper()
@@ -569,6 +572,20 @@ class SeedServerTest(unittest.TestCase):
         self.assertEqual((profile["dread"]["wins"], profile["dread"]["losses"], profile["dread"]["currentStreak"]), (2, 0, 2))
         self.assertEqual({k: (v["wins"], v["losses"]) for k, v in profile["byAscension"].items()}, {"10": (1, 0)})
         self.assertEqual(self.get("/leaderboard?mode=dread")[1]["bestStreak"][0]["bestStreak"], 2)
+
+    def test_mod_versions(self):
+        a, mod = Account(), lambda v: {"op": "register", "nonce": os.urandom(16).hex(), "rules": seedserver.RULES, "settings": SETTINGS, "mod": v}
+        run = self.post(a, mod("0.1.0"))[1]["run"]
+        self.assertEqual(self.register(Account())[0], 200, "no oldest version set: any mod will do")
+        self.set_min_mod("0.10.0")
+        for old in ("0.1.0", "0.9.9", "0.9", None, "", "newest", "0.10.0-x", 11):
+            code, answer = self.post(Account(), mod(old))
+            self.assertEqual(code, 426, f"too old: {old}")
+            self.assertIn("update the mod", answer["error"], "the mod looks for these words")
+        for new in ("0.10.0", "0.10", "0.10.1", "0.11.0", "1.0.0"):
+            self.assertEqual(self.post(Account(), mod(new))[0], 200, f"new enough: {new}")
+        code, answer = self.post(a, {"op": "status", "run": run})
+        self.assertEqual((code, answer["active"]), (200, True), "a run in progress goes on")
 
     def test_game_versions(self):
         if self.store:

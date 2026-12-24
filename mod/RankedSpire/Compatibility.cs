@@ -73,7 +73,22 @@ internal static class Compatibility
         panel.GrowVertical = Control.GrowDirection.Begin;
         panel.OffsetLeft = 40;
         panel.OffsetBottom = -40;
-        panel.AddChild(RankedUi.Text("Ranked play is off until the ranked mod\nis updated for this version of the game.", 22, RankedUi.Cream));
+        var lines = new VBoxContainer();
+        lines.AddThemeConstantOverride("separation", 8);
+        Label why = RankedUi.Text("Ranked play is off until the ranked mod\nis updated for this version of the game.", 22, RankedUi.Cream);
+        lines.AddChild(why);
+        panel.AddChild(lines);
         __instance.AddChild(panel);
+        Updates.Check(() =>
+        {
+            if (!GodotObject.IsInstanceValid(lines))
+            {
+                return;
+            }
+            why.Text = $"Ranked play is off: this version of Ranked Spire\nis for another version of the game.\nUpdate available: {Updates.Newer}";
+            Button get = RankedUi.Button("Get it", 22, Updates.OpenPage);
+            get.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+            lines.AddChild(get);
+        });
     }
 }
