@@ -206,15 +206,7 @@ internal static class RankedSwitch
         _status = RankedUi.Text("", 20, RankedUi.Cream);
         words.AddChild(_status);
         // The top bar's trophy, with the same look as the run will have there.
-        _trophy = new TextureRect
-        {
-            Texture = GD.Load<Texture2D>("res://images/packed/statistics_screen/stats_trophy.png"),
-            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-            CustomMinimumSize = new Vector2(64, 64),
-            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
+        _trophy = RankedUi.Trophy(64);
         _strike = new Line2D { Width = 5, DefaultColor = RankedUi.Red, Points = new[] { new Vector2(6, 6), new Vector2(58, 58) } };
         _trophy.AddChild(_strike);
         row.AddChild(_box);

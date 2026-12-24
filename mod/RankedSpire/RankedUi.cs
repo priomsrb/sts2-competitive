@@ -48,6 +48,17 @@ internal static class RankedUi
         return box;
     }
 
+    /// <summary>The game's trophy, our sign for ranked play.</summary>
+    public static TextureRect Trophy(int size) => new()
+    {
+        Texture = GD.Load<Texture2D>("res://images/packed/statistics_screen/stats_trophy.png"),
+        ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+        StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+        CustomMinimumSize = new Vector2(size, size),
+        SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+        MouseFilter = Control.MouseFilterEnum.Ignore,
+    };
+
     public static PanelContainer Panel()
     {
         var panel = new PanelContainer();

@@ -221,7 +221,12 @@ internal static class RankedMenu
         lines.AddChild(_updateRow);
         _name = RankedUi.Text("", 30, RankedUi.Gold);
         _edit = RankedUi.Button("Edit", 20, () => Editing(_editRow is { Visible: false }));
-        lines.AddChild(Row(_name, _edit));
+        HBoxContainer top = Row(_name, _edit);
+        top.AddThemeConstantOverride("separation", 10);
+        TextureRect trophy = RankedUi.Trophy(40);
+        top.AddChild(trophy);
+        top.MoveChild(trophy, 0);
+        lines.AddChild(top);
 
         var edit = new VBoxContainer { Visible = false };
         edit.AddThemeConstantOverride("separation", 4);
@@ -277,6 +282,9 @@ internal static class RankedMenu
         _updateText!.Text = $"Update available: {Updates.Newer}";
         RankedProfile.Data? p = RankedProfile.Latest;
         _name!.Text = p?.Name ?? (p == null ? "Ranked" : "No name yet");
+        // A very wide name gets smaller letters, or the card would cover the menu's own buttons.
+        float width = _name.GetThemeFont("font").GetStringSize(_name.Text, fontSize: 30).X;
+        _name.AddThemeFontSizeOverride("font_size", Math.Clamp((int)(30 * 420 / Math.Max(width, 1)), 18, 30));
         _edit!.Text = _editRow!.Visible ? "Cancel" : p?.Name == null ? "Pick a name" : "Edit";
         _edit.Visible = p != null;
         RankedProfile.Board? board = p?.Main;
