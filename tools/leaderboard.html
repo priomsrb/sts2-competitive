@@ -106,6 +106,7 @@ a.row:hover, button.row:hover { background: var(--raise); }
 .runs .row { grid-template-columns: 48px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr) auto; }
 .win { color: var(--win); } .loss { color: var(--loss); }
 .runs a { color: var(--gold); padding: 8px 2px; } .runs a:hover { text-decoration: underline; }
+.ago { text-decoration: underline dotted; text-underline-offset: 4px; cursor: help; }
 .look { color: #ffb36b; cursor: help; }
 footer { color: var(--soft); font-size: 15px; padding-block: 46px 40px; }
 footer p { margin: 0 0 4px; max-width: 80ch; }
@@ -237,9 +238,23 @@ function boardName() {
   return parts.join(", ");
 }
 
+// "5 days ago", with the date and time on hover.
+function agoText(at, now = Date.now() / 1000) {
+  const s = Math.max(0, now - at);
+  for (const [unit, size] of [["year", 365 * 86400], ["month", 30 * 86400], ["week", 7 * 86400], ["day", 86400], ["hour", 3600], ["minute", 60]]) {
+    if (s >= size) return `${count(Math.floor(s / size), unit)} ago`;
+  }
+  return "just now";
+}
+function ago(at) {
+  const date = new Date(at * 1000);
+  return el("time", { class: "ago", datetime: date.toISOString(), text: agoText(at),
+    title: date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }) });
+}
+
 function showHeader(heading, intro, character) {
   $("heading").textContent = heading;
-  $("intro").textContent = intro;
+  $("intro").replaceChildren(...[intro].flat());
   document.title = heading;
   const src = `/art/${NAMES[character] ? character.toLowerCase() + "-art" : "spire"}.webp`, img = $("art-img");
   if (img.getAttribute("src") !== src) { img.hidden = false; img.onerror = () => { img.hidden = true; }; img.src = src; }
@@ -308,9 +323,9 @@ function runRow(h) {
 function showPlayer(p) {
   const v = p.view, t = v.record, left = v.minRuns - t.runs;
   const now = p.inProgress.length ? "Playing a run now." : "";
-  const last = p.history.length && p.history[0].at ? `Last played ${day(p.history[0].at)}.` : "";
+  const last = p.history.length && p.history[0].at ? ["Last played ", ago(p.history[0].at), "."] : [];
   showHeader(p.name || (p.history.length || now ? "Unnamed" : "No runs yet"),
-    `Player stats${filtered() ? ": " + boardName() : ""}. ${now || last}`, state.character || t.character || p.overall.character);
+    [`Player stats${filtered() ? ": " + boardName() : ""}. `, ...(now ? [now] : last)], state.character || t.character || p.overall.character);
   const figure = (value, label, extra, cls) => el("div", {}, el("b", { text: value }), el("span", { text: label }),
     extra ? el("small", { class: cls, text: extra }) : null);
   const shown = new Set(v.runs), history = p.history.filter(h => shown.has(h.run));
