@@ -35,8 +35,9 @@ Builds from before 25 December 2026 don't send a version or show the notice; any
 
 ## Names
 
-An account without a name gets the player's Steam name, made to fit the server's rules and with a number added if it is
-taken (`DefaultName.cs`; `--test-steam-name=NAME` to test it). It is set when the main menu first loads their record.
+An account without a name gets the player's Steam name, made to fit the server's rules (`DefaultName.cs`;
+`--test-steam-name=NAME` to test it). It is set when the main menu first loads their record. Several players can have the
+same name; the account is what counts.
 
 ## Output
 

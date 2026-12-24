@@ -36,23 +36,12 @@ internal static class DefaultName
             return;
         }
         _busy = true;
-        Try(account, name, 0);
-    }
-
-    /// <summary>The player is picking a name themselves: theirs must be the last.</summary>
-    public static void Stop() => Settled.Add(RankedAccount.Fingerprint);
-
-    private static void Try(string account, string name, int attempt)
-    {
-        // Name, Name-2, Name-3, then Name- and four digits.
-        string end = attempt == 0 ? "" : attempt < 3 ? $"-{attempt + 1}" : $"-{System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000)}";
-        string wanted = name[..Math.Min(name.Length, 20 - end.Length)].TrimEnd() + end;
         Task.Run(async () =>
         {
             string? error = null;
             try
             {
-                await RankedAccount.PostAsync("name", new { op = "name", name = wanted });
+                await RankedAccount.PostAsync("name", new { op = "name", name });
             }
             catch (Exception e)
             {
@@ -60,15 +49,9 @@ internal static class DefaultName
             }
             Callable.From(() =>
             {
-                bool taken = error?.StartsWith("409") == true, refused = error?.StartsWith("4") == true;
-                if (taken && attempt < 6 && !Settled.Contains(account) && RankedAccount.Fingerprint == account)
-                {
-                    Try(account, name, attempt + 1);
-                    return;
-                }
                 _busy = false;
-                Log.Info($"[{RankedSpireMod.Id}] ranked: default name {wanted}: {error ?? "set"}");
-                if (error == null || refused)
+                Log.Info($"[{RankedSpireMod.Id}] ranked: default name {name}: {error ?? "set"}");
+                if (error == null || error.StartsWith("4"))
                 {
                     Settled.Add(account); // otherwise the server wasn't reached: the menu asks again soon
                 }
@@ -79,6 +62,9 @@ internal static class DefaultName
             }).CallDeferred();
         });
     }
+
+    /// <summary>The player is picking a name themselves: theirs must be the last.</summary>
+    public static void Stop() => Settled.Add(RankedAccount.Fingerprint);
 
     private static string? SteamName()
     {

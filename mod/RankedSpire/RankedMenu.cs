@@ -386,7 +386,7 @@ internal static class RankedMenu
             }
             catch (InvalidOperationException e)
             {
-                // The server's reason ("that name is taken", "3 to 20 letters, ...") without its status code.
+                // The server's reason ("a name is 3 to 20 letters, ...") without its status code.
                 string why = System.Text.RegularExpressions.Regex.Replace(e.Message, @"^\d+: ", "");
                 Log.Info($"[{RankedSpireMod.Id}] ranked: name not saved ({why})");
                 SetStatus($"Not saved: {why}");
@@ -522,7 +522,7 @@ internal static class RankedMenuPatch
             }
             if (setName != null && ticks == 6)
             {
-                // name|name: try each in turn, 4 s apart (e.g. a taken one, then a free one).
+                // name|name: try each in turn, 4 s apart (e.g. a bad one, then a good one).
                 string[] names = setName.Split('|');
                 for (int i = 0; i < names.Length; i++)
                 {

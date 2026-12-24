@@ -162,13 +162,8 @@ async function register(env: Env, account: string, fingerprint: string, body: Bo
 async function rename(env: Env, account: string, fingerprint: string, body: Body): Promise<unknown> {
   const name = String(body.name ?? "").trim().split(/\s+/).join(" ");
   if (!NAME.test(name)) throw new Refused(400, "a name is 3 to 20 letters, digits, spaces, _ or -");
-  try {
-    await env.DB.prepare(`INSERT INTO players (account, fingerprint, name, name_key) VALUES (?1, ?2, ?3, ?4)
-      ON CONFLICT (account) DO UPDATE SET name = ?3, name_key = ?4`).bind(account, fingerprint, name, name.toLowerCase()).run();
-  } catch (e) {
-    if (/UNIQUE/.test(String(e))) throw new Refused(409, "that name is taken");
-    throw e;
-  }
+  await env.DB.prepare(`INSERT INTO players (account, fingerprint, name) VALUES (?1, ?2, ?3)
+    ON CONFLICT (account) DO UPDATE SET name = ?3`).bind(account, fingerprint, name).run();
   return { name, account: fingerprint };
 }
 

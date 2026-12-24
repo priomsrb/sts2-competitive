@@ -195,7 +195,7 @@ class CloudServerTest(SeedServerTest):
         players = [Account() for _ in range(6)]
         with ThreadPoolExecutor(6) as pool:
             codes = sorted(pool.map(lambda p: self.post(p, {"op": "name", "name": "Same Name"})[0], players))
-        self.assertEqual(codes, [200] + [409] * 5)
+        self.assertEqual(codes, [200] * 6, "names can repeat")
 
 
 def main() -> None:

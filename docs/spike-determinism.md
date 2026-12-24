@@ -712,6 +712,7 @@ end: a verified Defect win and a Necrobinder run abandoned on floor 4 (settings 
 
 ## Part 15: names and the leaderboard page
 
+(Since 25 December 2026 names can repeat, and new accounts get the Steam name.)
 **Names.** `POST /name` (signed) sets an account's display name: 3 to 20 letters, digits, spaces, _ or -, unique
 ignoring case, changeable. Boards and profiles show it next to the fingerprint, the part nobody can fake. In ranked
 mode the main menu has a small panel at the bottom left: the name (filled in from the server), Save, the account's

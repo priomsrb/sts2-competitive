@@ -605,12 +605,13 @@ class SeedServerTest(unittest.TestCase):
         a, b = Account(), Account()
         fa = seedserver.fingerprint(a.id)
         self.assertEqual(self.post(a, {"op": "name", "name": "  Watcher   Main "}), (200, {"name": "Watcher Main", "account": fa}))
-        self.assertEqual(self.post(b, {"op": "name", "name": "watcher main"})[0], 409, "taken, ignoring case")
+        self.assertEqual(self.post(b, {"op": "name", "name": "Watcher Main"})[0], 200, "names can repeat")
+        self.assertEqual({p["account"] for p in self.get("/players?q=watcher%20main")[1]}, {fa, seedserver.fingerprint(b.id)}, "both are found")
         for bad in ("ab", "x" * 21, "<script>", " ", "-a b-c!"):
             self.assertEqual(self.post(b, {"op": "name", "name": bad})[0], 400, bad)
         self.assertEqual(self.post(a, {"op": "name", "name": "WATCHER MAIN"})[0], 200, "own name, new case")
         self.assertEqual(self.post(a, {"op": "name", "name": "Defect Enjoyer"})[0], 200, "renamed")
-        self.assertEqual(self.post(b, {"op": "name", "name": "Watcher Main"})[0], 200, "the old name is free again")
+        self.assertEqual(self.get("/profile?account=" + seedserver.fingerprint(b.id))[1]["name"], "Watcher Main", "only their own name changed")
         self.play(a, "win", "verified")
         self.assertEqual(self.get("/leaderboard?min_runs=1")[1]["winRate"][0]["name"], "Defect Enjoyer")
         self.restart()  # it keeps names

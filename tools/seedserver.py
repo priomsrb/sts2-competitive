@@ -49,7 +49,7 @@ only if the replay itself ends in one. Missing or damaged files fail the run. On
 
     POST /name      {"op": "name", "name": "<display name>"}          -> {"name": ..., "account": "<fingerprint>"}
 
-A display name is 3 to 20 letters, digits, spaces, _ or -, unique ignoring case, and can be changed. Boards show it
+A display name is 3 to 20 letters, digits, spaces, _ or -, and can be changed. Several players can have the same one. Boards show it
 next to the account's fingerprint, the part nobody can fake.
 
     GET /                       -> the leaderboard page (tools/leaderboard.html)
@@ -263,12 +263,8 @@ class Store:
                 name = " ".join(str(body.get("name", "")).split())
                 if not NAME.fullmatch(name):
                     raise RequestError(400, "a name is 3 to 20 letters, digits, spaces, _ or -")
-                fp = fingerprint(account)
-                taken = {n.lower(): a for a, n in self.names.items()}
-                if taken.get(name.lower(), fp) != fp:
-                    raise RequestError(409, "that name is taken")
                 self._record({"type": "name", "account": account, "name": name})
-                return {"name": name, "account": fp}
+                return {"name": name, "account": fingerprint(account)}
             run = str(body.get("run", ""))
             if op == "load":
                 run = self.active.get(account)

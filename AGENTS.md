@@ -84,6 +84,7 @@ Don't bring these up again unless something new changes them.
 
 - No time limit on runs. One left open for good never counts as a loss. Abandoning one does.
 - One ranked run at a time per account. An account is a key made on the PC, one per game profile, with no sign-up or login.
+- Names can repeat, so nobody can hoard them and changing one is free. The account is what counts.
 - Help from other people, and streak farming with several accounts, aren't worth preventing.
 - As little friction for players as possible.
 - The server gives out seeds, not finished random numbers. Unranked play stays as the game made it.

@@ -6,6 +6,7 @@ v0.115.0.
 - ✅ blocked, and we tried the cheat to be sure
 - 🟡 blocked by design, or tested only in part; the note says what is missing
 - ❌ still open
+- ➖ allowed on purpose
 
 **Runs aren't checked for now** (since 24 December 2026): they count as soon as they finish, and can be downloaded. Whatever below
 is caught by replaying a run is only caught once someone checks it.
@@ -94,7 +95,7 @@ The game trusts its own screens for these, so the verifier checks them itself.
 |---|---|---|---|
 | ✅ | Adding losses to another player's record | Every request is signed with the player's own key | Server tests |
 | ✅ | Changing or repeating someone's request | The signature covers the whole request, and each registration works once | Server tests |
-| ✅ | Taking someone's name | Names are unique | Server tests |
+| ➖ | Using someone else's name | Allowed since 25 December 2026, so nobody can hoard names. Records belong to accounts, and where two players in a list share a name the website shows part of each account | Server tests |
 | ❌ | Flooding the server | Rooms per run are limited; request size and log reads aren't yet. Runs are checked one at a time, so many bad ones make everyone else's wait | |
 
 ## Warnings
