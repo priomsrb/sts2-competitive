@@ -61,7 +61,7 @@ internal static class ReplayCheck
     /// <summary>Turns on check mode (all saving blocked) if the game was started to check replays.</summary>
     public static void ActivateIfRequested()
     {
-        if (CommandLineHelper.HasArg(Arg) || CommandLineHelper.HasArg(WatchArg))
+        if (CommandLineHelper.HasArg(Arg) || CommandLineHelper.HasArg(WatchArg) || ReplayViewer.Requested)
         {
             Active = true;
             ChaosProbe.ReseedIfRequested();
@@ -218,7 +218,7 @@ internal static class ReplayCheck
     /// Back to the main menu. A segment whose next room is a fight (the last one of an unfinished run) leaves that fight
     /// starting; drop it first, or the half-built combat screen throws during clean-up and breaks every later check.
     /// </summary>
-    private static async Task LeaveRun()
+    internal static async Task LeaveRun()
     {
         var tree = (SceneTree)Engine.GetMainLoop();
         for (int i = 0; i < 30; i++)
@@ -412,7 +412,8 @@ internal static class ReplayCheck
     /// <summary>Its inputs.</summary>
     internal static List<RunInput>? CurrentInputs;
 
-    private static async Task<object> CheckOne(string folder, string file)
+    /// <summary>Clears what the last playback left and readies the recording's seeds. Its inputs, if it has any.</summary>
+    internal static List<RunInput>? Prepare(string file, out string? endReason)
     {
         CurrentFile = file;
         Matched = Mismatched = Unknown = 0;
@@ -423,11 +424,17 @@ internal static class ReplayCheck
         MoveRules.Reset();
         LeftoverOnlyMatches = 0;
         List<RunInput>? inputs = CurrentInputs = RunInputs.ReadSidecar(file);
-        string? endReason = RunInputs.ReadEndReason(file);
+        endReason = RunInputs.ReadEndReason(file);
         QuitSegment = endReason == "cleanup";
         InputSeeds.ClearForCheck();
         InputSeeds.Pending = RunInputs.ReadSeeds(file);
         InputSeeds.PendingRules = RunInputs.ReadRules(file);
+        return inputs;
+    }
+
+    private static async Task<object> CheckOne(string folder, string file)
+    {
+        List<RunInput>? inputs = Prepare(file, out string? endReason);
         int seedDrawsRecorded = InputSeeds.Pending.draws.Count;
         string stateCheck = inputs == null ? "not a segment" : "not checked";
         List<string> stateDiffs = new();

@@ -33,6 +33,12 @@ internal static class ReplayRunner
     /// <summary>True once the recorded starting room has been loaded and playback of its events has begun.</summary>
     public static bool PlaybackStarted;
 
+    /// <summary>Watching: waits before each move (null for an input outside the action queue), given the move before it.</summary>
+    public static Func<GameAction?, GameAction?, Task>? BeforeMove;
+
+    /// <summary>Watching: ends the playback started with it. Each playback keeps its own, so an old one can't run on.</summary>
+    public static readonly System.Threading.AsyncLocal<System.Threading.CancellationToken> Stop = new();
+
     public static async Task RunAsync(CombatReplay replay, SceneTree tree, IReadOnlyList<EventChoice>? eventChoices = null, int playerIndex = 0,
         IReadOnlyList<RunInput>? inputs = null)
     {
@@ -83,16 +89,20 @@ internal static class ReplayRunner
                 // An input recorded after N events came after those events had run, not just been queued: a bot's
                 // or player's action queued during the enemy turn runs only once the next turn starts, and an input
                 // played before it would take its seed. (Not while it waits on a choice: the input may be the answer.)
-                var waitStart = DateTime.UtcNow;
+                var waitStart = ReplayViewer.Now;
                 while (lastEnqueued.State is GameActionState.None or GameActionState.WaitingForExecution
                            or GameActionState.Executing or GameActionState.ReadyToResumeExecuting
-                       && (DateTime.UtcNow - waitStart).TotalSeconds < 10)
+                       && (ReplayViewer.Now - waitStart).TotalSeconds < 10)
                 {
                     await Frame(tree);
                 }
             }
             while (inputs != null && nextInput < inputs.Count && inputs[nextInput].Pos <= pos)
             {
+                if (BeforeMove != null)
+                {
+                    await BeforeMove(null, lastEnqueued);
+                }
                 await SegmentPlayback.PlayInput(rm, tree, inputs[nextInput++]);
             }
             if (pos == replay.events.Count)
@@ -120,9 +130,9 @@ internal static class ReplayRunner
                     {
                         // A Foul Potion thrown at the Fake Merchant starts a fight, and no recorded input marks that.
                         // The game cancels a fight's moves that are queued before it has started.
-                        var waitStart = DateTime.UtcNow;
+                        var waitStart = ReplayViewer.Now;
                         while ((!CombatManager.Instance.IsInProgress || IsCancellingCombatActions(rm.ActionQueueSet, player.NetId))
-                               && (DateTime.UtcNow - waitStart).TotalSeconds < 20)
+                               && (ReplayViewer.Now - waitStart).TotalSeconds < 20)
                         {
                             await Frame(tree);
                         }
@@ -151,9 +161,9 @@ internal static class ReplayRunner
                         // starting (Hellraiser plays a Strike as it is drawn); leaving before that finishes would give
                         // the rest of it the next input's seed.
                         int saves = SegmentPlayback.SavesSeen;
-                        var waitStart = DateTime.UtcNow;
+                        var waitStart = ReplayViewer.Now;
                         while ((CombatManager.Instance.IsInProgress || SegmentPlayback.SavesSeen == saves)
-                               && (DateTime.UtcNow - waitStart).TotalSeconds < 30)
+                               && (ReplayViewer.Now - waitStart).TotalSeconds < 30)
                         {
                             await Frame(tree);
                         }
@@ -163,6 +173,10 @@ internal static class ReplayRunner
                         // The rewards come from the seed of the fight's last move, so they are rolled before anything
                         // done after it (a potion drunk on the rewards screen).
                         await Frame(tree);
+                    }
+                    if (BeforeMove != null && !tooLate && !ReplayViewer.Automatic(action.GetType().Name))
+                    {
+                        await BeforeMove(action, lastEnqueued);
                     }
                     if (action is EndPlayerTurnAction)
                     {
@@ -175,9 +189,9 @@ internal static class ReplayRunner
                     {
                         // The executor may be idle for a moment before it picks the action up, and an idle executor
                         // reports "finished" at once; a fight won by the end of turn would then be checked too early.
-                        var waitStart = DateTime.UtcNow;
+                        var waitStart = ReplayViewer.Now;
                         while (action.State is GameActionState.None or GameActionState.WaitingForExecution
-                               && (DateTime.UtcNow - waitStart).TotalSeconds < 10)
+                               && (ReplayViewer.Now - waitStart).TotalSeconds < 10)
                         {
                             await Frame(tree);
                         }
@@ -186,12 +200,12 @@ internal static class ReplayRunner
                     else if (action is VoteToMoveToNextActAction)
                     {
                         // The act change runs asynchronously; the next act's first map move must wait for it.
-                        var waitStart = DateTime.UtcNow;
-                        while (runState.CurrentActIndex == actBefore && (DateTime.UtcNow - waitStart).TotalSeconds < 30)
+                        var waitStart = ReplayViewer.Now;
+                        while (runState.CurrentActIndex == actBefore && (ReplayViewer.Now - waitStart).TotalSeconds < 30)
                         {
                             await Frame(tree);
                         }
-                        while (rm.ActionExecutor.IsPaused && (DateTime.UtcNow - waitStart).TotalSeconds < 30)
+                        while (rm.ActionExecutor.IsPaused && (ReplayViewer.Now - waitStart).TotalSeconds < 30)
                         {
                             await Frame(tree);
                         }
@@ -234,7 +248,11 @@ internal static class ReplayRunner
         return queue != null && Traverse.Create(queue).Field<bool>(field).Value;
     }
 
-    private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+    internal static async Task Frame(SceneTree tree)
+    {
+        await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        Stop.Value.ThrowIfCancellationRequested();
+    }
 
     /// <summary>
     /// Makes the event option choices that the recording made between entering the room and the fight starting.
@@ -248,9 +266,9 @@ internal static class ReplayRunner
         }
         foreach (EventChoice choice in choices)
         {
-            var started = DateTime.UtcNow;
+            var started = ReplayViewer.Now;
             int index = -1;
-            while ((DateTime.UtcNow - started).TotalSeconds < 10)
+            while ((ReplayViewer.Now - started).TotalSeconds < 10)
             {
                 var options = rm.EventSynchronizer.GetLocalEvent().CurrentOptions;
                 index = FindOption(options.Select(o => o.TextKey).ToList(), choice);
@@ -268,8 +286,8 @@ internal static class ReplayRunner
             rm.EventSynchronizer.ChooseLocalOption(index);
             await rm.EventSynchronizer.AwaitPendingOptionTasks();
         }
-        var waitStart = DateTime.UtcNow;
-        while (!CombatManager.Instance.IsInProgress && (DateTime.UtcNow - waitStart).TotalSeconds < 10)
+        var waitStart = ReplayViewer.Now;
+        while (!CombatManager.Instance.IsInProgress && (ReplayViewer.Now - waitStart).TotalSeconds < 10)
         {
             await Frame(tree);
         }

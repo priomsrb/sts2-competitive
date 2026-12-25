@@ -51,7 +51,7 @@ internal static class Compatibility
         Problem = failed.Count > 0 ? $"{failed.Count} hook(s) don't fit: {string.Join(", ", failed)}"
             : $"built for {BuiltFor}, this game is {running ?? "of unknown version"}";
         Log.Error($"[{RankedSpireMod.Id}] OFF: {Problem}");
-        if (ReplayCheck.Active)
+        if (ReplayCheck.Active && !ReplayViewer.Requested)
         {
             // Verifying: no answer is better than a wrong one.
             throw new InvalidOperationException($"{RankedSpireMod.Id} is off: {Problem}");

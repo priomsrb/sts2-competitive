@@ -64,6 +64,16 @@ internal static class InputSeeds
         return _secrets.TryGetValue(runSeed, out string? secret) ? secret : Secret ?? "";
     }
 
+    /// <summary>Watching a finished run (ReplayViewer): its secret and rules, from its file.</summary>
+    public static void Watch(string runSeed, string secret, int rules)
+    {
+        _secrets = new() { [runSeed] = secret };
+        _serverRules = new() { [runSeed] = rules };
+        _watching = true;
+    }
+
+    private static bool _watching;
+
     /// <summary>
     /// Address of the seed server (tools/seedserver.py). Live play with a server never holds the secret: it asks the
     /// server for each seed. Without one, a secret on the command line stands in for the server (test runs).
@@ -71,7 +81,7 @@ internal static class InputSeeds
     public static string? Server => RankedMode.CasualRun ? null : RankedMode.Address;
 
     public static bool Enabled => !RankedMode.CasualRun
-                                  && (!string.IsNullOrEmpty(Secret) || !string.IsNullOrEmpty(Server)
+                                  && (_watching || !string.IsNullOrEmpty(Secret) || !string.IsNullOrEmpty(Server)
                                       || !string.IsNullOrEmpty(CommandLineHelper.GetValue("ranked-secrets")));
 
     // ---- The in-process server stand-in (no --ranked-server): one counter per run, for the life of the process. ----

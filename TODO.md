@@ -25,6 +25,14 @@ records frozen that way ever crowd the top of the board, show there that a run i
       Checking runs on our side is off until then, so a changed game can claim a win, or other settings than it was played
       with. Runs keep all that's needed to find that out later.
 
+## Replay viewer
+
+- [ ] **Test the Steam link** (`steam://run/2868840//--ranked-replay=RUN:FLOOR/`): does the option get through, what does Steam
+      ask, and what happens when the game is already open?
+- [ ] Show a cursor, aiming, and the screens for choices, rewards and shops.
+- [ ] Jump to a turn, and backwards. Use the times in the server's log for the pace.
+- [ ] "Watch in game" on the run page, and a way in from the main menu.
+
 ## Testing
 
 - [ ] **The verifier's game sometimes crashes on a room** (it passes on the retry, but leaves a warning on an honest run).

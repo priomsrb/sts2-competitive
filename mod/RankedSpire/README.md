@@ -140,6 +140,20 @@ parts 8, 9 and 11 of `docs/spike-determinism.md`.
 Both tools start the game with `--force-steam=off`, and the mod blocks Steam Cloud writes and Steam stat updates
 while a check or bot run is active, so test games never touch the player's Steam account.
 
+## Watching a replay
+
+`ReplayViewer.cs` plays a finished run back on screen at a normal pace, with pause, speed (0.5x to 8x), restart and next room:
+
+    python tools/watchreplay.py --game EXE RUN:FLOOR
+
+It is the option `--ranked-replay=RUN:FLOOR`, meant for a link on the website. The mod gets the run from the ranked server and
+plays the room with the verifier's playback, without its short cuts. The game stays in check mode until it closes, so nothing is
+saved or sent. Playback's time limits go by the game's time (`ReplayViewer.Now`), so a pause doesn't trip them.
+
+A prototype: there is no cursor or aiming yet, card choices and rewards are taken without being shown, and it can't jump to a turn.
+A run can only be watched on the game version it was played on. `--test-viewer-rooms=N` plays N rooms and closes the game; the log
+says for each whether its checksums were right.
+
 ## Live log viewer
 
     python tools/logview.py

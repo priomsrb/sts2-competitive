@@ -134,9 +134,9 @@ internal static class SegmentPlayback
                 {
                     // Live: through the screen's button, which also closes it. Skipped directly, the screen stayed up
                     // with its rewards already dealt with, and could be neither used nor closed.
-                    var shown = DateTime.UtcNow;
+                    var shown = ReplayViewer.Now;
                     bool closed = false;
-                    while (!closed && (DateTime.UtcNow - shown).TotalSeconds < 5)
+                    while (!closed && (ReplayViewer.Now - shown).TotalSeconds < 5)
                     {
                         if (MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance?.Peek() is MegaCrit.Sts2.Core.Nodes.Screens.NRewardsScreen screen
                             && !Traverse.Create(screen).Field<bool>("_isTerminal").Value)
@@ -216,8 +216,8 @@ internal static class SegmentPlayback
                 // The shop refuses, without a word, a purchase made while the last one is still being carried out (a
                 // relic that opens a screen, say).
                 var inFlight = HarmonyLib.Traverse.Create(inventory).Field<bool>("_purchaseInFlight");
-                var purchaseWait = DateTime.UtcNow;
-                while (inFlight.Value && (DateTime.UtcNow - purchaseWait).TotalSeconds < 10)
+                var purchaseWait = ReplayViewer.Now;
+                while (inFlight.Value && (ReplayViewer.Now - purchaseWait).TotalSeconds < 10)
                 {
                     await Frame(tree);
                 }
@@ -267,10 +267,10 @@ internal static class SegmentPlayback
     /// <summary>Waits for what <paramref name="on"/> is doing; false if it doesn't finish.</summary>
     private static async Task<bool> Finished(SceneTree tree, object on)
     {
-        var start = DateTime.UtcNow;
+        var start = ReplayViewer.Now;
         while (Running.TryGetValue(on, out Task? task) && !task.IsCompleted)
         {
-            if ((DateTime.UtcNow - start).TotalSeconds > 10)
+            if ((ReplayViewer.Now - start).TotalSeconds > 10)
             {
                 return false;
             }
@@ -286,8 +286,8 @@ internal static class SegmentPlayback
         {
             await Frame(tree);
         }
-        var start = DateTime.UtcNow;
-        while (rm.ActionExecutor.IsPaused && (DateTime.UtcNow - start).TotalSeconds < 2)
+        var start = ReplayViewer.Now;
+        while (rm.ActionExecutor.IsPaused && (ReplayViewer.Now - start).TotalSeconds < 2)
         {
             await Frame(tree);
         }
@@ -299,9 +299,9 @@ internal static class SegmentPlayback
     private static async Task<T> WaitFor<T>(SceneTree tree, Func<T> get, Func<T, bool> ready, string what)
     {
         int generation = Generation;
-        var start = DateTime.UtcNow;
+        var start = ReplayViewer.Now;
         Exception? last = null;
-        while ((DateTime.UtcNow - start).TotalSeconds < InputWaitSeconds)
+        while ((ReplayViewer.Now - start).TotalSeconds < InputWaitSeconds)
         {
             try
             {
@@ -370,7 +370,7 @@ internal static class SegmentPlayback
         diffs.Count > 0 && diffs.All(d => System.Text.RegularExpressions.Regex.IsMatch(d,
             @"^\$\.Players\[\d+\]\.(turnNumber|energy|stars|maxEnergy):"));
 
-    private static SignalAwaiter Frame(SceneTree tree) => tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+    private static Task Frame(SceneTree tree) => ReplayRunner.Frame(tree);
 
     /// <summary>Paths where two run states differ, as JSON, at most <paramref name="max"/>.</summary>
     public static List<string> Diff(SerializableRun expected, SerializableRun actual, int max = 12)
