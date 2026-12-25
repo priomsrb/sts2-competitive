@@ -55,6 +55,9 @@ internal static class ReplayViewer
 
     private static readonly double[] Speeds = { 0.5, 1, 2, 4, 8 };
 
+    /// <summary>On the way to another turn, behind the cover.</summary>
+    private const double SeekSpeed = 16;
+
     /// <summary>Slow enough to stand still. Not 0: some of the game's animations divide by the time passed.</summary>
     private const double Still = 0.0001;
 
@@ -65,18 +68,39 @@ internal static class ReplayViewer
     private static List<string> _rooms = new();
     private static int _room;
     private static int _moves, _made;
+    private static bool _movedInTurn;
     private static bool _loading = true, _ended;
+
+    /// <summary>The room can be seen. In a fight that is from its first turn on, a little before playback takes over.</summary>
+    private static bool _shown;
+
+    /// <summary>The player's turns in this room's fight, and the one it is at (0: before the fight).</summary>
+    private static int _turns, _turn;
+
+    /// <summary>The turn to go to. One more than there are is the end of the fight.</summary>
+    private static int? _target;
+    private static long _seekStart;
     private static string? _failed;
     private static CancellationTokenSource _stop = new();
     private static ReplayControls? _controls;
 
     public static double GameTime => _gameTime;
 
+    /// <summary>
+    /// Going to another turn: the room is played as fast as it goes, unseen, with nothing shown or waited for. There is no
+    /// other way: a turn's state is only what the moves before it made. Going back starts the room again.
+    /// </summary>
+    public static bool Seeking => _target != null;
+
     public static bool Paused { get; private set; }
 
     /// <summary>Playback has stopped by itself: the room is over, or can't be shown.</summary>
     public static bool Stopped => !_loading && (_ended || _failed != null);
     public static double Speed => Speeds[_speed];
+
+    /// <summary>Tests: a fight is on screen, and nothing is on its way.</summary>
+    public static bool CanJump => !_loading && !Seeking && _turns > 0 && _failed == null;
+    public static int Turns => _turns;
 
     /// <summary>
     /// The time playback's own time limits go by. Watching, it is the game's time: a paused or slowed replay isn't stuck.
@@ -93,10 +117,15 @@ internal static class ReplayViewer
         SceneTree tree = NGame.Instance!.GetTree();
         tree.ProcessFrame += () =>
         {
-            _gameTime += tree.Root.GetProcessDeltaTime();
+            if (Seeking && _turns > 0 && _turn > 0 && !CombatManager.Instance.IsInProgress)
+            {
+                Arrive();
+            }
+            // Seeking, real time: the fast clock would use up playback's time limits.
+            _gameTime += tree.Root.GetProcessDeltaTime() / (Seeking ? Engine.TimeScale : 1);
             // Every frame: the game sets the time scale itself here and there.
-            Engine.TimeScale = _loading ? 1 : Paused || _ended ? Still : Speed;
-            _controls?.Update(Status(), Paused || _ended, Speed, _loading || _failed != null, HasNext);
+            Engine.TimeScale = Seeking ? SeekSpeed : !_shown ? 1 : Paused || _ended ? Still : Speed;
+            _controls?.Update(Status(), Paused || _ended, Speed, !_shown || Seeking || _failed != null, HasNext, _turns, _turn, _ended);
         };
         ReplayCursor.Create(tree);
         _controls = new ReplayControls(tree);
@@ -125,17 +154,89 @@ internal static class ReplayViewer
 
     public static void Restart() => Go(_room);
     public static void Next() => Go(_room + 1);
+
+    /// <summary>To the start of a turn; one more than there are is the end of the fight.</summary>
+    public static void Jump(int turn)
+    {
+        if (_turns == 0 || _failed != null)
+        {
+            return;
+        }
+        turn = Math.Clamp(turn, 1, _turns + 1);
+        Log.Info($"[{RankedSpireMod.Id}] viewer: from turn {_turn} to {(turn > _turns ? "the end" : turn)}");
+        Paused = false;
+        bool back = !_loading && (_ended || turn <= _turn || _turn > 0 && !CombatManager.Instance.IsInProgress);
+        if (back)
+        {
+            Go(_room, turn);
+            return;
+        }
+        SeekTo(turn);
+    }
+
+    /// <summary>As a music player does: first to the start of this turn, then to the one before.</summary>
+    public static void TurnBack() => Jump(_ended || _turn > 0 && !CombatManager.Instance.IsInProgress ? _turns : _movedInTurn ? _turn : _turn - 1);
+    public static void TurnOn() => Jump((_target ?? _turn) + 1);
+
+    private static void SeekTo(int turn)
+    {
+        _target = turn;
+        _seekStart = Stopwatch.GetTimestamp();
+        Sound(false);
+    }
+
+    private static void Arrive()
+    {
+        _shown = true;
+        _target = null;
+        Sound(true);
+        Log.Info($"[{RankedSpireMod.Id}] viewer: at turn {_turn} after {Stopwatch.GetElapsedTime(_seekStart).TotalSeconds:0.0} s, {_made} move(s) made");
+    }
+
+    private static void Sound(bool on)
+    {
+        if (!Mute.On)
+        {
+            NGame.Instance?.AudioManager.SetMasterVol(on ? SaveManager.Instance.SettingsSave.VolumeMaster : 0);
+        }
+    }
+
+    /// <summary>A player's turn starts.</summary>
+    public static void TurnStarts()
+    {
+        if (_turns == 0)
+        {
+            return; // the fight being left
+        }
+        _turn++;
+        _movedInTurn = false;
+        if (_turn >= _target)
+        {
+            Arrive();
+        }
+    }
     public static void Close() => NGame.Instance?.Quit();
 
     public static bool HasNext => _room + 1 < _rooms.Count;
 
-    private static void Go(int room)
+    private static void Go(int room, int? turn = null)
     {
         if (_loading || room < 0 || room >= _rooms.Count)
         {
             return;
         }
         _loading = true;
+        _shown = false;
+        _turns = 0; // until it has loaded, there is nowhere to jump
+        if (turn != null)
+        {
+            SeekTo(turn.Value);
+        }
+        else if (Seeking)
+        {
+            _target = null;
+            Sound(true);
+        }
         _stop.Cancel();
         TaskHelper.RunSafely(Switch(room));
     }
@@ -248,11 +349,13 @@ internal static class ReplayViewer
     private static async Task Play(int room)
     {
         _loading = true;
+        _shown = false;
         _ended = false;
         _failed = null;
         Paused = false;
         _room = room;
-        _made = 0;
+        _made = _turn = 0;
+        _movedInTurn = false;
         ReplayChoices.Reset();
         _stop = new CancellationTokenSource();
         CancellationToken stop = _stop.Token;
@@ -266,7 +369,12 @@ internal static class ReplayViewer
             _moves = (inputs?.Count ?? 0) + replay.events.Count(e => e.eventType == CombatReplayEventType.GameAction
                                                                      && !Automatic(e.action!.GetType().Name.Replace("Net", ""))
                                                                      && !Leaves(e.action));
-            Log.Info($"[{RankedSpireMod.Id}] viewer: playing {_rooms[room]}, {_moves} move(s)");
+            _turns = replay.checksumData.Count(c => c.context == "After player turn start");
+            if (_turns > 0 && !Seeking && inputs?.Any(i => i.Kind == "event") != true)
+            {
+                SeekTo(1); // past the way in
+            }
+            Log.Info($"[{RankedSpireMod.Id}] viewer: playing {_rooms[room]}, {_moves} move(s), {_turns} turn(s)");
             ReplayRunner.Stop.Value = stop;
             ReplayRunner.BeforeMove = BeforeMove;
             await ReplayRunner.RunAsync(replay, NGame.Instance!.GetTree(), EventChoices.ReadSidecar(file), inputs: inputs);
@@ -294,18 +402,23 @@ internal static class ReplayViewer
     {
         CancellationToken stop = ReplayRunner.Stop.Value;
         _loading = false;
+        _shown = true;
         RunManager rm = RunManager.Instance;
         // Up to a limit: a move may be waiting for an answer that is recorded after this one.
         await Until(() => (last == null || last.State is GameActionState.Finished or GameActionState.Canceled or GameActionState.GatheringPlayerChoice)
                           && (move?.ActionType != GameActionType.CombatPlayPhaseOnly || !rm.ActionExecutor.IsPaused && MayAct()), 20, stop);
         await Wait(_made > 0 ? ThinkSeconds : input?.Kind == "event" ? FirstLookSeconds * 2 : FirstLookSeconds, stop);
-        await ReplayCursor.Show(move, input, stop);
+        if (!Seeking)
+        {
+            await ReplayCursor.Show(move, input, stop);
+        }
         if (move is VoteForMapCoordAction or VoteToMoveToNextActAction)
         {
             End();
             await Until(() => false, double.MaxValue, stop);
         }
         _made++;
+        _movedInTurn = true;
     }
 
     /// <summary>The player's turn, with the cards drawn.</summary>
@@ -316,7 +429,7 @@ internal static class ReplayViewer
     public static Task Wait(double seconds, CancellationToken stop)
     {
         double start = _gameTime;
-        return Until(() => _gameTime - start >= seconds, double.MaxValue, stop);
+        return Until(() => Seeking || _gameTime - start >= seconds, double.MaxValue, stop);
     }
 
     public static async Task NextFrame(CancellationToken stop)
@@ -337,8 +450,12 @@ internal static class ReplayViewer
 
     private static void End()
     {
+        if (Seeking)
+        {
+            Arrive();
+        }
         _loading = false;
-        _ended = true;
+        _shown = _ended = true;
         Log.Info($"[{RankedSpireMod.Id}] viewer: end of {_rooms[_room]}: {_made}/{_moves} move(s), checksums {ReplayCheck.Matched} right, " +
                  $"{ReplayCheck.Mismatched + ReplayCheck.Unknown} wrong, seeds {InputSeeds.ReplayError ?? "right"}, cancelled {CountCancelsPatch.Cancelled}");
     }
@@ -347,6 +464,11 @@ internal static class ReplayViewer
     {
         Log.Error($"[{RankedSpireMod.Id}] viewer: {e}");
         _loading = false;
+        _shown = true;
+        if (Seeking)
+        {
+            Arrive();
+        }
         _failed = e is InvalidDataException or InvalidOperationException ? e.Message
             : e is System.Net.Http.HttpRequestException or TaskCanceledException ? "Couldn't get this run from the ranked server."
             : "This replay can't be shown.";
@@ -358,12 +480,15 @@ internal static class ReplayViewer
         {
             return _failed;
         }
-        if (_loading)
+        if (_target is { } turn)
+        {
+            return turn == 1 ? "Loading replay..." : turn > _turns && _turns > 0 ? "Going to the end of the fight..." : $"Going to turn {turn}...";
+        }
+        if (!_shown)
         {
             return "Loading replay...";
         }
-        int round = CombatManager.Instance.IsInProgress ? CombatManager.Instance.DebugOnlyGetState()?.RoundNumber ?? 0 : 0;
-        return $"Floor {FloorOf(_rooms[_room])}" + (round > 0 ? $", turn {round}" : "") + (_ended ? ", finished" : $", move {_made} of {_moves}");
+        return $"Floor {FloorOf(_rooms[_room])}" + (_turn > 0 && CombatManager.Instance.IsInProgress ? $", turn {_turn}" : "") + (_ended ? ", finished" : $", move {_made} of {_moves}");
     }
 }
 
@@ -373,6 +498,8 @@ internal sealed class ReplayControls
     private readonly Label _status, _rate;
     private readonly Button _play, _next;
     private readonly ColorRect _cover;
+    private readonly HFlowContainer _turnRow;
+    private readonly List<Button> _turnButtons = new();
 
     public ReplayControls(SceneTree tree)
     {
@@ -386,9 +513,16 @@ internal sealed class ReplayControls
         panel.AnchorLeft = panel.AnchorRight = 0.5f;
         panel.GrowHorizontal = Control.GrowDirection.Both;
         panel.OffsetTop = 90;
+        var rows = new VBoxContainer();
+        rows.AddThemeConstantOverride("separation", 8);
+        panel.AddChild(rows);
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 10);
-        panel.AddChild(row);
+        rows.AddChild(row);
+        _turnRow = new HFlowContainer { Alignment = FlowContainer.AlignmentMode.Center };
+        _turnRow.AddThemeConstantOverride("h_separation", 6);
+        _turnRow.AddThemeConstantOverride("v_separation", 6);
+        rows.AddChild(_turnRow);
         Button Add(string text, Action pressed, float width)
         {
             Button b = RankedUi.Button(text, 22, pressed);
@@ -413,13 +547,57 @@ internal sealed class ReplayControls
         tree.Root.AddChild(layer);
     }
 
-    public void Update(string status, bool still, double speed, bool covered, bool hasNext)
+    public void Update(string status, bool still, double speed, bool covered, bool hasNext, int turns, int turn, bool ended)
     {
+        ShowTurns(turns, turn, ended);
         _status.Text = status;
         _play.Text = still ? "Play" : "Pause";
         _rate.Text = speed.ToString(System.Globalization.CultureInfo.InvariantCulture) + "x";
         _cover.Color = covered ? Colors.Black : Colors.Transparent;
         _next.Disabled = !hasNext;
+    }
+
+    /// <summary>A button for each turn of the fight, and one for its end. The turn it is at is gold.</summary>
+    private void ShowTurns(int turns, int turn, bool ended)
+    {
+        if (turns > 0 && _turnButtons.Count != turns + 1)
+        {
+            foreach (Node old in _turnRow.GetChildren())
+            {
+                _turnRow.RemoveChild(old);
+                old.QueueFree();
+            }
+            _turnButtons.Clear();
+            _turnRow.AddChild(RankedUi.Text("Turn", 18, RankedUi.Dim));
+            for (int i = 1; i <= turns + 1; i++)
+            {
+                int to = i;
+                Button b = RankedUi.Button(i > turns ? "End" : i.ToString(), 18, () => ReplayViewer.Jump(to));
+                b.FocusMode = Control.FocusModeEnum.None;
+                _turnRow.AddChild(b);
+                _turnButtons.Add(b);
+            }
+        }
+        _turnRow.Visible = turns > 0;
+        int at = turn > 0 && (ended || !CombatManager.Instance.IsInProgress) ? turns + 1 : turn;
+        for (int i = 0; i < _turnButtons.Count; i++)
+        {
+            _turnButtons[i].SelfModulate = i + 1 == at ? RankedUi.Gold : Colors.White;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(CombatManager), "StartTurn")]
+internal static class CountTurnsPatch
+{
+    private static bool Prepare() => ReplayViewer.Requested;
+
+    private static void Prefix(CombatManager __instance)
+    {
+        if (__instance.DebugOnlyGetState()?.CurrentSide == CombatSide.Player)
+        {
+            ReplayViewer.TurnStarts();
+        }
     }
 }
 
@@ -463,6 +641,8 @@ internal static class ViewerHotkeysPatch
                 case Key.Down or Key.Minus or Key.KpSubtract: ReplayViewer.ChangeSpeed(-1); break;
                 case Key.R: ReplayViewer.Restart(); break;
                 case Key.N: ReplayViewer.Next(); break;
+                case Key.Left: ReplayViewer.TurnBack(); break;
+                case Key.Right: ReplayViewer.TurnOn(); break;
             }
         }
         return false;
@@ -471,8 +651,9 @@ internal static class ViewerHotkeysPatch
 
 /// <summary>
 /// Testing: <c>--test-viewer-steps=SEC:STEP,...</c> works the viewer's controls at those real times. Steps: pause (also
-/// plays), faster, slower, restart, next, close, shot (a picture into <c>--test-ui-screenshots</c>).
+/// plays), faster, slower, restart, next, close, turnN, back, on, shot (a picture into <c>--test-ui-screenshots</c>).
 /// <c>--test-viewer-rooms=N</c> plays N rooms, one after the other, and closes the game.
+/// <c>--test-viewer-jumps</c> jumps about in each room's fight first: to the end, turn 2, the middle, the last turn.
 /// </summary>
 internal static class ReplayViewerTest
 {
@@ -482,8 +663,16 @@ internal static class ReplayViewerTest
             .Select(s => s.Split(':', 2)).Select(s => (at: double.Parse(s[0], System.Globalization.CultureInfo.InvariantCulture), step: s[1])).ToList();
         int rooms = int.TryParse(CommandLineHelper.GetValue("test-viewer-rooms"), out int n) ? n : 0;
         var clock = Stopwatch.StartNew();
+        bool jumps = CommandLineHelper.HasArg("test-viewer-jumps");
+        int jump = 0;
         tree.ProcessFrame += () =>
         {
+            if (jumps && rooms > 0 && ReplayViewer.CanJump && jump < 4)
+            {
+                int n = ReplayViewer.Turns;
+                ReplayViewer.Jump(new[] { n + 1, 2, n / 2 + 1, n }[jump++]);
+                return;
+            }
             if (rooms > 0 && todo.Count == 0 && ReplayViewer.Stopped)
             {
                 UiTest.Shoot("stopped");
@@ -494,6 +683,7 @@ internal static class ReplayViewerTest
                 }
                 else
                 {
+                    jump = 0;
                     ReplayViewer.Next();
                 }
             }
@@ -509,7 +699,10 @@ internal static class ReplayViewerTest
                     case "restart": ReplayViewer.Restart(); break;
                     case "next": ReplayViewer.Next(); break;
                     case "close": ReplayViewer.Close(); break;
+                    case "back": ReplayViewer.TurnBack(); break;
+                    case "on": ReplayViewer.TurnOn(); break;
                     case "shot": UiTest.Shoot("viewer"); break;
+                    case var s when s.StartsWith("turn"): ReplayViewer.Jump(int.Parse(s[4..])); break;
                 }
             }
         };

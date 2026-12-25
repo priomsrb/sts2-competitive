@@ -144,7 +144,7 @@ while a check or bot run is active, so test games never touch the player's Steam
 
 ## Watching a replay
 
-`ReplayViewer.cs` plays a finished run back on screen at a normal pace, with pause, speed (0.5x to 8x), restart and next room:
+`ReplayViewer.cs` plays a finished run back on screen at a normal pace, with pause, speed (0.5x to 8x), restart, next room and jumps to a turn:
 
     python tools/watchreplay.py --game EXE RUN:FLOOR
 
@@ -157,7 +157,11 @@ Choices are made on the game's own screens (`ReplayChoices.cs`), which a replay 
 move and the answer come from the recording, also when the cursor can't find its place. The log then says `nothing to point at`
 or `couldn't show`.
 
-It can't jump to a turn yet, and its pace is made up: it isn't how long the player really took.
+The bar has a button for each turn of a fight, and one for its end; Left and Right go a turn back or on. A jump plays the room
+unseen as fast as it goes (`ReplayViewer.Seeking`), about 0.1 s a move, and going back first starts the room again. Every checksum
+still has to match on the way. `--test-viewer-jumps` jumps about in each fight.
+
+The pace is made up: it isn't how long the player really took.
 A run can only be watched on the game version it was played on. `--test-viewer-rooms=N` plays N rooms and closes the game; the log
 says for each whether its checksums were right.
 

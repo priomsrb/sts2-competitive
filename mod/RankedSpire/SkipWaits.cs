@@ -15,8 +15,13 @@ internal static class SkipWaitsPatch
 
     [HarmonyPatch(nameof(Cmd.Wait), typeof(float), typeof(System.Threading.CancellationToken), typeof(bool))]
     [HarmonyPrefix]
-    private static bool Wait(ref Task __result)
+    private static bool Wait(System.Threading.CancellationToken cancelToken, ref Task __result)
     {
+        if (ReplayViewer.Seeking)
+        {
+            __result = ReplayViewer.NextFrame(cancelToken); // not at once: a loop that is already running must still yield
+            return false;
+        }
         if (!Skip)
         {
             return true;
@@ -27,8 +32,13 @@ internal static class SkipWaitsPatch
 
     [HarmonyPatch(nameof(Cmd.CustomScaledWait))]
     [HarmonyPrefix]
-    private static bool CustomScaledWait(ref Task __result)
+    private static bool CustomScaledWait(System.Threading.CancellationToken cancellationToken, ref Task __result)
     {
+        if (ReplayViewer.Seeking)
+        {
+            __result = ReplayViewer.NextFrame(cancellationToken);
+            return false;
+        }
         if (!Skip)
         {
             return true;

@@ -30,7 +30,7 @@ records frozen that way ever crowd the top of the board, show there that a run i
 - [ ] **Test the Steam link** (`steam://run/2868840//--ranked-replay=RUN:FLOOR/`): Steam takes the option, and asks
       the player before it starts the game (25 December). Still to see: the replay starting after that, and what happens when the
       game is already open.
-- [ ] Jump to a turn, and backwards. Use the times in the server's log for the pace.
+- [ ] Use the times in the server's log for the pace.
 - [ ] "Watch in game" on the run page, and a way in from the main menu.
 
 ## Testing

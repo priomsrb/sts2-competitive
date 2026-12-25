@@ -148,7 +148,10 @@ internal static class ReplayChoices
         }
         try
         {
-            await show();
+            if (!ReplayViewer.Seeking)
+            {
+                await show();
+            }
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -301,7 +304,7 @@ internal static class ReplayChoices
             AccessTools.Method(typeof(RelicSelectCmd), "ShouldSelectLocalRelic"),
         };
 
-        private static void Postfix(Player player, ref bool __result) => __result = LocalContext.IsMe(player);
+        private static void Postfix(Player player, ref bool __result) => __result = LocalContext.IsMe(player) && !ReplayViewer.Seeking;
     }
 
     [HarmonyPatch]

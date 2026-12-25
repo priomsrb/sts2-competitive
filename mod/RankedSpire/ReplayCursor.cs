@@ -192,7 +192,7 @@ internal static class ReplayCursor
     private static async Task Button(Func<Control?> find, CancellationToken stop, Func<Control, NClickableControl?>? hover = null)
     {
         Control? c = null;
-        await ReplayViewer.Until(() => Shown(c = find()), 12, stop); // the loot waits for a boss to fall
+        await ReplayViewer.Until(() => ReplayViewer.Seeking || Shown(c = find()), 12, stop); // the loot waits for a boss to fall
         if (await Point(c, stop, hover?.Invoke(c!)))
         {
             await Click(stop);

@@ -6,7 +6,8 @@
 RUN is the code in the run page's address (/run?run=RUN). EXE is a copy of the game with the mod in mods/, of the version
 the run was played on. Steam is off, and the game gets a profile of its own (--home, by default a folder for temporary files).
 
-Keys: Space plays and pauses, Up and Down change the speed, R starts the room again, N goes to the next room.
+Keys: Space plays and pauses, Up and Down change the speed, Left and Right go a turn
+back or on, R starts the room again, N goes to the next room.
 """
 from __future__ import annotations
 
