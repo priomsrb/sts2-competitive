@@ -152,7 +152,12 @@ It is the option `--ranked-replay=RUN:FLOOR`, meant for a link on the website. T
 plays the room with the verifier's playback, without its short cuts. The game stays in check mode until it closes, so nothing is
 saved or sent. Playback's time limits go by the game's time (`ReplayViewer.Now`), so a pause doesn't trip them.
 
-A prototype: there is no cursor or aiming yet, card choices and rewards are taken without being shown, and it can't jump to a turn.
+A drawn cursor makes each move (`ReplayCursor.cs`): it picks up cards, aims, presses buttons, and opens the map at the end.
+Choices are made on the game's own screens (`ReplayChoices.cs`), which a replay normally leaves out. Both are only for show: the
+move and the answer come from the recording, also when the cursor can't find its place. The log then says `nothing to point at`
+or `couldn't show`.
+
+It can't jump to a turn yet, and its pace is made up: it isn't how long the player really took.
 A run can only be watched on the game version it was played on. `--test-viewer-rooms=N` plays N rooms and closes the game; the log
 says for each whether its checksums were right.
 

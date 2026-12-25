@@ -50,8 +50,8 @@ internal static class ReplayViewer
     private static readonly Regex RoomFile = new(@"^\d{3}_act(\d+)_floor(\d+)\.mcr$");
     private const int MostBytes = 64 << 20;
 
-    /// <summary>Game time between two moves.</summary>
-    private const double ThinkSeconds = 0.7;
+    /// <summary>Game time between two moves, and before a room's first. The cursor's way to the next one comes on top.</summary>
+    private const double ThinkSeconds = 0.25, FirstLookSeconds = 1.5;
 
     private static readonly double[] Speeds = { 0.5, 1, 2, 4, 8 };
 
@@ -69,6 +69,8 @@ internal static class ReplayViewer
     private static string? _failed;
     private static CancellationTokenSource _stop = new();
     private static ReplayControls? _controls;
+
+    public static double GameTime => _gameTime;
 
     public static bool Paused { get; private set; }
 
@@ -96,6 +98,7 @@ internal static class ReplayViewer
             Engine.TimeScale = _loading ? 1 : Paused || _ended ? Still : Speed;
             _controls?.Update(Status(), Paused || _ended, Speed, _loading || _failed != null, HasNext);
         };
+        ReplayCursor.Create(tree);
         _controls = new ReplayControls(tree);
         ReplayViewerTest.Start(tree);
         TaskHelper.RunSafely(Open());
@@ -250,6 +253,7 @@ internal static class ReplayViewer
         Paused = false;
         _room = room;
         _made = 0;
+        ReplayChoices.Reset();
         _stop = new CancellationTokenSource();
         CancellationToken stop = _stop.Token;
         string file = Path.Combine(_folder, _rooms[room]);
@@ -286,7 +290,7 @@ internal static class ReplayViewer
     /// <summary>
     /// Before each move: let the last one play out, then think a little. Leaving the room is where the replay stops.
     /// </summary>
-    private static async Task BeforeMove(GameAction? move, GameAction? last)
+    private static async Task BeforeMove(GameAction? move, RunInput? input, GameAction? last)
     {
         CancellationToken stop = ReplayRunner.Stop.Value;
         _loading = false;
@@ -294,8 +298,8 @@ internal static class ReplayViewer
         // Up to a limit: a move may be waiting for an answer that is recorded after this one.
         await Until(() => (last == null || last.State is GameActionState.Finished or GameActionState.Canceled or GameActionState.GatheringPlayerChoice)
                           && (move?.ActionType != GameActionType.CombatPlayPhaseOnly || !rm.ActionExecutor.IsPaused && MayAct()), 20, stop);
-        double start = _gameTime;
-        await Until(() => _gameTime - start >= ThinkSeconds, double.MaxValue, stop);
+        await Wait(_made > 0 ? ThinkSeconds : input?.Kind == "event" ? FirstLookSeconds * 2 : FirstLookSeconds, stop);
+        await ReplayCursor.Show(move, input, stop);
         if (move is VoteForMapCoordAction or VoteToMoveToNextActAction)
         {
             End();
@@ -309,14 +313,25 @@ internal static class ReplayViewer
         !CombatManager.Instance.IsInProgress
         || RunManager.Instance.DebugOnlyGetState()?.Players[0].PlayerCombatState?.Phase == PlayerTurnPhase.Play;
 
-    private static async Task Until(Func<bool> done, double atMost, CancellationToken stop)
+    public static Task Wait(double seconds, CancellationToken stop)
+    {
+        double start = _gameTime;
+        return Until(() => _gameTime - start >= seconds, double.MaxValue, stop);
+    }
+
+    public static async Task NextFrame(CancellationToken stop)
     {
         SceneTree tree = NGame.Instance!.GetTree();
+        await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        stop.ThrowIfCancellationRequested();
+    }
+
+    public static async Task Until(Func<bool> done, double atMost, CancellationToken stop)
+    {
         double start = _gameTime;
         while (!done() && _gameTime - start < atMost)
         {
-            await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
-            stop.ThrowIfCancellationRequested();
+            await NextFrame(stop);
         }
     }
 

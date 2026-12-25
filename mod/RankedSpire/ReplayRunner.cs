@@ -33,8 +33,8 @@ internal static class ReplayRunner
     /// <summary>True once the recorded starting room has been loaded and playback of its events has begun.</summary>
     public static bool PlaybackStarted;
 
-    /// <summary>Watching: waits before each move (null for an input outside the action queue), given the move before it.</summary>
-    public static Func<GameAction?, GameAction?, Task>? BeforeMove;
+    /// <summary>Watching: shows each move about to be made (an action, or an input outside the action queue), given the action before it.</summary>
+    public static Func<GameAction?, RunInput?, GameAction?, Task>? BeforeMove;
 
     /// <summary>Watching: ends the playback started with it. Each playback keeps its own, so an old one can't run on.</summary>
     public static readonly System.Threading.AsyncLocal<System.Threading.CancellationToken> Stop = new();
@@ -104,7 +104,7 @@ internal static class ReplayRunner
             {
                 if (BeforeMove != null)
                 {
-                    await BeforeMove(null, lastEnqueued);
+                    await BeforeMove(null, inputs[nextInput], lastEnqueued);
                 }
                 await SegmentPlayback.PlayInput(rm, tree, inputs[nextInput++]);
             }
@@ -179,7 +179,7 @@ internal static class ReplayRunner
                     }
                     if (BeforeMove != null && !tooLate && !ReplayViewer.Automatic(action.GetType().Name))
                     {
-                        await BeforeMove(action, lastEnqueued);
+                        await BeforeMove(action, null, lastEnqueued);
                     }
                     if (action is EndPlayerTurnAction)
                     {
@@ -232,6 +232,11 @@ internal static class ReplayRunner
                     rm.ActionQueueSet.ResumeActionWithoutSynchronizing(e.actionId!.Value);
                     break;
                 case CombatReplayEventType.PlayerChoice:
+                    if (ReplayViewer.Requested)
+                    {
+                        await ReplayChoices.Answer(runState.GetPlayer(e.playerId!.Value)!, e.choiceId!.Value, e.playerChoiceResult!.Value);
+                        break;
+                    }
                     rm.PlayerChoiceSynchronizer.ReceiveReplayChoice(
                         runState.GetPlayer(e.playerId!.Value)!, e.choiceId!.Value, e.playerChoiceResult!.Value);
                     break;

@@ -65,7 +65,7 @@ internal static class SegmentPlayback
     }
 
     /// <summary>The rewards screen's button for this reward, if the screen shows it.</summary>
-    private static MegaCrit.Sts2.Core.Nodes.Rewards.NRewardButton? RewardButton(SceneTree tree, Reward reward)
+    internal static MegaCrit.Sts2.Core.Nodes.Rewards.NRewardButton? RewardButton(SceneTree tree, Reward reward)
     {
         var stack = new Stack<Node>();
         stack.Push(tree.Root);
@@ -83,6 +83,20 @@ internal static class SegmentPlayback
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Inputs go through the screens' own buttons, so the screens keep up: live (Continue playing a quit room back), and
+    /// for someone watching. A check goes straight to what the buttons do.
+    /// </summary>
+    private static bool ThroughScreens => !ReplayCheck.Active || ReplayViewer.Requested;
+
+    /// <summary>The option this input chooses, if the event offers it now.</summary>
+    internal static MegaCrit.Sts2.Core.Events.EventOption? EventOption(RunManager rm, RunInput input)
+    {
+        var options = rm.EventSynchronizer.GetLocalEvent().CurrentOptions;
+        int index = FindOption(options.Select(o => o.TextKey).ToList(), input);
+        return index < 0 ? null : options[index];
     }
 
     public static async Task PlayInput(RunManager rm, SceneTree tree, RunInput input)
@@ -118,7 +132,7 @@ internal static class SegmentPlayback
                 {
                     throw new InvalidOperationException($"reward {input.Index} is {reward.GetType().Name}, recorded {input.Key}");
                 }
-                if (!ReplayCheck.Active && RewardButton(tree, reward) is { } rewardButton)
+                if (ThroughScreens && RewardButton(tree, reward) is { } rewardButton)
                 {
                     // Live (Continue playing a quit room back): through the reward's button, as a click does, so the
                     // reward leaves the screen. Taken directly, it stayed there and could be taken a second time.
@@ -134,7 +148,7 @@ internal static class SegmentPlayback
             }
             case "rewardSkip":
                 await WaitFor(tree, () => RunInputs.TopRewardsSet(rm.RewardsSetSynchronizer)!, s => s != null, "rewards to skip");
-                if (!ReplayCheck.Active)
+                if (ThroughScreens)
                 {
                     // Live: through the screen's button, which also closes it. Skipped directly, the screen stayed up
                     // with its rewards already dealt with, and could be neither used nor closed.
@@ -166,7 +180,7 @@ internal static class SegmentPlayback
                 {
                     throw new InvalidOperationException($"rest option {input.Index} is {options[input.Index].GetType().Name}, recorded {input.Key}");
                 }
-                if (!ReplayCheck.Active && MegaCrit.Sts2.Core.Nodes.Rooms.NRestSiteRoom.Instance is { } restRoom
+                if (ThroughScreens && MegaCrit.Sts2.Core.Nodes.Rooms.NRestSiteRoom.Instance is { } restRoom
                     && restRoom.GetButtonForOption(options[input.Index]) is { } button)
                 {
                     // Live (Continue playing a quit room back): through the button, which also updates the screen.
@@ -206,7 +220,7 @@ internal static class SegmentPlayback
             {
                 var room = await WaitFor(tree, () => FindNode<MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom>(tree.Root)!,
                     r => r != null, "treasure room");
-                if (!ReplayCheck.Active)
+                if (ThroughScreens)
                 {
                     // Live: as the chest's button does, which also disables it.
                     AccessTools.Method(room.GetType(), "OnChestButtonReleased").Invoke(room, new object?[] { null });

@@ -55,7 +55,7 @@ internal static class CardRewardAnswers
         }
     }
 
-    private static bool FromRecording => ReplayCheck.Active || RoomResume.AnswersChoices;
+    private static bool FromRecording => ReplayCheck.Active && !ReplayViewer.Requested || RoomResume.AnswersChoices;
 
     private static bool ShowsScreen(Player player, CardReward reward) => !FromRecording && LocalContext.IsMe(player);
 
