@@ -157,7 +157,9 @@ def run_segment_dirs(replay_dirs: list[Path]) -> list[tuple[str, Path]]:
 
 def server_get(server: str, path: str, admin_token: str | None = None):
     import urllib.request
-    req = urllib.request.Request(server.rstrip("/") + path, headers={"X-Admin": admin_token} if admin_token else {})
+    # Cloudflare turns away Python's own User-Agent (403).
+    req = urllib.request.Request(server.rstrip("/") + path, headers={
+        "User-Agent": "sts2-ranked-tools", **({"X-Admin": admin_token} if admin_token else {})})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read())
 
