@@ -343,6 +343,11 @@ export function readRun(archive, game) {
     if (fight.length) fights.set(floor, fight);
   }
   const floors = last.acts.flatMap((act, a) => act.map(f => ({ act: a + 1, ...f }))).map((f, i) => ({ n: i + 1, ...f }));
-  for (const f of floors) if (fights.has(f.n)) f.fight = turnsOf(fights.get(f.n));
+  // As the mod's replay viewer finds them (ReplayViewer.FloorOf): a file is named after the floor the player came from.
+  const recorded = new Set(names.map(n => Number(/^\d{3}_act\d+_floor(\d+)\.mcr$/.exec(n)?.[1] ?? NaN) + 1));
+  for (const f of floors) {
+    f.recorded = recorded.has(f.n);
+    if (fights.has(f.n)) f.fight = turnsOf(fights.get(f.n));
+  }
   return { ...last.player, ascension: last.ascension, seconds: last.seconds, floors, ended: names.at(-1).endsWith("_end.mcr"), unread };
 }

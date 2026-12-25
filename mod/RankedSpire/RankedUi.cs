@@ -119,10 +119,14 @@ internal static class UiTest
 
     public static void Shoot(string what)
     {
-        System.IO.Directory.CreateDirectory(Folder!);
+        if (Folder == null)
+        {
+            return;
+        }
+        System.IO.Directory.CreateDirectory(Folder);
         Image image = ((SceneTree)Engine.GetMainLoop()).Root.GetTexture().GetImage();
         image.Resize(1280, 1280 * image.GetHeight() / image.GetWidth());
-        image.SavePng(System.IO.Path.Combine(Folder!, $"{Time.GetTicksMsec() / 1000:0000}s-{what}.png"));
+        image.SavePng(System.IO.Path.Combine(Folder, $"{Time.GetTicksMsec() / 1000:0000}s-{what}.png"));
     }
 
     public static void Start()

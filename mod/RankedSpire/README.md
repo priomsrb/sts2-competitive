@@ -161,6 +161,10 @@ The bar has a button for each turn of a fight, and one for its end; Left and Rig
 unseen as fast as it goes (`ReplayViewer.Seeking`), about 0.1 s a move, and going back first starts the room again. Every checksum
 still has to match on the way. `--test-viewer-jumps` jumps about in each fight.
 
+The run page has the same as a Steam link, `steam://run/2868840//--ranked-replay=RUN:FLOOR/`: "Watch in game", and "Watch this
+floor" on each floor. The buttons show only for runs on the game version of the mod's latest release, and only if that release
+says `"watch": true` (`WATCH` in `tools/packmod.py`).
+
 The pace is made up: it isn't how long the player really took.
 A run can only be watched on the game version it was played on. `--test-viewer-rooms=N` plays N rooms and closes the game; the log
 says for each whether its checksums were right.

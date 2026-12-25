@@ -36,8 +36,13 @@ small, .soft { color: var(--soft); font-size: 15px; }
 .head { display: flex; gap: 18px; align-items: center; padding: 8px 0 22px; }
 .head > img { width: 72px; } .head p { margin: 6px 0 0; } .head h1 a:hover { text-decoration: underline; }
 .head .res { font-size: 21px; }
-.head .get { margin-left: auto; flex: none; display: flex; align-items: center; min-height: 44px; padding: 6px 18px; border-radius: 6px; background: var(--raise); color: var(--gold); }
-.head .get:hover { background: var(--line); }
+.do { margin-left: auto; flex: none; display: flex; flex-wrap: wrap; gap: 10px; }
+.get { flex: none; display: flex; align-items: center; min-height: 44px; padding: 6px 18px; border-radius: 6px; background: var(--raise); color: var(--gold); }
+.get:hover { background: var(--line); }
+.get.watch { background: var(--gold); color: #2a2010; font-weight: 700; } .get.watch:hover { background: #ffdc6b; }
+.name .watch { margin-left: auto; }
+.how { margin-bottom: 22px; padding: 14px 22px; } .how p { margin: 0; } .how a { color: var(--gold); text-decoration: underline; }
+@media (hover: none) and (pointer: coarse) { .watch { display: none; } } /* phones have no Steam to start the game with */
 .say { padding: 26px 22px; } .say p { margin: 0; }
 
 /* Timeline */
@@ -119,7 +124,7 @@ small, .soft { color: var(--soft); font-size: 15px; }
 footer { color: var(--soft); font-size: 15px; padding-block: 46px 40px; } footer p { margin: 0; max-width: 80ch; }
 
 @media (max-width: 860px) {
-  .head { align-items: flex-start; flex-wrap: wrap; } .head > div { flex: 1 0 calc(100% - 74px); } .head .get { margin: -6px 0 0 74px; } .head > img { width: 56px; } h1 { font-size: 34px; }
+  .head { align-items: flex-start; flex-wrap: wrap; } .head > div { flex: 1 0 calc(100% - 74px); } .do { margin: -6px 0 0 74px; } .name { flex-wrap: wrap; } .name > div { flex: 1; } .name .watch { margin-left: 0; } .head > img { width: 56px; } h1 { font-size: 34px; }
   .strip { flex-direction: column; gap: 14px; padding: 12px 8px; } .acts { flex: none; } .cols .hp { height: 38px; } .cols small { font-size: 11px; }
   .two { grid-template-columns: minmax(0, 1fr); } .panel { padding: 16px 14px; }
   .deck { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px 8px; }
@@ -131,6 +136,7 @@ footer { color: var(--soft); font-size: 15px; padding-block: 46px 40px; } footer
 <div class="wrap">
   <div class="top"><a href="/"><img src="/art/trophy.webp" alt="" onerror="this.remove()">Spire Leaderboard</a></div>
   <header class="head" id="head"></header>
+  <div class="panel how" id="how" role="status" hidden><p>Steam asks before it starts the game. Close the game first if it is open. You need <a href="/#install">the Ranked Spire mod</a>.</p></div>
   <main><div id="top"></div><div id="view" aria-live="polite"><div class="panel say"><p class="soft">Loading the run…</p></div></div></main>
 </div>
 <footer class="wrap"><p>A fan project, not made or endorsed by Mega Crit. Slay the Spire 2 and its art belong to Mega Crit.</p></footer>
@@ -150,7 +156,7 @@ const KINDS = { monster: ["Fights", "Fight", "monster"], elite: ["Elites", "Elit
   event: ["Events", "Event", "event"], shop: ["Shops", "Shop", "shop"], rest_site: ["Rest sites", "Rest site", "rest_site"],
   treasure: ["Chests", "Chest", "treasure"], ancient: ["Ancients", "Ancient", "neow"] };
 const ROOMS = { Monster: "monster", Elite: "elite", Boss: "boss", Event: "event", Shop: "shop", RestSite: "rest_site", Treasure: "treasure" };
-let game, run, about, at = -1, only = "", open = -1;
+let game, run, about, mod, at = -1, only = "", open = -1;
 
 // ---- Names and texts
 const plain = (s) => String(s ?? "").replace(/\[[^\]]*\]/g, "");
@@ -194,6 +200,13 @@ function did(f) {
   if (f.removed.length) out.push("Removed " + f.removed.map(cardName).join(", "));
   if (!out.length && k === "shop") out.push("Bought nothing");
   return out.join(" · ");
+}
+
+/** Starts the game through Steam to watch a floor, if the mod people have can show this run: a replay needs the game version it
+    was played on. "watch" is set in tools/packmod.py. */
+function watch(f, text) {
+  if (!f || !mod?.watch || mod.game !== about.version || !/^[A-Z0-9]{1,32}$/.test(about.run)) return "";
+  return `<a class="get watch" href="steam://run/2868840//--ranked-replay=${about.run}:${f.n}/">${text}</a>`;
 }
 
 function showTop() {
@@ -282,7 +295,7 @@ function floor() {
     : f.options.map(o => `<span class="chip text">${esc(option(o))}</span>`).join("");
   return `<div class="two"><section class="panel"><div class="step"><button data-at="-1">‹ Deck and relics</button><span><button data-at="${at - 1}" ${at ? "" : "disabled"}
       aria-label="Floor before">‹</button> <button data-at="${at + 1}" ${at < run.floors.length - 1 ? "" : "disabled"} aria-label="Next floor">›</button></span></div>
-    <div class="name">${img(floorIcon(f))}<div><small>${KINDS[kindOf(f)][1]}, act ${f.act}, floor ${f.n}</small><h2>${esc(title(f))}</h2></div></div><p class="soft">${esc(did(f))}</p>${main}</section>
+    <div class="name">${img(floorIcon(f))}<div><small>${KINDS[kindOf(f)][1]}, act ${f.act}, floor ${f.n}</small><h2>${esc(title(f))}</h2></div>${f.recorded ? watch(f, "Watch this floor") : ""}</div><p class="soft">${esc(did(f))}</p>${main}</section>
     <aside class="panel"><h3 style="margin-top:0">After this floor</h3>HP ${f.hp}<small>/${f.max}</small> ${f.damage ? `<small class="loss">−${f.damage}</small>` : ""} ${f.healed ? `<small class="win">+${f.healed}</small>` : ""
     }<br>Gold ${f.gold} ${f.goldGained ? `<small class="win">+${f.goldGained}</small>` : ""} ${f.goldSpent + f.goldLost + f.goldStolen ? `<small class="loss">−${f.goldSpent + f.goldLost + f.goldStolen}</small>` : ""}${
     offer("Cards offered", f.cards, "card", cardName)}${ancient.length ? "" : offer("Relics", f.relics, "relic", relic)}${offer("Potions", f.potions, "potion", x => named("potions", x.id))}${
@@ -318,6 +331,7 @@ document.querySelector("main").addEventListener("click", (e) => {
     else ($("view").querySelector(step && !relic ? `[aria-label="${step}"]:enabled` : "button") ?? $("view").querySelector("button")).focus({ preventScroll: true });
   }
 });
+document.addEventListener("click", (e) => { if (e.target.closest(".watch")) $("how").hidden = false; });
 // Clicking elsewhere, Escape and a new window size close a relic's popup.
 document.addEventListener("click", (e) => { if (open >= 0 && !e.target.closest(".rb, .about")) openRelic(-1); });
 document.addEventListener("keydown", (e) => {
@@ -346,7 +360,7 @@ function showHead(a, more) {
   const level = !s ? "" : ` with ${nice(s.character)}, ${s.gameMode.toLowerCase() === "dread" ? "Dread" : "Ascension " + s.ascension}`;
   document.title = `${name}: ${won ? "win" : a.result === "active" ? "run" : "loss"}${level}`;
   $("head").innerHTML = `${s ? img(s.character + "-icon", "", nice(s.character)) : ""}<div><h1><a href="/#profile=${encodeURIComponent(a.account)}" title="All of ${esc(name)}'s runs">${esc(name)}</a></h1>
-    <p class="res">${result}${esc(level)}</p><p class="soft">${esc([when, a.version, ...more].join(" · "))}</p></div>${a.result === "active" ? "" : `<a class="get" href="/download?run=${encodeURIComponent(a.run)}">Download</a>`}`;
+    <p class="res">${result}${esc(level)}</p><p class="soft">${esc([when, a.version, ...more].join(" · "))}</p></div>${a.result === "active" ? "" : `<div class="do">${watch(run?.floors.find(f => f.recorded), "Watch in game")}<a class="get" href="/download?run=${encodeURIComponent(a.run)}">Download</a></div>`}`;
 }
 
 async function load() {
@@ -357,9 +371,10 @@ async function load() {
   if (about.result === "active") return say("This run is still being played. Its floors can be seen once it is finished.");
   let archive;
   try {
-    [archive, game] = await Promise.all([
+    [archive, game, mod] = await Promise.all([
       get("/download?run=" + encodeURIComponent(seed)).then(r => new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).json()),
-      get(`/art/game-${encodeURIComponent(about.version)}.json`).then(r => r.json()).catch(e => { if (e.status === 404) return null; throw e; })]);
+      get(`/art/game-${encodeURIComponent(about.version)}.json`).then(r => r.json()).catch(e => { if (e.status === 404) return null; throw e; }),
+      get("/mod/latest.json").then(r => r.json()).catch(() => null)]);
   } catch (e) { console.error(e); return say("Couldn't load the run. Try again."); }
   if (!game) return say(`Runs on ${about.version} can't be shown here yet. The download has everything that was recorded.`);
   try { run = readRun(archive, game); } catch (e) { console.error(e); return say("This run's recordings can't be read here. The download has everything that was recorded."); }

@@ -31,7 +31,9 @@ records frozen that way ever crowd the top of the board, show there that a run i
       the player before it starts the game (25 December). Still to see: the replay starting after that, and what happens when the
       game is already open.
 - [ ] Use the times in the server's log for the pace.
-- [ ] "Watch in game" on the run page, and a way in from the main menu.
+- [ ] Turn on "Watch in game" on the run page once the Steam link is tested: set `WATCH` in `tools/packmod.py`, raise the mod's
+      version, and release it.
+- [ ] A way in from the main menu.
 
 ## Testing
 

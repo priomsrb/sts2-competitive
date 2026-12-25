@@ -13,6 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "play" / "mod"
+# Whether the run pages offer "Watch in game", which starts the game through Steam with this version of the mod. Off until
+# that link has been tried for real (TODO.md, "Replay viewer").
+WATCH = False
 
 
 def main() -> None:
@@ -29,7 +32,8 @@ def main() -> None:
     with zipfile.ZipFile(OUT / name, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("mods/RankedSpire/RankedSpire.dll", dll)
         z.writestr("mods/RankedSpire/RankedSpire.json", manifest)
-    latest = {"version": version, "game": game[1].decode(), "file": name, "size": (OUT / name).stat().st_size}
+    latest = {"version": version, "game": game[1].decode(), "file": name, "size": (OUT / name).stat().st_size,
+              "watch": WATCH}
     (OUT / "latest.json").write_text(json.dumps(latest), encoding="utf-8")
     print(latest)
 
