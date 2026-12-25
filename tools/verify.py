@@ -41,8 +41,9 @@ def isolated_env(work: Path) -> dict:
 
 class Verifier:
     def __init__(self, game: Path, work: Path, timescale: str, isolate: bool = True, extra_args: list[str] | None = None,
-                 visible: bool = False):
+                 visible: bool = False, screens: bool = False):
         self.game = game
+        self.screens = screens
         self.extra_args = extra_args or []
         self.visible = visible
         self.env = None
@@ -83,7 +84,7 @@ class Verifier:
         self.log = self.work / f"game-{self.starts}.log"
         args = [
             str(self.game), *([] if self.visible else ["--headless"]), "--force-steam=off", "--mute", "--log-file", str(self.log),
-            f"--replay-watch={self.inbox}", "--replay-fast=waits", f"--replay-timescale={self.timescale}",
+            f"--replay-watch={self.inbox}", f"--replay-fast={'waits' if self.screens else 'light'}", f"--replay-timescale={self.timescale}",
             *self.extra_args,
         ]
         self.proc = subprocess.Popen(args, cwd=self.game.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -113,15 +114,27 @@ class Verifier:
                 self.kill()
         self.proc = None
 
-    def check(self, replay: Path, name: str, timeout: float, kill_after: float | None = None) -> list[dict] | None:
-        """Checks one replay. Returns its result, or None if the game died or timed out."""
+    def send(self, replay: Path, name: str) -> Path:
+        """Puts one replay in the inbox, unless it is there already."""
+        job = self.inbox / f"{name}.job"
+        if not job.exists() and not job.with_suffix(".done").exists():
+            # Under another name first: the game may look at any moment, and gives up on a job it finds half written.
+            half = job.with_suffix(".new")
+            half.write_text(str(replay.resolve()), encoding="ascii")  # the game runs from its own folder
+            half.replace(job)
+        return job
+
+    def check(self, replay: Path, name: str, timeout: float, kill_after: float | None = None,
+              after: tuple[Path, str] | None = None) -> list[dict] | None:
+        """Checks one replay. Returns its result, or None if the game died or timed out.
+
+        `after` is the replay that will be asked for next: the game can go on with it at once.
+        """
         if self.proc is None or self.proc.poll() is not None:
             self.start()
-        job = self.inbox / f"{name}.job"
-        # Under another name first: the game may look at any moment, and gives up on a job it finds half written.
-        half = job.with_suffix(".new")
-        half.write_text(str(replay.resolve()), encoding="ascii")  # the game runs from its own folder
-        half.replace(job)
+        job = self.send(replay, name)
+        if after is not None:
+            self.send(*after)
         done = job.with_suffix(".done")
         results = job.with_suffix(".results.json")
         started = time.monotonic()
@@ -134,7 +147,7 @@ class Verifier:
             if time.monotonic() - started > timeout:
                 self.kill()
                 return None
-            time.sleep(0.05)
+            time.sleep(0.005)
         data = json.loads(results.read_text(encoding="utf-8-sig"))
         return data["results"]
 
@@ -259,6 +272,9 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=Path("verify-results.json"))
     parser.add_argument("--timescale", default="16")
     parser.add_argument("--visible", action="store_true", help="show the game window, to watch the replay")
+    parser.add_argument("--screens", action="store_true",
+                        help="build every screen for every room, as in a real game: about 10 times slower. Without it only "
+                             "a room that doesn't pass is checked that way too")
     parser.add_argument("--fight-timeout", type=float, default=180, help="seconds before a fight counts as hung")
     parser.add_argument("--work", type=Path, help="scratch folder for logs and jobs (default: a temp folder)")
     parser.add_argument("--game-arg", action="append", default=[], metavar="ARG",
@@ -310,7 +326,7 @@ def main() -> int:
         args.game_arg.append(f"--ranked-inputs={secrets_file.with_name('ranked-inputs.json')}")
         args.game_arg.append(f"--ranked-rules={secrets_file.with_name('ranked-rules.json')}")
     verifier = Verifier(args.game.resolve(), work.resolve(), args.timescale, not args.no_isolate, args.game_arg,
-                        args.visible)
+                        args.visible, args.screens or args.visible)
 
     results = []
     t0 = time.monotonic()
@@ -331,7 +347,8 @@ def main() -> int:
             for attempt in (1, 2):
                 kill_after = 1.0 if args.simulate_crash == i and attempt == 1 else None
                 a0 = time.monotonic()
-                job_results = verifier.check(replay, f"{name}-{attempt}", args.fight_timeout, kill_after)
+                job_results = verifier.check(replay, f"{name}-{attempt}", args.fight_timeout, kill_after,
+                                             (replays[i], f"{i + 1:04d}-1") if i < len(replays) else None)
                 # A whole-run first segment also yields a fresh-start result after its own.
                 result = job_results[0] if job_results else None
                 spent += min(time.monotonic() - a0, args.fight_timeout)

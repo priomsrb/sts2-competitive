@@ -102,6 +102,10 @@ internal static class SegmentPlayback
                 {
                     MoveRules.Break($"chose the locked option {input.Key}");
                 }
+                if (LightCheck.On)
+                {
+                    LightCheck.FillTitles(rm.EventSynchronizer.GetLocalEvent());
+                }
                 rm.EventSynchronizer.ChooseLocalOption(index);
                 break;
             }
@@ -190,6 +194,14 @@ internal static class SegmentPlayback
                 Running.AddOrUpdate(rm.RestSiteSynchronizer, TaskHelper.RunSafely(rm.RestSiteSynchronizer.ChooseLocalOption(input.Index)));
                 break;
             }
+            case "chest" when LightCheck.On:
+            {
+                var chestRoom = await WaitFor(tree, () => (rm.DebugOnlyGetState()?.CurrentRoom as MegaCrit.Sts2.Core.Rooms.TreasureRoom)!,
+                    r => r != null, "treasure room");
+                MoveRules.ChestOpened(chestRoom);
+                TaskHelper.RunSafely(LightCheck.OpenChest(chestRoom));
+                break;
+            }
             case "chest":
             {
                 var room = await WaitFor(tree, () => FindNode<MegaCrit.Sts2.Core.Nodes.Rooms.NTreasureRoom>(tree.Root)!,
@@ -239,11 +251,11 @@ internal static class SegmentPlayback
             case "sphereTool":
             case "sphereCell":
             {
-                var screen = await WaitFor(tree,
-                    () => FindNode<MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen>(tree.Root)!,
-                    n => n != null, "crystal sphere screen");
-                var game = Traverse.Create(screen).Field("_entity")
-                    .GetValue<MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame>();
+                var game = await WaitFor(tree, () => (LightCheck.On ? LightCheck.Sphere
+                        : FindNode<MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen>(tree.Root) is { } screen
+                            ? Traverse.Create(screen).Field("_entity").GetValue<MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame>()
+                            : null)!,
+                    g => g != null, "crystal sphere screen");
                 if (input.Kind == "sphereTool")
                 {
                     game.SetTool((MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame.CrystalSphereToolType)input.Index);
@@ -301,7 +313,7 @@ internal static class SegmentPlayback
         int generation = Generation;
         var start = ReplayViewer.Now;
         Exception? last = null;
-        while ((ReplayViewer.Now - start).TotalSeconds < InputWaitSeconds)
+        while ((ReplayViewer.Now - start).TotalSeconds < LightCheck.Limit(InputWaitSeconds))
         {
             try
             {

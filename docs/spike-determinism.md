@@ -181,9 +181,28 @@ Every setup gave the same results: all fights match except the event-started fig
 - All together, on three won runs (155 rooms), four times each with old and new side by side: 2,186 s became 1,594 s with
   start-up, about 28% less, with the same verdict on every room.
 
+### Without screens: 10 times faster (25 December 2026)
+
+Nearly all of a check went into things nobody sees: the run's screens, their pictures, the main menu between rooms. The
+game has a test mode (`TestMode.IsOn`) that leaves them out. `LightCheck.cs` turns it on inside the normal headless game.
+
+- **Three won runs, 155 checks, side by side on the same PC:** 325 s with screens (the version above), 33.5 s without, or
+  29 s when one game checks all three. All with start-up. Every field compared of every result was the same.
+- **Test mode changes some rules**, and those are put back: potion prices in shops, Calling Bell and Cauldron rewards,
+  leaving a shop, the end of a lost run, the run history's numbers, bundles, tutorial rooms, which acts a run gets.
+- **Some rules live in screens**, and are done without them: rewards after a fight, opening a chest and getting its relic,
+  the Crystal Sphere, event pictures and titles.
+- **What can't be done the real way needs screens:** Rolling Boulder (its ball hits enemies one by one), a Foul Potion
+  thrown at a merchant, giving up in the Trial. Such a room can't pass without them.
+- **A room that doesn't pass, for any reason, is checked again with the screens on.** So a mistake here costs time and
+  doesn't fail an honest run. The other way round is the danger: a rule left in its test form would let a cheat by that
+  rule pass. `cheatcheck.py` and `game-update-checklist.md` are the guards.
+- `verify.py` also hands over the next room before the last is done: each hand-over took about 40 ms.
+- Left: about 3 s for the game to start, and 20 to 500 ms a room, which is the game's own rules and our comparing.
+
 ### Rough cost
 
-At about 45 s for a full run, one core checks roughly 80 runs an hour. Ordinary cloud machines run several
+At about 45 s for a full run, one core checked roughly 80 runs an hour (before the part above; now about 10 s a run). Ordinary cloud machines run several
 verifiers at once, and runs need no ordering, so checking scales by adding machines.
 
 ## Part 4: event fights, crashes, isolation, hidden randomness

@@ -55,7 +55,10 @@ internal static class ReplayRunner
         await PreloadManager.LoadActAssets(runState.Act);
         rm.Launch();
         NAudioManager.Instance?.StopMusic();
-        NGame.Instance!.RootSceneContainer.SetCurrentScene(NRun.Create(runState));
+        if (!LightCheck.On)
+        {
+            NGame.Instance!.RootSceneContainer.SetCurrentScene(NRun.Create(runState));
+        }
         await rm.GenerateMap();
         rm.ActionQueueSet.FastForwardNextActionId(replay.nextActionId);
         rm.ActionQueueSynchronizer.FastForwardHookId(replay.nextHookId);

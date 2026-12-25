@@ -64,7 +64,9 @@ quits. All saves are blocked while the check runs.
 
 Options:
 
-- `--replay-fast=waits` completes the game's timed waits at once (recommended; `off` is the default).
+- `--replay-fast=light` checks rooms without building any screen, about 10 times faster, and checks a room that doesn't
+  pass again with the screens on (`LightCheck.cs`). `verify.py` uses this, unless given `--screens`.
+- `--replay-fast=waits` builds the screens, but completes the game's timed waits at once (`off` is the default).
 - `--replay-timescale=16` sets the engine time scale (default 8; little gain above 16).
 - `--replay-watch="C:\inbox"` keeps the game open instead: each `*.job` file dropped in the folder names a replay
   folder to check, and is renamed to `*.done` afterwards. A file named `stop` ends the session.

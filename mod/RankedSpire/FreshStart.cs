@@ -41,6 +41,9 @@ internal static class FreshStart
         }
     }
 
+    /// <summary>How the last check went.</summary>
+    public static string? LastStatus;
+
     public static async Task<object> Check(string folder, string file)
     {
         string relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
@@ -88,7 +91,7 @@ internal static class FreshStart
             SegmentPlayback.Reset();
             MoveRules.Reset();
             ReplayRunner.PlaybackStarted = true;
-            var run = (Task)AccessTools.Method(typeof(NGame), "StartRun").Invoke(NGame.Instance, new object[] { state })!;
+            var run = LightCheck.On ? LightCheck.StartRun(state) : (Task)AccessTools.Method(typeof(NGame), "StartRun").Invoke(NGame.Instance, new object[] { state })!;
             SceneTree tree = NGame.Instance!.GetTree();
             bool moved = false;
             while (SegmentPlayback.NextRoomState == null && (DateTime.UtcNow - started).TotalSeconds < 60)
@@ -138,7 +141,7 @@ internal static class FreshStart
             {
                 await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }
-            for (int i = 0; i < 30; i++)
+            for (int i = 0; i < LightCheck.SettleFrames; i++)
             {
                 await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }
@@ -153,6 +156,7 @@ internal static class FreshStart
         {
             ReplayRunner.PlaybackStarted = false;
         }
+        LastStatus = status;
         Log.Info($"[{RankedSpireMod.Id}] {relative}: fresh start {status} ({diffs.Count} difference(s))");
         return new
         {

@@ -51,6 +51,10 @@ at the same time; about 6 to 8 games at once worked.
       [What we protect against](cheat-checklist.md) lists every cheat and its test.
 - [ ] **Move rules still match the game:** `MoveRules.cs` repeats what the game's screens allow. If the update changed
       map travel, the rewards screen, card selection (`CardSelectCmd`) or the kinds of game action, compare them.
+- [ ] **Checking without screens:** `LightCheck.cs` runs the game in its own test mode and puts back the rules that mode
+      changes. Search the new code for `TestMode.` and `NonInteractiveMode.`, and for rules that now go through a screen
+      or an animation (`SignalName`, `N...Instance.`). Add any new one to `Gates` or `ScreenRules`. Then check a few runs
+      with and without `verify.py --screens`: the results must be the same. A rule missed here could let a cheat pass.
 - [ ] **Version check:** the new build in the old game copy must turn itself off, and say so in the menu.
 - [ ] **Run page:** `python tools/gamedata.py --game EXE` (needs Pillow) makes the new version's names, texts and pictures.
       Keep the older versions' `play/art/game-*.json`: their runs need them. If the diff changed a `Serialize` method that

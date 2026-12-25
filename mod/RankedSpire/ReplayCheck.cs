@@ -55,7 +55,8 @@ internal static class ReplayCheck
 
     public const string WatchArg = "replay-watch";
 
-    /// <summary>How waits are shortened during a check: off, waits (skip timed waits) or noninteractive.</summary>
+    /// <summary>How waits are shortened during a check: off, waits (skip timed waits) or noninteractive. With "light"
+    /// (<see cref="LightCheck"/>), waits is for the rooms still checked with the screens on.</summary>
     public static string FastMode { get; private set; } = "off";
 
     /// <summary>Turns on check mode (all saving blocked) if the game was started to check replays.</summary>
@@ -87,6 +88,10 @@ internal static class ReplayCheck
         Engine.TimeScale = _timeScale;
         Engine.MaxFps = 0; // no frame cap: playback is frame-bound once waits are skipped
         FastMode = CommandLineHelper.GetValue("replay-fast") ?? "off";
+        if (FastMode == "light")
+        {
+            FastMode = "waits"; // for what is still checked with the screens on
+        }
         if (FastMode == "noninteractive")
         {
             // The game's own switch for automated play (AutoSlay): no timed waits, no pausing.
@@ -123,7 +128,7 @@ internal static class ReplayCheck
                 string? job = Directory.GetFiles(inbox, "*.job").OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault();
                 if (job == null)
                 {
-                    await tree.ToSignal(tree.CreateTimer(0.25, processAlways: true, processInPhysics: false, ignoreTimeScale: true), SceneTreeTimer.SignalName.Timeout);
+                    await tree.ToSignal(tree.CreateTimer(0.02, processAlways: true, processInPhysics: false, ignoreTimeScale: true), SceneTreeTimer.SignalName.Timeout);
                     continue;
                 }
                 string target = File.ReadAllText(job).Trim();
@@ -174,11 +179,28 @@ internal static class ReplayCheck
 
             foreach (string file in files)
             {
-                results.Add(await CheckOne(folder, file));
+                LightCheck.On = LightCheck.Enabled;
+                object result = await CheckOne(folder, file);
+                if (LightCheck.On && (_lastStatus != "ok" || LightCheck.NeedsScreens != null))
+                {
+                    Log.Info($"[{RankedSpireMod.Id}] checking again with the screens on ({LightCheck.NeedsScreens ?? _lastStatus})");
+                    await LeaveRun();
+                    await LightCheck.TurnScreensOn();
+                    result = await CheckOne(folder, file);
+                }
+                results.Add(result);
                 if (Path.GetFileName(Path.GetDirectoryName(file)) == "segments" && Path.GetFileName(file).StartsWith("001_", StringComparison.Ordinal))
                 {
                     await LeaveRun();
-                    results.Add(await FreshStart.Check(folder, file));
+                    LightCheck.On = LightCheck.Enabled;
+                    object fresh = await FreshStart.Check(folder, file);
+                    if (LightCheck.On && (FreshStart.LastStatus != "ok" || LightCheck.NeedsScreens != null))
+                    {
+                        await LeaveRun();
+                        await LightCheck.TurnScreensOn();
+                        fresh = await FreshStart.Check(folder, file);
+                    }
+                    results.Add(fresh);
                 }
                 await LeaveRun();
                 if (CommandLineHelper.GetValue("replay-cleanup") != "off")
@@ -195,6 +217,7 @@ internal static class ReplayCheck
         finally
         {
             FrameSleep.Skip(false);
+            LightCheck.On = false;
         }
 
         var summary = new
@@ -226,7 +249,7 @@ internal static class ReplayCheck
     internal static async Task LeaveRun()
     {
         var tree = (SceneTree)Engine.GetMainLoop();
-        for (int i = 0; i < 30; i++)
+        for (int i = 0; i < LightCheck.SettleFrames; i++)
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }
@@ -234,6 +257,11 @@ internal static class ReplayCheck
         {
             Log.Info($"[{RankedSpireMod.Id}] dropping the fight in progress before leaving the run");
             MegaCrit.Sts2.Core.Combat.CombatManager.Instance.Reset(graceful: false);
+        }
+        if (LightCheck.On)
+        {
+            RunManager.Instance.CleanUp(); // the main menu never went away
+            return;
         }
         await NGame.Instance!.ReturnToMainMenu();
     }
@@ -357,7 +385,7 @@ internal static class ReplayCheck
             // but the game saves only once the death animations are done. Let the game run on until a save matches.
             int savesSeen = SegmentPlayback.SavesSeen;
             var lastSave = DateTime.UtcNow;
-            while (quitDiffs.Count > 0 && (DateTime.UtcNow - lastSave).TotalSeconds < IdleSeconds
+            while (quitDiffs.Count > 0 && (DateTime.UtcNow - lastSave).TotalSeconds < LightCheck.Limit(IdleSeconds)
                    && (DateTime.UtcNow - started).TotalSeconds < TimeoutSeconds)
             {
                 await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
@@ -383,7 +411,7 @@ internal static class ReplayCheck
             return ("no next segment", new());
         }
         var waitStart = DateTime.UtcNow;
-        while (SegmentPlayback.NextRoomState == null && (DateTime.UtcNow - waitStart).TotalSeconds < IdleSeconds * 2
+        while (SegmentPlayback.NextRoomState == null && (DateTime.UtcNow - waitStart).TotalSeconds < LightCheck.Limit(IdleSeconds * 2)
                && (DateTime.UtcNow - started).TotalSeconds < TimeoutSeconds)
         {
             await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
@@ -403,7 +431,7 @@ internal static class ReplayCheck
         {
             await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }
-        for (int i = 0; i < 30; i++)
+        for (int i = 0; i < LightCheck.SettleFrames; i++)
         {
             await tree.Root.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }
@@ -437,6 +465,8 @@ internal static class ReplayCheck
         return inputs;
     }
 
+    private static string? _lastStatus;
+
     private static async Task<object> CheckOne(string folder, string file)
     {
         List<RunInput>? inputs = Prepare(file, out string? endReason);
@@ -450,6 +480,7 @@ internal static class ReplayCheck
         string status;
         string? error = null;
         var started = DateTime.UtcNow;
+        var stop = new System.Threading.CancellationTokenSource();
         long framesAtStart = Frames;
         Engine.TimeScale = _timeScale;
         Engine.MaxFps = 0;
@@ -467,11 +498,16 @@ internal static class ReplayCheck
             }
 
             SceneTree tree = NGame.Instance!.GetTree();
+            if (LightCheck.On)
+            {
+                ReplayRunner.Stop.Value = stop.Token; // one that got stuck must not go on during the next check
+            }
+            double limit = LightCheck.On ? 20 : TimeoutSeconds;
             var run = ReplayRunner.RunAsync(replay, tree, EventChoices.ReadSidecar(file), inputs: inputs);
-            var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(TimeoutSeconds)));
+            var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(limit)));
             if (finished != run)
             {
-                throw new TimeoutException($"replay did not finish within {TimeoutSeconds}s");
+                throw new TimeoutException($"replay did not finish within {limit}s");
             }
             await run;
 
@@ -487,7 +523,7 @@ internal static class ReplayCheck
                     lastSeen = seen;
                     lastProgress = DateTime.UtcNow;
                 }
-                else if ((DateTime.UtcNow - lastProgress).TotalSeconds > IdleSeconds)
+                else if ((DateTime.UtcNow - lastProgress).TotalSeconds > LightCheck.Limit(IdleSeconds))
                 {
                     break;
                 }
@@ -527,10 +563,14 @@ internal static class ReplayCheck
             error = e.ToString();
         }
 
+        _lastStatus = status;
+        stop.Cancel();
+        ReplayRunner.Stop.Value = default;
         var result = new
         {
             file = relative,
             status,
+            light = LightCheck.On,
             expectedChecksums = expected,
             matched = Matched,
             mismatched = Mismatched,
