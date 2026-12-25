@@ -201,7 +201,11 @@ internal static class ReplayRunner
                     {
                         // The act change runs asynchronously; the next act's first map move must wait for it.
                         var waitStart = ReplayViewer.Now;
-                        while (runState.CurrentActIndex == actBefore && (ReplayViewer.Now - waitStart).TotalSeconds < 30)
+                        // Its number changes first, before its map is made. After the last act comes the Architect's room
+                        // instead, and the number stays.
+                        bool last = actBefore >= runState.Acts.Count - 1;
+                        while (((!last && runState.CurrentActIndex == actBefore) || MoveRules.LeavingAct || action.State is GameActionState.None or GameActionState.WaitingForExecution)
+                               && (ReplayViewer.Now - waitStart).TotalSeconds < 30)
                         {
                             await Frame(tree);
                         }

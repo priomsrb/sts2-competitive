@@ -72,3 +72,30 @@ internal static class SkipEndlessCosmeticLoopsPatch
         return false;
     }
 }
+
+/// <summary>
+/// With no window to draw to (<c>--headless</c>), Godot sleeps until each frame has taken 6.9 ms, whatever
+/// <c>Engine.MaxFps</c> says. Checks skip that. Between jobs it stays, so a waiting verifier doesn't keep a core busy.
+/// It also stays while the game loads a room's assets: the game asks after every file on every frame, and Godot now and
+/// then crashes on that ("Invalid Task ID"), more often the more it is asked.
+/// </summary>
+[HarmonyPatch(typeof(MegaCrit.Sts2.Core.Assets.AssetLoadingSession), nameof(MegaCrit.Sts2.Core.Assets.AssetLoadingSession.Process))]
+internal static class FrameSleep
+{
+    private static readonly int Normal = Godot.OS.LowProcessorUsageModeSleepUsec;
+    private static bool _skip;
+
+    public static void Skip(bool skip)
+    {
+        _skip = skip;
+        Godot.OS.LowProcessorUsageModeSleepUsec = skip ? 0 : Normal;
+    }
+
+    private static void Postfix(MegaCrit.Sts2.Core.Assets.AssetLoadingSession __instance)
+    {
+        if (_skip)
+        {
+            Godot.OS.LowProcessorUsageModeSleepUsec = __instance.IsCompleted ? 0 : Normal;
+        }
+    }
+}

@@ -147,6 +147,7 @@ internal static class ReplayCheck
         var results = new List<object>();
         resultsPath ??= "replay-check-results.json";
         var batchStarted = DateTime.UtcNow;
+        FrameSleep.Skip(true);
         try
         {
             string[]? single = null;
@@ -190,6 +191,10 @@ internal static class ReplayCheck
         {
             Log.Error($"[{RankedSpireMod.Id}] replay check aborted: {e}");
             results.Add(new { error = e.ToString() });
+        }
+        finally
+        {
+            FrameSleep.Skip(false);
         }
 
         var summary = new

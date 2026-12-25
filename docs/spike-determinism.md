@@ -168,6 +168,19 @@ Every setup gave the same results: all fights match except the event-started fig
 - **Event-started fights** (run 2, floor 38) can't play back yet: the checker loads the run into the event room,
   so the fight never begins. It now gives up after 5 s idle instead of 20 s.
 
+- **The 7 ms per frame was Godot sleeping** (found 25 December 2026). With no window to draw to, the engine sleeps until
+  each frame has taken 6.9 ms (`OS.LowProcessorUsageModeSleepUsec`), whatever `Engine.MaxFps` says. The check now sets it
+  to 0 (`FrameSleep` in `SkipWaits.cs`), and a frame takes about 0.5 ms. Each checking game then uses a whole core.
+- **Not while a room's assets load.** The game asks Godot after every loading file on every frame, and Godot sometimes
+  crashes on that (`Invalid Task ID`). Asking 15 times as often, the verifier's game crashed 8 times in about 1,010 room
+  checks. With the normal pace while loading: 2 in 763. The old verifier, the same day: 1 in about 920.
+- **Waits that count frames got 15 times shorter with it.** After a move to the next act, playback waited 10 frames for the
+  act to be made; that was now too short, and honest runs were called illegal. It waits for the act itself now. Any
+  new wait should be for a condition, not a number of frames.
+- **Every won run lost 30 s** waiting for the act number to change after the last act, which it never does. Fixed too.
+- All together, on three won runs (155 rooms), four times each with old and new side by side: 2,186 s became 1,594 s with
+  start-up, about 28% less, with the same verdict on every room.
+
 ### Rough cost
 
 At about 45 s for a full run, one core checks roughly 80 runs an hour. Ordinary cloud machines run several

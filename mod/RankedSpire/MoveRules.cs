@@ -79,6 +79,9 @@ internal static class MoveRules
 
     public static void OnActEntered() => _leftAct = false;
 
+    /// <summary>In a check: the next act is chosen and the game is still making it.</summary>
+    public static bool LeavingAct => _leftAct;
+
     /// <summary>An input is about to take effect (and to ask for a seed, now or when something random comes).</summary>
     public static void OnInput(string why)
     {
